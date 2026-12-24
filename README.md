@@ -4,8 +4,8 @@ Your home's devices beside the Windows clock.
 
 Windowsill is a small Windows tray app and an integration for Home Assistant that belong together.
 In Home Assistant you choose which rooms, and which devices in them, a PC may see. From those you put
-the ones you use on a popup beside the clock, and arrange them as you like. A room you use often can also
-have an icon of its own there.
+the ones you use on a popup beside the clock, and arrange them as you like, on as many pages as you want.
+A room you use often can also have an icon of its own there.
 
 <p>
   <img src="docs/popup.png" alt="The popup with tiles for lights, music, a thermostat and more" width="300">
@@ -14,9 +14,19 @@ have an icon of its own there.
 
 - A tile's icon turns the device on or off. A click on its name, or a right click anywhere on it, opens a page
   with everything the device can do.
-- The pencil is for adding, moving, resizing and removing tiles.
+- The scroll wheel turns the pages.
+- Before a tap unlocks a door, opens a garage door or gate, or puts the PC to sleep, the popup asks.
 - Drag the popup by its top to put it anywhere: it stays there, above other windows, until you close it, also
   after a restart. Left beside the clock, it closes when you click somewhere else.
+
+<p><img src="docs/designer.png" alt="Settings, Popup: the devices on the left, the popup in the middle, the chosen tile on the right" width="700"></p>
+
+You design the popup under *Settings > Popup*: drag a device to any spot, drag it off to remove it. Pages can have
+names, tiles a name, an icon and a size of your choice, and the grid as many columns and rows as fit the screen.
+Volume, monitors off, lock and sleep of the PC itself can be tiles too, and a keyboard shortcut can open the popup.
+
+Windows can tell you when a device changes, such as a door that opens or a lock that is unlocked. Choose
+the devices under *Settings > Notifications*; none is chosen to begin with.
 
 It does lights, fans, switches, thermostats, humidifiers, media players, covers, valves, locks, vacuums,
 scenes, scripts, buttons, lists, numbers, on/off helpers and sensors. Fifteen icons, each with a color
@@ -28,7 +38,7 @@ down or put it to sleep, turn the monitors on and off, and set the volume. Befor
 hibernation or sign-out the PC counts down a minute, and whoever sits there can cancel. Each of these can be
 turned off under *Settings > This PC*; hibernating, restarting and signing out are off to begin with.
 
-This is an early version. Notifications come next.
+This is an early version. Notifications that Home Assistant itself sends come next.
 
 ## Set up
 

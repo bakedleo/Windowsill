@@ -51,6 +51,8 @@ async def main(folder: Path) -> None:
         config.replace("server_host: 127.0.0.1", "server_host: 0.0.0.0")
     )
     await home.start()
+    # (Home Assistant undoes an HTTP setup nobody confirms, and stops, after five minutes)
+    await home.ws(type="http/config/promote")
     office = await home.ws(type="config/area_registry/create", name="Office", icon="mdi:desk")
     reading = await home.ws(type="config/area_registry/create", name="Reading room", icon="mdi:bookshelf")
     where = {

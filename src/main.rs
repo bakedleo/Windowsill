@@ -12,6 +12,7 @@ slint::include_modules!();
 #[cfg(windows)]
 mod app {
     pub mod cards;
+    pub mod designer;
     pub mod gdi;
     pub mod net;
     pub mod paint;
@@ -147,40 +148,46 @@ fn main() {
 fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::App>>) {
     use app::ui_queue::{push, Cmd};
     for step in script.split(';').filter(|s| !s.trim().is_empty()) {
-        let Some((at, action)) = step.split_once(':') else { continue };
-        let Ok(at) = at.trim().parse::<u64>() else { continue };
+        let Some((at, action)) = step.split_once(':') else {
+            continue;
+        };
+        let Ok(at) = at.trim().parse::<u64>() else {
+            continue;
+        };
         let (name, arg) = action.split_once('=').unwrap_or((action, ""));
         let (name, arg) = (name.trim().to_string(), arg.trim().to_string());
         let number = arg.parse::<u32>().unwrap_or(0);
         let state = state.clone();
-        slint::Timer::single_shot(std::time::Duration::from_millis(at), move || match name.as_str() {
-            "trayclick" => push(Cmd::TrayClick(number)),
-            "press" => app::panel::press(number as usize),
-            "settings" => state.borrow_mut().open_settings(Some(number as i32)),
-            // address|code|name
-            "pair" => {
-                if let (Some(w), [a, c, n]) = (&state.borrow().settings_win, &arg.split('|').collect::<Vec<_>>()[..]) {
-                    w.set_address((*a).into());
-                    w.set_code((*c).into());
-                    w.set_pc_name((*n).into());
-                    push(Cmd::Ui(app::ui::UiAct::Pair));
+        slint::Timer::single_shot(std::time::Duration::from_millis(at), move || {
+            match name.as_str() {
+                "trayclick" => push(Cmd::TrayClick(number)),
+                "press" => app::panel::press(number as usize),
+                "settings" => state.borrow_mut().open_settings(Some(number as i32)),
+                // address|code|name
+                "pair" => {
+                    if let (Some(w), [a, c, n]) = (&state.borrow().settings_win, &arg.split('|').collect::<Vec<_>>()[..]) {
+                        w.set_address((*a).into());
+                        w.set_code((*c).into());
+                        w.set_pc_name((*n).into());
+                        push(Cmd::Ui(app::ui::UiAct::Pair));
+                    }
                 }
+                // a request as from Home Assistant: name|data
+                "pc" => {
+                    let (what, data) = arg.split_once('|').unwrap_or((&arg, "{}"));
+                    let data = serde_json::from_str(data).unwrap_or_default();
+                    push(Cmd::PcAsked { seq: 0, action: what.into(), data });
+                }
+                // the buttons of the countdown: 0 cancel, 1 now
+                "countdown" => push(Cmd::Countdown(number == 1)),
+                // stands in for the Windows theme
+                "wintheme" => {
+                    std::env::set_var("WINDOWSILL_THEME", &arg);
+                    push(Cmd::ThemeChanged);
+                }
+                "quit" => push(Cmd::Quit),
+                other => log::warn!("script: unknown action {other}"),
             }
-            // a request as from Home Assistant: name|data
-            "pc" => {
-                let (what, data) = arg.split_once('|').unwrap_or((&arg, "{}"));
-                let data = serde_json::from_str(data).unwrap_or_default();
-                push(Cmd::PcAsked { seq: 0, action: what.into(), data });
-            }
-            // the buttons of the countdown: 0 cancel, 1 now
-            "countdown" => push(Cmd::Countdown(number == 1)),
-            // stands in for the Windows theme
-            "wintheme" => {
-                std::env::set_var("WINDOWSILL_THEME", &arg);
-                push(Cmd::ThemeChanged);
-            }
-            "quit" => push(Cmd::Quit),
-            other => log::warn!("script: unknown action {other}"),
         });
     }
 }

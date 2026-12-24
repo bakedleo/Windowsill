@@ -2,7 +2,8 @@
 
 use crate::core::appearance::Appearance;
 use crate::core::pc::Shared;
-use crate::core::tiles::Tile;
+use crate::core::tiles::{Layout, Tile};
+use crate::core::watch::When;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -12,8 +13,15 @@ use std::path::Path;
 pub struct Settings {
     pub connection: Connection,
     pub pins: Vec<Pin>,
-    /// What is on the popup, in order.
+    /// The popup, as designed in Settings.
+    pub popup: Layout,
+    /// The popup of version 0.4: only read, and turned into `popup`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tiles: Vec<Tile>,
+    /// Opens and closes the popup: "Ctrl+Alt+H". Empty: none.
+    pub shortcut: String,
+    /// Devices whose changes are reported by a Windows notification.
+    pub watched: BTreeMap<String, When>,
     /// Where the popup was dragged to, while it stays open there.
     pub popup_at: Option<(i32, i32)>,
     /// Never given out twice: Windows remembers by it where the user put an icon.
@@ -68,12 +76,22 @@ impl Default for Updates {
 impl Settings {
     /// Unreadable settings are kept aside as settings.bad.json, and the app starts afresh.
     pub fn load(file: &Path) -> Settings {
-        let Ok(text) = std::fs::read_to_string(file) else { return Settings::default() };
-        serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_else(|e| {
+        let Ok(text) = std::fs::read_to_string(file) else {
+            return Settings::default();
+        };
+        let mut s = serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_else(|e| {
             log::error!("settings cannot be read ({e}); starting afresh");
             let _ = std::fs::copy(file, file.with_extension("bad.json"));
             Settings::default()
-        })
+        });
+        if !s.tiles.is_empty() {
+            let old = std::mem::take(&mut s.tiles);
+            if s.popup.is_empty() {
+                s.popup = Layout::from_order(old);
+            }
+        }
+        s.popup.tidy();
+        s
     }
 
     /// Written beside the old file and then put in its place, so there is always a whole one.
@@ -118,6 +136,10 @@ mod tests {
         assert_eq!(Settings::load(&file), s);
         std::fs::write(&file, r#"{"pins":[{"room":"x"}],"appearance":{"theme":"sepia","colors":"red"},"future":1}"#).unwrap();
         assert_eq!(Settings::load(&file).pins[0].room, "x");
+        // the popup of version 0.4
+        std::fs::write(&file, r#"{"tiles":[{"device":"a","size":"large","name":"A","icon":"fan"},{"device":"b","size":"small"}]}"#).unwrap();
+        let s = Settings::load(&file);
+        assert_eq!((s.tiles.len(), s.popup.tiles().count(), s.popup.tile("b").unwrap().col), (0, 2, 2));
         std::fs::write(&file, "{").unwrap();
         assert_eq!(Settings::load(&file), Settings::default());
         assert!(dir.join("settings.bad.json").exists());

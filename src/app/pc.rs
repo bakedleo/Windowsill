@@ -27,6 +27,13 @@ static WATCHING: AtomicBool = AtomicBool::new(false);
 /// As Windows last said: 0 off, 1 on, 2 dimmed; 9 not yet.
 pub static MONITORS: AtomicU8 = AtomicU8::new(9);
 
+/// Stands in for a sound device while trying things out (WINDOWSILL_DRY): the volume, and 128 while muted.
+static PRETEND: AtomicU8 = AtomicU8::new(40);
+
+fn dry() -> bool {
+    std::env::var_os("WINDOWSILL_DRY").is_some()
+}
+
 const LOOK: Duration = Duration::from_secs(1);
 /// Loads are averages over this time.
 const MEASURE: Duration = Duration::from_secs(30);
@@ -61,6 +68,7 @@ pub fn start() {
             };
             (facts.volume, facts.muted) = match endpoint().and_then(|e| unsafe { Ok((e.GetMasterVolumeLevelScalar()?, e.GetMute()?)) }) {
                 Ok((v, m)) => (Some((v * 100.0).round() as u8), Some(m.as_bool())),
+                Err(_) if dry() => (Some(PRETEND.load(SeqCst) & 127), Some(PRETEND.load(SeqCst) >= 128)),
                 Err(_) => (None, None),
             };
             if Instant::now() >= measure_at {
@@ -113,9 +121,7 @@ fn locked() -> Option<bool> {
 
 fn idle() -> Option<u64> {
     let mut l = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
-    unsafe {
-        GetLastInputInfo(&mut l).as_bool().then(|| (GetTickCount64() as u32).wrapping_sub(l.dwTime) as u64 / 60_000)
-    }
+    unsafe { GetLastInputInfo(&mut l).as_bool().then(|| (GetTickCount64() as u32).wrapping_sub(l.dwTime) as u64 / 60_000) }
 }
 
 /// Whether a window covers a whole screen. Which one stays here.
@@ -261,8 +267,14 @@ fn endpoint() -> windows::core::Result<IAudioEndpointVolume> {
 pub fn act(a: PcAction, force: bool, tray: isize, seq: Option<i64>) {
     std::thread::spawn(move || {
         // (for trying it out)
-        let result = if std::env::var_os("WINDOWSILL_DRY").is_some() {
+        let result = if dry() {
             log::info!("would do {a:?}, force {force}");
+            let now = PRETEND.load(SeqCst);
+            match a {
+                PcAction::Volume(v) => PRETEND.store(now & 128 | v, SeqCst),
+                PcAction::Muted(on) => PRETEND.store(now & 127 | (on as u8) << 7, SeqCst),
+                _ => {}
+            }
             Ok(())
         } else {
             unsafe {

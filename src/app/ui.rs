@@ -29,10 +29,17 @@ pub enum UiAct {
     CheckUpdates,
     InstallUpdate,
     OpenLogFolder,
+    /// Another page of Settings, or a search: what is on it has to be made.
+    Refill,
+    Design(crate::app::designer::Do),
+    /// Which device, and the place in its list of choices.
+    Watch(String, i32),
 }
 
 pub const PAGE_CONNECTION: i32 = 0;
-pub const PAGE_UPDATES: i32 = 4;
+pub const PAGE_POPUP: i32 = 1;
+pub const PAGE_NOTIFICATIONS: i32 = 3;
+pub const PAGE_UPDATES: i32 = 6;
 
 type Row = (&'static str, &'static str, &'static str, fn(&mut Shared) -> &mut bool);
 
@@ -56,11 +63,11 @@ const DO: [Row; 7] = [
     ("\u{E7BA}", "Shut down despite unsaved work", "Off: a program with unsaved work can hold up a shutdown. On: it is closed, and that work is lost", |s| &mut s.force),
 ];
 
-fn q(a: UiAct) {
+pub(super) fn q(a: UiAct) {
     push(Cmd::Ui(a));
 }
 
-fn s(x: &str) -> SharedString {
+pub(super) fn s(x: &str) -> SharedString {
     SharedString::from(x)
 }
 
@@ -85,7 +92,12 @@ impl App {
             w.global::<Look>().set_icon_font(s(icon_face()));
             w.set_icons(ModelRc::new(VecModel::from(ICONS.iter().map(|i| IconTile { name: s(i.name), image: image(&render_icon(i, 96, None), 96) }).collect::<Vec<_>>())));
             w.set_scheme_names(ModelRc::new(VecModel::from(std::iter::once("Windows accent").chain(ICONS.iter().map(|i| i.name)).map(s).collect::<Vec<_>>())));
+            // (no larger than the screen)
+            let m = sys::monitor_for("").work;
+            let k = sys::scale_at(m);
+            w.window().set_size(slint::LogicalSize::new(1040f32.min(m.w as f32 / k - 40.0), 800f32.min(m.h as f32 / k - 60.0)));
             wire(&w);
+            crate::app::designer::wire(&w);
             self.settings_win = Some(w);
         }
         self.fill_settings();
@@ -99,8 +111,9 @@ impl App {
         bring_to_front(self.settings_win.as_ref().unwrap().window());
     }
 
-    fn fill_settings(&self) {
+    fn fill_settings(&mut self) {
         let Some(w) = &self.settings_win else { return };
+        let w = &w.clone_strong();
         let c = &self.settings.connection;
         w.set_address(s(&c.address));
         if w.get_pc_name().is_empty() {
@@ -205,8 +218,10 @@ impl App {
     }
 
     /// The parts that change by themselves: the connection and the rooms.
-    pub fn refresh_settings(&self) {
-        let Some(w) = &self.settings_win else { return };
+    pub fn refresh_settings(&mut self) {
+        let Some(w) = &self.settings_win.as_ref().map(|w| w.clone_strong()) else {
+            return;
+        };
         let paired = self.settings.paired();
         w.set_paired(paired);
         w.set_pairing(self.pairing);
@@ -225,6 +240,11 @@ impl App {
         if !same {
             w.set_rooms(ModelRc::new(VecModel::from(rows)));
         }
+        match w.get_page() {
+            PAGE_POPUP => self.fill_designer(w),
+            PAGE_NOTIFICATIONS => self.fill_watched(w),
+            _ => {}
+        }
     }
 
     pub fn restyle_windows(&self) {
@@ -242,7 +262,9 @@ impl App {
 
     /// Title bar and icon. Slint makes a window a moment after `show`: tries again until then.
     fn style_frame(&self) {
-        let Some(w) = self.settings_win.as_ref().filter(|w| w.window().is_visible()) else { return };
+        let Some(w) = self.settings_win.as_ref().filter(|w| w.window().is_visible()) else {
+            return;
+        };
         let done = style_window(w.window(), &theme::palette());
         self.styled.set(done);
         if !done {
@@ -285,7 +307,9 @@ impl App {
     }
 
     pub fn on_ui(&mut self, a: UiAct) {
-        let Some(w) = self.settings_win.as_ref().map(|w| w.clone_strong()) else { return };
+        let Some(w) = self.settings_win.as_ref().map(|w| w.clone_strong()) else {
+            return;
+        };
         match a {
             UiAct::Pair => self.start_pairing(&w.get_address(), &w.get_code(), &w.get_pc_name()),
             UiAct::Forget => self.forget_home(),
@@ -338,6 +362,9 @@ impl App {
             }
             UiAct::InstallUpdate => self.update_now(),
             UiAct::OpenLogFolder => sys::open_url(&sys::data_dir().to_string_lossy()),
+            UiAct::Refill => self.refresh_settings(),
+            UiAct::Design(d) => self.on_design(&w, d),
+            UiAct::Watch(id, i) => self.set_watched(&id, i),
         }
     }
 
@@ -350,8 +377,12 @@ impl App {
                 w.set_pair_error(s(text));
             }
         };
-        let Some(a) = address::parse(typed) else { return error(self, "Enter the address of Home Assistant, such as homeassistant.local") };
-        let Some(code) = protocol::clean_code(code) else { return error(self, "The code has six digits") };
+        let Some(a) = address::parse(typed) else {
+            return error(self, "Enter the address of Home Assistant, such as homeassistant.local");
+        };
+        let Some(code) = protocol::clean_code(code) else {
+            return error(self, "The code has six digits");
+        };
         let name = if name.trim().is_empty() { "My PC" } else { name.trim() };
         error(self, "");
         if let Some(w) = &self.settings_win {
@@ -400,7 +431,8 @@ fn plain_notes(md: &str) -> String {
 }
 
 fn icon_face() -> &'static str {
-    let fluent = sys::reg_string(windows::Win32::System::Registry::HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts", "Segoe Fluent Icons (TrueType)").is_some();
+    let fluent =
+        sys::reg_string(windows::Win32::System::Registry::HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts", "Segoe Fluent Icons (TrueType)").is_some();
     if fluent {
         "Segoe Fluent Icons"
     } else {
@@ -430,7 +462,7 @@ fn rgb(c: u32) -> slint::Color {
     slint::Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
 
-fn image(argb: &[u32], size: u32) -> slint::Image {
+pub(super) fn image(argb: &[u32], size: u32) -> slint::Image {
     let px: Vec<u8> = argb.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, (p >> 24) as u8]).collect();
     slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(&px, size, size))
 }
@@ -475,6 +507,9 @@ fn wire(w: &SettingsWindow) {
     w.on_save_updates(|| q(UiAct::SaveUpdates));
     w.on_check_updates(|| q(UiAct::CheckUpdates));
     w.on_install_update(|| q(UiAct::InstallUpdate));
+    w.on_page_changed(|| q(UiAct::Refill));
+    w.on_watch_filtered(|| q(UiAct::Refill));
+    w.on_set_watch(|id, i| q(UiAct::Watch(id.into(), i)));
     w.on_open_log_folder(|| q(UiAct::OpenLogFolder));
     w.window().on_close_requested(|| slint::CloseRequestResponse::HideWindow);
 }

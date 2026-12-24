@@ -10,8 +10,13 @@ pub enum Cmd {
     /// The app has started.
     Connect,
     /// Chosen in the list of a device's modes.
-    Mode { device: String, mode: String },
+    Mode {
+        device: String,
+        mode: String,
+    },
     MenuClosed,
+    /// The keyboard shortcut of the popup.
+    Shortcut,
     BalloonClick,
     /// Another start of the program asks this one to show itself.
     ShowSettings,
@@ -19,15 +24,28 @@ pub enum Cmd {
     ThemeChanged,
     Resumed,
     Panel(crate::app::panel::Act),
-    Net { run: u64, msg: crate::app::net::NetMsg },
+    Net {
+        run: u64,
+        msg: crate::app::net::NetMsg,
+    },
     /// What this PC knows about itself has changed.
     PcFacts(Box<windowsill::core::pc::Facts>),
     /// Home Assistant asks this PC to do something.
-    PcAsked { seq: i64, action: String, data: serde_json::Value },
-    PcDone { seq: Option<i64>, error: Option<String> },
+    PcAsked {
+        seq: i64,
+        action: String,
+        data: serde_json::Value,
+    },
+    PcDone {
+        seq: Option<i64>,
+        error: Option<String>,
+    },
     /// A button of the countdown: true now, false not at all.
     Countdown(bool),
-    Paired { address: String, result: Result<crate::app::net::PairDone, String> },
+    Paired {
+        address: String,
+        result: Result<crate::app::net::PairDone, String>,
+    },
     Update(crate::app::updater::UpdateMsg),
     Ui(crate::app::ui::UiAct),
     Tick,
@@ -61,7 +79,9 @@ pub fn post(c: Cmd) {
 fn drain() {
     SCHEDULED.with(|s| *s.borrow_mut() = false);
     // re-entered while the handler runs (a modal loop): the outer drain does the rest
-    let Some(mut h) = HANDLER.with(|h| h.borrow_mut().take()) else { return };
+    let Some(mut h) = HANDLER.with(|h| h.borrow_mut().take()) else {
+        return;
+    };
     loop {
         let batch: Vec<Cmd> = QUEUE.with(|q| std::mem::take(&mut *q.borrow_mut()));
         if batch.is_empty() {

@@ -1,56 +1,62 @@
-//! The popup itself: the grid of tiles, the page of one device, and the list to add from.
+//! The tiles of the popup, and the page of one device.
 
-use crate::app::cards::{self, device_icon, Face, Room};
-use crate::app::panel::{Act, Draw, Maker, Which, AMBER, W};
+use crate::app::cards::{self, device_icon, Face};
+use crate::app::panel::{Act, Draw, Maker, Which, AMBER};
 use crate::app::pictures::Art;
 use crate::app::text::{font, measure, Align};
 use crate::app::theme::Palette;
 use std::sync::Arc;
 use windowsill::core::appearance::mix;
 use windowsill::core::glyph;
-use windowsill::core::home::{number, reading, short_name, with_unit, word};
+use windowsill::core::home::{number, reading, with_unit, word};
+use windowsill::core::pc::is_own;
 use windowsill::core::protocol::{Action, Device};
 use windowsill::core::tiles::{self, Size};
 
-const LEFT: f32 = 14.0;
-const GAP: f32 = 10.0;
-const CELL: f32 = (W - 2.0 * LEFT - 3.0 * GAP) / 4.0;
+pub const LEFT: f32 = 14.0;
+pub const GAP: f32 = 10.0;
+pub const CELL: f32 = 76.0;
 const ROUND: f32 = 18.0;
-/// Above the first row, for what stands out of its corners.
-const TOP: f32 = 7.0;
+/// Above the first row.
+pub const TOP: f32 = 4.0;
 const DARK: u32 = 0x1a1a1a;
+
+/// Width of the popup, and height of its tiles.
+pub fn grid_size(columns: usize, rows: usize) -> (f32, f32) {
+    (2.0 * LEFT + side(columns), TOP + side(rows))
+}
+
+fn side(cells: usize) -> f32 {
+    cells as f32 * (CELL + GAP) - GAP
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TileView {
     pub id: String,
     pub size: Size,
+    /// Column and row.
+    pub at: (usize, usize),
     pub name: String,
     /// The same without the name of its room.
     pub short: String,
     pub icon: String,
+    /// The user picked the icon.
+    pub picked: bool,
     /// None: not known yet, or no longer shared.
     pub device: Option<Device>,
-}
-
-/// One device to choose from.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Choice {
-    pub id: String,
-    pub device: Device,
-    pub added: bool,
 }
 
 /// What every tile needs to know.
 pub struct Now<'a> {
     pub online: bool,
-    pub edit: bool,
     pub ran: Option<&'a str>,
     pub art: &'a [(String, Arc<Art>)],
 }
 
-/// The position in cells of a point of the grid.
-pub fn cell_at(x: f32, y: f32) -> (f32, f32) {
-    ((x - LEFT) / (CELL + GAP), (y - TOP) / (CELL + GAP))
+impl Now<'_> {
+    fn reaches(&self, id: &str) -> bool {
+        self.online || is_own(id)
+    }
 }
 
 fn can(d: &Device, what: &str) -> bool {
@@ -67,7 +73,8 @@ fn tap(id: &str, d: &Device) -> Option<Act> {
     match d.kind.as_str() {
         "media_player" if matches!(state, "playing" | "buffering") && can(d, "pause") => return run("pause"),
         "media_player" if state == "paused" && can(d, "play") => return run("play"),
-        "lock" if matches!(state, "locked" | "locking") => return Some(Act::Ask { device: id.into() }),
+        "lock" if matches!(state, "locked" | "locking") => return run("unlock"),
+        "volume" => return Some(Act::Do { device: id.into(), action: Action::Mute(d.muted != Some(true)) }),
         "lock" if !state.is_empty() => return run("lock"),
         "cover" | "valve" => {
             return match state {
@@ -108,8 +115,8 @@ fn brief(d: &Device) -> String {
     }
 }
 
-/// What sort of device it is, in the list to add from.
-fn kind_name(d: &Device) -> &'static str {
+/// What sort of device it is, in the list to choose from.
+pub fn kind_name(d: &Device) -> &'static str {
     match d.kind.as_str() {
         "light" => "Light",
         "switch" | "input_boolean" => "Switch",
@@ -126,6 +133,7 @@ fn kind_name(d: &Device) -> &'static str {
         "button" | "input_button" => "Button",
         "select" | "input_select" => "Choice",
         "number" | "input_number" => "Number",
+        "volume" => "Slider",
         "sensor" | "binary_sensor" => "Sensor",
         _ => "Device",
     }
@@ -158,7 +166,11 @@ fn glow(p: &Palette, d: &Device) -> u32 {
 }
 
 fn on_glow(p: &Palette, d: &Device) -> u32 {
-    if matches!(d.kind.as_str(), "light" | "lock" | "climate") { DARK } else { p.on_accent }
+    if matches!(d.kind.as_str(), "light" | "lock" | "climate") {
+        DARK
+    } else {
+        p.on_accent
+    }
 }
 
 impl Maker {
@@ -191,41 +203,20 @@ impl Maker {
         self.icon(x, y, side, side, icon, size, color);
     }
 
-    /// The tiles from the top of the body on. Returns where they end.
-    pub fn grid(&mut self, p: &Palette, now: &Now, all: &[TileView]) -> f32 {
-        let (at, rows) = tiles::pack(&all.iter().map(|t| t.size).collect::<Vec<_>>());
-        let place = |i: usize| {
-            let ((c, r), (w, h)) = (at[i], all[i].size.cells());
-            let (w, h) = (w as f32, h as f32);
-            (LEFT + c as f32 * (CELL + GAP), TOP + r as f32 * (CELL + GAP), w * CELL + (w - 1.0) * GAP, h * CELL + (h - 1.0) * GAP)
-        };
+    /// The tiles of a page, from the top of the body on.
+    pub fn grid(&mut self, p: &Palette, now: &Now, all: &[TileView]) {
         for (i, t) in all.iter().enumerate() {
             self.tile = Some(i);
-            let first = self.els.len();
-            self.one(p, now, t, place(i));
-            if now.edit {
-                // every part of it is a handle now
-                self.els[first..].iter_mut().for_each(|e| e.act = None);
-                self.els[first].act = Some(Act::Grab { device: t.id.clone() });
-            }
-        }
-        if now.edit {
-            // (after all tiles: they stand out over the neighbours)
-            for (i, t) in all.iter().enumerate() {
-                self.tile = Some(i);
-                let (x, y, w, h) = place(i);
-                let (back, color) = if p.dark { (0xdfe4ea, 0x111111) } else { (0x4a5058, 0xffffff) };
-                self.round(x - 7.0, y - 7.0, 24.0, "minus", 16.0, back, color, Some(Act::Remove { device: t.id.clone() }));
-                if t.device.as_ref().is_some_and(|d| tiles::sizes(d).len() > 1) {
-                    self.round(x + w - 17.0, y + h - 17.0, 24.0, "arrow-expand", 14.0, p.accent, p.on_accent, Some(Act::Resize { device: t.id.clone() }));
-                }
-            }
+            let (c, r) = t.at;
+            self.one(p, now, t, (LEFT + c as f32 * (CELL + GAP), TOP + r as f32 * (CELL + GAP)));
         }
         self.tile = None;
-        TOP + rows as f32 * (CELL + GAP) + 4.0
     }
 
-    fn one(&mut self, p: &Palette, now: &Now, t: &TileView, (x, y, w, h): (f32, f32, f32, f32)) {
+    /// One tile with its corner at `x`, `y`.
+    pub fn one(&mut self, p: &Palette, now: &Now, t: &TileView, (x, y): (f32, f32)) {
+        let (w, h) = t.size.cells();
+        let (w, h) = (side(w), side(h));
         let id = t.id.as_str();
         let plain = Draw::Box { color: p.card, border: Some(p.line), radius: ROUND, hot: Some(p.card_hover) };
         let Some(d) = &t.device else {
@@ -240,13 +231,13 @@ impl Maker {
             }
             return;
         };
-        let usable = d.available && now.online;
+        let usable = d.available && now.reaches(id);
         let ran = now.ran == Some(id);
         let active = usable && (is_active(d) || ran);
         let tap = tap(id, d).filter(|_| usable);
         let open = Act::Open { device: id.into() };
         let level = tiles::level(d);
-        let icon = device_icon(d).to_string();
+        let icon = t.icon.clone();
         match t.size {
             Size::Small => {
                 let (back, front) = match (active, p.dark) {
@@ -254,17 +245,45 @@ impl Maker {
                     (true, true) => (0xffffff, mix(glow(p, d), 0x000000, if d.kind == "light" { 0.25 } else { 0.45 })),
                     (true, false) => (mix(p.card, glow(p, d), 0.34), mix(glow(p, d), 0x000000, 0.55)),
                 };
-                let words = if active { DARK } else if usable { p.text } else { p.text_faint };
-                self.put(x, y, w, h, Draw::Box { color: back, border: Some(if active { back } else { p.line }), radius: ROUND, hot: Some(if active { mix(back, 0x808080, 0.12) } else { p.card_hover }) }, Some(tap.unwrap_or(open)));
-                // a reading is worth more than an icon
-                match reading(d).filter(|_| usable && d.kind == "sensor") {
+                let words = if active {
+                    DARK
+                } else if usable {
+                    p.text
+                } else {
+                    p.text_faint
+                };
+                self.put(
+                    x,
+                    y,
+                    w,
+                    h,
+                    Draw::Box {
+                        color: back,
+                        border: Some(if active { back } else { p.line }),
+                        radius: ROUND,
+                        hot: Some(if active { mix(back, 0x808080, 0.12) } else { p.card_hover }),
+                    },
+                    Some(tap.unwrap_or(open)),
+                );
+                // what is only looked at says it in words
+                let value = match d.kind.as_str() {
+                    "sensor" => reading(d),
+                    "binary_sensor" => Some(word(d)),
+                    "climate" => d.current.map(|c| with_unit(&number(c), d.unit.as_deref())),
+                    _ => None,
+                };
+                match value.filter(|_| usable) {
                     Some(v) => {
-                        let f = [19.0, 16.0, 13.0, 11.0].into_iter().find(|s| measure(&v, font(*s, 600, self.s)) as f32 / self.s <= w - 10.0).unwrap_or(11.0);
-                        self.centered(x + 4.0, y + 8.0, w - 8.0, 30.0, &v, f, 600, words);
+                        self.icon(x, y + 7.0, w, 18.0, &icon, 17.0, front);
+                        let f = [15.0, 13.0, 11.0].into_iter().find(|s| measure(&v, font(*s, 600, self.s)) as f32 / self.s <= w - 8.0).unwrap_or(10.0);
+                        self.centered(x + 3.0, y + 25.0, w - 6.0, 20.0, &v, f, 600, words);
+                        self.label(x, y + 45.0, w, &t.short, words);
                     }
-                    None => self.icon(x, y + 9.0, w, 28.0, &icon, 25.0, front),
+                    None => {
+                        self.icon(x, y + 9.0, w, 28.0, &icon, 25.0, front);
+                        self.label(x, y + 40.0, w, &t.short, words);
+                    }
                 }
-                self.label(x, y + 40.0, w, &t.short, words);
             }
             Size::Tall => {
                 // (one that is not available may not say that it has a level)
@@ -274,9 +293,23 @@ impl Maker {
                 let fill = if p.dark { 0xffffff } else { mix(p.accent, 0xffffff, 0.45) };
                 self.put(x, y, w, h, Draw::Tall { level: shown, low, back: p.card, fill, radius: ROUND }, usable.then(|| Act::Slide { device: id.into(), level, done: true }));
                 // what the slider has reached is drawn dark
-                let over = |from_bottom: f32| if shown as f32 / 100.0 * h > from_bottom { DARK } else if usable { p.text } else { p.text_faint };
+                let over = |from_bottom: f32| {
+                    if shown as f32 / 100.0 * h > from_bottom {
+                        DARK
+                    } else if usable {
+                        p.text
+                    } else {
+                        p.text_faint
+                    }
+                };
                 let icon = match d.kind.as_str() {
-                    "media_player" => if d.muted == Some(true) { "volume-off".to_string() } else { "volume-high".to_string() },
+                    "media_player" if !t.picked => {
+                        if d.muted == Some(true) {
+                            "volume-off".to_string()
+                        } else {
+                            "volume-high".to_string()
+                        }
+                    }
                     _ => icon,
                 };
                 self.icon(x, y + h - 68.0, w, 28.0, &icon, 25.0, over(54.0));
@@ -295,7 +328,13 @@ impl Maker {
                         self.round(x + 10.0, top, 40.0, &icon, 22.0, back, front, tap);
                     }
                 }
-                let state = if ran { "Done".to_string() } else { brief(d) };
+                let state = if ran {
+                    "Done".to_string()
+                } else if chip && is_own(id) {
+                    "This PC".into()
+                } else {
+                    brief(d)
+                };
                 let color = if usable { p.text } else { p.text_faint };
                 let (name, state) = match d.kind.as_str() {
                     // what plays comes first
@@ -356,7 +395,11 @@ impl Maker {
                     false => ("play", act(can(d, "play") && !matches!(state, "off" | "standby" | ""), "play")),
                 };
                 let live = !matches!(state, "off" | "standby" | "");
-                for (dx, side, icon, size, a) in [(14.0, 36.0, "skip-previous", 24.0, act(live && can(d, "previous"), "previous")), (w / 2.0 - 23.0, 46.0, icon, 34.0, main), (w - 50.0, 36.0, "skip-next", 24.0, act(live && can(d, "next"), "next"))] {
+                for (dx, side, icon, size, a) in [
+                    (14.0, 36.0, "skip-previous", 24.0, act(live && can(d, "previous"), "previous")),
+                    (w / 2.0 - 23.0, 46.0, icon, 34.0, main),
+                    (w - 50.0, 36.0, "skip-next", 24.0, act(live && can(d, "next"), "next")),
+                ] {
                     let color = if a.is_some() { p.text } else { p.text_faint };
                     self.round(x + dx, y + 85.0 - side / 2.0 + 1.0, side, icon, size, p.card, color, a);
                 }
@@ -429,12 +472,12 @@ impl Maker {
     }
 
     /// Everything one device can do. Returns where it ends.
-    pub fn page(&mut self, p: &Palette, now: &Now, room: &Room, id: &str, d: &Device) -> f32 {
-        let usable = d.available && now.online;
-        let mid = W / 2.0;
+    pub fn page(&mut self, p: &Palette, now: &Now, id: &str, d: &Device) -> f32 {
+        let usable = d.available && now.reaches(id);
+        let mid = self.w / 2.0;
         let mut y = 8.0;
         if !usable {
-            self.centered(16.0, y, W - 32.0, 60.0, if d.available { "Home Assistant is not reached" } else { "Not available" }, 13.0, 400, p.text_dim);
+            self.centered(16.0, y, self.w - 32.0, 60.0, if d.available { "Home Assistant is not reached" } else { "Not available" }, 13.0, 400, p.text_dim);
             return y + 70.0;
         }
         let run = |name: &'static str| Act::Do { device: id.into(), action: Action::Press(name) };
@@ -457,11 +500,12 @@ impl Maker {
                 "light" if !on => "Off".into(),
                 _ => format!("{level}%"),
             };
-            self.centered(16.0, y, W - 32.0, 30.0, &text, 19.0, 600, p.text);
+            self.centered(16.0, y, self.w - 32.0, 30.0, &text, 19.0, 600, p.text);
             y += 40.0;
         } else if let Some(t) = d.target.filter(|_| d.kind != "humidifier" || on) {
             let unit = if d.kind == "humidifier" { Some("%") } else { d.unit.as_deref() };
-            self.big_stepper(p, id, 60.0, y + 12.0, W - 120.0, 48.0, 36.0, &with_unit(&number(t), unit));
+            let edge = if self.w < 340.0 { 28.0 } else { 60.0 };
+            self.big_stepper(p, id, edge, y + 12.0, self.w - 2.0 * edge, 48.0, 36.0, &with_unit(&number(t), unit));
             y += 80.0;
         }
         match d.kind.as_str() {
@@ -474,80 +518,36 @@ impl Maker {
                 y += if n > 0.0 { 50.0 } else { 0.0 };
             }
             "sensor" => {
-                self.centered(16.0, y, W - 32.0, 60.0, &reading(d).unwrap_or_else(|| "Unknown".into()), 27.0, 600, p.text);
+                self.centered(16.0, y, self.w - 32.0, 60.0, &reading(d).unwrap_or_else(|| "Unknown".into()), 27.0, 600, p.text);
                 y += 70.0;
             }
             "binary_sensor" => {
-                self.centered(16.0, y, W - 32.0, 60.0, &word(d), 24.0, 600, p.text);
+                self.centered(16.0, y, self.w - 32.0, 60.0, &word(d), 24.0, 600, p.text);
                 y += 70.0;
             }
             "scene" | "script" | "button" | "input_button" => {
                 let (label, face) = if now.ran == Some(id) { ("Done", Face::Usual) } else { ("Run", Face::Chosen) };
-                self.button(p, 28.0, y, W - 56.0, 42.0, label, face, 10.0, run("run"));
+                self.button(p, 28.0, y, self.w - 56.0, 42.0, label, face, 10.0, run("run"));
                 y += 54.0;
             }
             "lock" => {
                 let locked = matches!(d.state.as_deref(), Some("locked" | "locking"));
-                self.icon(16.0, y, W - 32.0, 70.0, if locked { "lock" } else { "lock-open-variant" }, 56.0, if locked { p.text } else { p.warn });
+                self.icon(16.0, y, self.w - 32.0, 70.0, if locked { "lock" } else { "lock-open-variant" }, 56.0, if locked { p.text } else { p.warn });
                 y += 84.0;
-                if room.ask == Some(id) {
-                    self.centered(16.0, y - 4.0, W - 32.0, 24.0, &format!("Unlock {}?", d.name), 13.0, 600, p.text);
-                    y += 26.0;
-                    let w = (W - 62.0) / 2.0;
-                    self.button(p, 28.0, y, w, 40.0, "Unlock", Face::Chosen, 10.0, run("unlock"));
-                    self.button(p, 34.0 + w, y, w, 40.0, "Cancel", Face::Usual, 10.0, Act::NotNow);
-                } else {
-                    let (label, act) = if locked { ("Unlock", Act::Ask { device: id.into() }) } else { ("Lock", run("lock")) };
-                    self.button(p, 28.0, y, W - 56.0, 40.0, label, if d.state.is_some() { Face::Usual } else { Face::Off }, 10.0, act);
-                }
+                let (label, act) = if locked { ("Unlock", run("unlock")) } else { ("Lock", run("lock")) };
+                self.button(p, 28.0, y, self.w - 56.0, 40.0, label, if d.state.is_some() { Face::Usual } else { Face::Off }, 10.0, act);
                 y += 50.0;
             }
             "switch" | "input_boolean" => {
-                self.icon(16.0, y, W - 32.0, 80.0, device_icon(d), 60.0, if on { p.accent } else { p.text_faint });
+                self.icon(16.0, y, self.w - 32.0, 80.0, device_icon(d), 60.0, if on { p.accent } else { p.text_faint });
                 y += 90.0;
             }
             _ => {
-                self.at = (28.0, W - 56.0);
+                self.at = (28.0, self.w - 56.0);
                 y = self.controls(p, id, d, on, &has, y, true);
-                self.at = (60.0, W - 84.0);
+                self.at = (60.0, self.w - 84.0);
             }
         }
         y + 8.0
-    }
-
-    /// The shared devices, to add and to take away. Returns where they end.
-    pub fn choices(&mut self, p: &Palette, online: bool, groups: &[(String, Vec<Choice>)], filter: &str) -> f32 {
-        let mut y = 2.0;
-        let total: usize = groups.iter().map(|g| g.1.len()).sum();
-        if total == 0 {
-            let text = match (filter.is_empty(), online) {
-                (false, _) => "Nothing has that name",
-                (true, true) => "Nothing is shared with this PC yet",
-                (true, false) => "The devices appear once Home Assistant is reached",
-            };
-            self.centered(16.0, y + 10.0, W - 32.0, 24.0, text, 13.0, 400, p.text);
-            if filter.is_empty() && online {
-                self.centered(16.0, y + 32.0, W - 32.0, 22.0, "In Home Assistant, open Windowsill and share a room", 12.0, 400, p.text_dim);
-            }
-            return y + 70.0;
-        }
-        for (room, list) in groups {
-            self.text(18.0, y, W - 36.0, 24.0, room, 12.0, 600, p.text_dim);
-            y += 26.0;
-            for c in list {
-                self.put(LEFT, y, W - 2.0 * LEFT, 50.0, Draw::Box { color: p.card, border: Some(p.line), radius: 11.0, hot: Some(p.card_hover) }, Some(Act::Toggle { device: c.id.clone() }));
-                self.round(24.0, y + 8.0, 34.0, device_icon(&c.device), 19.0, Self::quiet(p), p.text, None);
-                self.text(68.0, y + 6.0, W - 136.0, 20.0, short_name(&c.device.name, room), 13.0, 600, p.text);
-                self.text(68.0, y + 25.0, W - 136.0, 18.0, kind_name(&c.device), 12.0, 400, p.text_dim);
-                if c.added {
-                    self.icon(W - 58.0, y + 9.0, 32.0, 32.0, "check", 21.0, p.ok);
-                } else {
-                    self.round(W - 57.0, y + 10.0, 30.0, "plus", 19.0, p.accent, p.on_accent, None);
-                }
-                y += 56.0;
-            }
-            y += 6.0;
-        }
-        y + 4.0
     }
 }

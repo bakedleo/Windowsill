@@ -9,9 +9,12 @@ pub mod core {
     pub mod pc;
     pub mod place;
     pub mod protocol;
+    pub mod risk;
     pub mod settings;
+    pub mod shortcut;
     pub mod tiles;
     pub mod update;
+    pub mod watch;
 }
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -16,6 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windowsill::core::glyph;
 use windowsill::core::icon::{icon_style, render_icon};
 use windowsill::core::place::Rect;
+use windowsill::core::shortcut::Shortcut;
 
 const WM_TRAY: u32 = WM_APP + 10;
 /// Sent by a second start of Windowsill.
@@ -156,15 +157,35 @@ pub fn create() {
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap();
         let cls = wide("WindowsillTray");
-        let wc = WNDCLASSEXW { cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32, lpfnWndProc: Some(wndproc), hInstance: hinst.into(), lpszClassName: PCWSTR(cls.as_ptr()), ..Default::default() };
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(wndproc),
+            hInstance: hinst.into(),
+            lpszClassName: PCWSTR(cls.as_ptr()),
+            ..Default::default()
+        };
         RegisterClassExW(&wc);
-        let hwnd = CreateWindowExW(WINDOW_EX_STYLE::default(), PCWSTR(cls.as_ptr()), PCWSTR(cls.as_ptr()), WS_OVERLAPPED, 0, 0, 0, 0, None, None, hinst, None).expect("tray window");
+        let hwnd =
+            CreateWindowExW(WINDOW_EX_STYLE::default(), PCWSTR(cls.as_ptr()), PCWSTR(cls.as_ptr()), WS_OVERLAPPED, 0, 0, 0, 0, None, None, hinst, None).expect("tray window");
         TASKBAR_CREATED.with(|t| *t.borrow_mut() = RegisterWindowMessageW(PCWSTR(wide("TaskbarCreated").as_ptr())));
         // Windows says at once, and then at every change, whether the monitors are on
         if let Err(e) = RegisterPowerSettingNotification(HANDLE(hwnd.0), &SESSION_DISPLAY_STATUS, DEVICE_NOTIFY_WINDOW_HANDLE) {
             log::warn!("no word about the monitors: {e}");
         }
         TRAY.with(|t| *t.borrow_mut() = Some(Tray { hwnd, shown: vec![] }));
+    }
+}
+
+/// The shortcut that opens the popup, instead of the one before. False: Windows does not give it, because
+/// another program has it.
+pub fn set_hotkey(s: Option<Shortcut>) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_NOREPEAT};
+    let Some(hwnd) = TRAY.with(|t| t.borrow().as_ref().map(|t| t.hwnd)) else {
+        return false;
+    };
+    unsafe {
+        let _ = UnregisterHotKey(hwnd, 1);
+        s.is_none_or(|s| RegisterHotKey(hwnd, 1, HOT_KEY_MODIFIERS(s.mods) | MOD_NOREPEAT, s.key).is_ok())
     }
 }
 
@@ -347,6 +368,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 0x405 => push(Cmd::BalloonClick),
                 _ => {}
             }
+            LRESULT(0)
+        }
+        WM_HOTKEY => {
+            push(Cmd::Shortcut);
             LRESULT(0)
         }
         WM_SHOW_SETTINGS => {

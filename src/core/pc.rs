@@ -2,6 +2,7 @@
 //! lets it (Settings > This PC). Never told, whatever the settings: which program is in front, window
 //! titles, what plays, and whether microphone or camera are in use.
 
+use crate::core::protocol::{Action, Device};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -119,6 +120,48 @@ impl PcAction {
     }
 }
 
+/// What of this PC can be on the popup. They work without Home Assistant.
+pub const OWN: [&str; 4] = ["pc:volume", "pc:monitors", "pc:lock", "pc:sleep"];
+
+pub fn is_own(device: &str) -> bool {
+    device.starts_with("pc:")
+}
+
+/// One of them, as if it were a device of Home Assistant.
+pub fn own_device(id: &str, facts: Option<&Facts>) -> Option<Device> {
+    let button = |name: &str, icon: &str| Device { kind: "button".into(), name: name.into(), icon: Some(icon.into()), available: true, ..Default::default() };
+    Some(match id {
+        "pc:volume" => {
+            let (volume, muted) = facts.map_or((None, None), |f| (f.volume, f.muted));
+            Device {
+                kind: "volume".into(),
+                name: "Volume".into(),
+                icon: Some(if muted == Some(true) || volume == Some(0) { "volume-off" } else { "volume-high" }.into()),
+                available: volume.is_some(),
+                can: vec!["level".into(), "mute".into()],
+                level: volume,
+                muted,
+                ..Default::default()
+            }
+        }
+        "pc:monitors" => button("Monitors off", "monitor-off"),
+        "pc:lock" => button("Lock", "monitor-lock"),
+        "pc:sleep" => Device { class: Some("sleep".into()), ..button("Sleep", "power-sleep") },
+        _ => return None,
+    })
+}
+
+pub fn own_action(id: &str, action: &Action) -> Option<PcAction> {
+    Some(match (id, action) {
+        ("pc:volume", Action::Level(l)) => PcAction::Volume((*l).min(100)),
+        ("pc:volume", Action::Mute(on)) => PcAction::Muted(*on),
+        ("pc:monitors", Action::Press("run")) => PcAction::Monitors(false),
+        ("pc:lock", Action::Press("run")) => PcAction::Lock,
+        ("pc:sleep", Action::Press("run")) => PcAction::Sleep,
+        _ => return None,
+    })
+}
+
 impl Shared {
     pub fn allows(&self, a: PcAction) -> bool {
         match a {
@@ -182,6 +225,19 @@ pub fn result(seq: i64, error: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn this_pc_has_tiles_of_its_own() {
+        for id in OWN {
+            let d = own_device(id, None).unwrap();
+            assert_eq!(crate::core::glyph::known(d.icon.as_deref(), "x"), d.icon.as_deref().unwrap());
+            assert!(is_own(id));
+        }
+        let f = Facts { volume: Some(40), muted: Some(false), ..Default::default() };
+        assert_eq!(crate::core::tiles::level(&own_device("pc:volume", Some(&f)).unwrap()), Some((40, 0)));
+        assert_eq!(own_action("pc:sleep", &Action::Press("run")), Some(PcAction::Sleep));
+        assert_eq!(own_action("light.x", &Action::Press("run")), None);
+    }
 
     fn told(s: &Shared, f: &Facts) -> Value {
         serde_json::from_str(&s.message(f)).unwrap()

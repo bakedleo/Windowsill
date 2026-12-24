@@ -65,6 +65,18 @@ pub fn premultiplied(name: &str, size: u32, zoom: f32, color: u32) -> Vec<u32> {
     mask(name, size, zoom).into_iter().map(|a| a as u32).map(|a| a << 24 | ch(16, a) | ch(8, a) | ch(0, a)).collect()
 }
 
+/// Names of icons with all of these words in them, those that begin with the first word first.
+pub fn search(text: &str, limit: usize) -> Vec<&'static str> {
+    let words: Vec<String> = text.to_lowercase().split([' ', '-']).filter(|w| !w.is_empty()).map(Into::into).collect();
+    let Some(first) = words.first() else {
+        return vec![];
+    };
+    let mut all: Vec<&str> = NAMES.lines().filter_map(|l| l.split_once(' ')).map(|l| l.0).filter(|n| words.iter().all(|w| n.contains(w.as_str()))).collect();
+    all.sort_by_key(|n| (!n.starts_with(first.as_str()), n.len()));
+    all.truncate(limit);
+    all
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

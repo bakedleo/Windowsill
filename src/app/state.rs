@@ -1,12 +1,13 @@
 //! The app itself: what is shared, what is pinned, and what every command does.
 
-use crate::app::net::{self, Link, NetMsg, Target};
-use crate::app::panel::{self, Act, Light, RoomRow, State, View, Which};
 use crate::app::cards;
-use crate::app::tiles::{Choice, TileView};
+use crate::app::designer::Designer;
+use crate::app::net::{self, Link, NetMsg, Target};
+use crate::app::panel::{self, Act, Light, Question, RoomRow, State, View, Which};
 use crate::app::pictures::Art;
+use crate::app::tiles::TileView;
 use crate::app::tray::{self, Look, MenuItem, Spec};
-use crate::app::ui::{PAGE_CONNECTION, PAGE_UPDATES};
+use crate::app::ui::{PAGE_CONNECTION, PAGE_POPUP, PAGE_UPDATES};
 use crate::app::ui_queue::{push, Cmd};
 use crate::app::updater::{self, UpdateMsg};
 use crate::app::{pc, sys, theme};
@@ -17,9 +18,11 @@ use std::sync::Arc;
 use windowsill::core::glyph;
 use windowsill::core::home::{from_level, short_name, stepped, Home};
 use windowsill::core::pc::{self as pc_core, Facts, PcAction};
-use windowsill::core::protocol::{self, Action, FromHome, Room};
+use windowsill::core::protocol::{self, Action, Device, FromHome, Room};
 use windowsill::core::settings::Settings;
-use windowsill::core::tiles::{self, Tile};
+use windowsill::core::shortcut::Shortcut;
+use windowsill::core::tiles::Tile;
+use windowsill::core::{risk, watch};
 
 pub struct Args {
     pub after_update: Option<u32>,
@@ -41,11 +44,10 @@ pub struct Update {
 /// What the popup shows.
 #[derive(Debug, Clone, PartialEq)]
 enum Screen {
-    Grid { edit: bool },
+    /// The page of the popup it was left on.
+    Grid,
     /// Everything about one device.
     Page(String),
-    /// The list to add from, with what was typed.
-    Add(String),
     /// A pinned room.
     Room(String),
 }
@@ -63,6 +65,10 @@ const NOTE_MS: u64 = 6000;
 const STEP_MS: u64 = 600;
 /// How long a scene looks pressed.
 const RAN_MS: u64 = 1500;
+/// After "Monitors off", until they go off: the hand is still on the mouse, and would wake them.
+const DARK_MS: u64 = 1200;
+/// A change this soon after it was asked for here is no news.
+const OWN_MS: u64 = 60_000;
 /// Before Home Assistant's shutdown and the like.
 const COUNTDOWN_MS: u64 = 60_000;
 
@@ -84,16 +90,25 @@ pub struct App {
     thrown_out: bool,
     seq: u64,
     screen: Screen,
+    /// The page of the popup.
+    pub(super) page: usize,
+    pub(super) design: Designer,
     note: Option<(String, u64)>,
     slid_at: u64,
     slide: Option<(String, u8)>,
     /// Numbers that are still being changed with plus and minus: what to send, and when.
     steps: HashMap<String, (Action, u64)>,
-    ask: Option<String>,
+    /// What waits for a yes.
+    ask: Option<(String, Action)>,
     ran: Option<(String, u64)>,
     /// Covers by device: the mark of the one asked for, and the picture once it came.
     art: HashMap<String, (String, Option<Arc<Art>>)>,
-    facts: Option<Box<Facts>>,
+    pub(super) facts: Option<Box<Facts>>,
+    /// The last settled state of each device, and when something was last asked of one here.
+    seen: HashMap<String, String>,
+    did: HashMap<String, u64>,
+    /// The device the last notification was about.
+    news: Option<String>,
     /// What Home Assistant was told of this PC over this connection.
     told: String,
     countdown: Option<(PcAction, u64)>,
@@ -122,7 +137,9 @@ impl App {
             online: Online::Connecting,
             thrown_out: false,
             seq: 0,
-            screen: Screen::Grid { edit: false },
+            screen: Screen::Grid,
+            page: 0,
+            design: Designer::default(),
             note: None,
             slid_at: 0,
             slide: None,
@@ -131,10 +148,14 @@ impl App {
             ran: None,
             art: HashMap::new(),
             facts: None,
+            seen: HashMap::new(),
+            did: HashMap::new(),
+            news: None,
             told: String::new(),
             countdown: None,
             countdown_win: None,
         };
+        a.set_shortcut();
         a.refresh();
         a
     }
@@ -178,7 +199,9 @@ impl App {
 
     /// Tells Home Assistant about this PC, if something it may see is new.
     pub fn tell_pc(&mut self) {
-        let (Online::Yes, Some(l), Some(f)) = (&self.online, &self.link, &self.facts) else { return };
+        let (Online::Yes, Some(l), Some(f)) = (&self.online, &self.link, &self.facts) else {
+            return;
+        };
         let text = self.settings.pc.message(f);
         if text != self.told {
             l.say(text.clone());
@@ -217,7 +240,9 @@ impl App {
 
     /// Ends the countdown, and with `now` does what it was for.
     fn end_countdown(&mut self, now: bool) {
-        let Some((a, _)) = self.countdown.take() else { return };
+        let Some((a, _)) = self.countdown.take() else {
+            return;
+        };
         self.hide_countdown();
         log::info!("{a:?}: {}", if now { "now" } else { "cancelled" });
         if now {
@@ -254,9 +279,13 @@ impl App {
         c.home.clear();
         c.certificates.clear();
         self.settings.pins.clear();
-        self.settings.tiles.clear();
+        self.settings.popup = Default::default();
+        self.settings.watched.clear();
+        self.design = Designer::default();
+        self.seen.clear();
+        self.page = 0;
         self.home = Home::default();
-        self.screen = Screen::Grid { edit: false };
+        self.screen = Screen::Grid;
         self.save();
         self.refresh();
     }
@@ -293,7 +322,8 @@ impl App {
                         (p.name, p.icon) = (r.name.clone(), r.icon.clone());
                     }
                 }
-                for t in &mut self.settings.tiles {
+                self.seen = self.home.known().filter_map(|(id, d)| Some((id.clone(), watch::settled(d)?))).collect();
+                for t in self.settings.popup.tiles_mut() {
                     if let Some(d) = self.home.device(&t.device) {
                         let icon = Some(cards::device_icon(&d).to_string());
                         changed |= t.name != d.name || t.icon != icon;
@@ -304,7 +334,10 @@ impl App {
                     self.save();
                 }
             }
-            NetMsg::Message(FromHome::State { id, device }) => self.home.set_device(id, device),
+            NetMsg::Message(FromHome::State { id, device }) => {
+                self.watch(&id, &device);
+                self.home.set_device(id, device);
+            }
             NetMsg::Message(FromHome::Result { seq, ok, message }) => {
                 self.home.answered(seq, ok, sys::mono_ms());
                 if !ok {
@@ -321,7 +354,6 @@ impl App {
             NetMsg::Message(FromHome::PcCommand { seq, action, data }) => self.asked(seq, &action, &data),
             NetMsg::Message(_) => {}
         }
-        pc::watch(self.is_online());
         self.refresh();
     }
 
@@ -340,11 +372,53 @@ impl App {
         }
     }
 
-    fn is_online(&self) -> bool {
+    pub(super) fn is_online(&self) -> bool {
         self.settings.paired() && matches!(self.online, Online::Yes)
     }
 
+    /// Says so when a device the user watches has changed.
+    fn watch(&mut self, id: &str, device: &Device) {
+        // (what comes and goes with the connection is no change)
+        let Some(to) = watch::settled(device) else {
+            return;
+        };
+        let Some(from) = self.seen.insert(id.to_string(), to.clone()) else {
+            return;
+        };
+        let Some(when) = self.settings.watched.get(id) else {
+            return;
+        };
+        let Some(text) = watch::news(device, *when, &from, &to) else {
+            return;
+        };
+        if self.did.get(id).is_some_and(|at| sys::mono_ms() < at + OWN_MS) {
+            return;
+        }
+        let room = self.room_of(id).filter(|r| !device.name.starts_with(r)).map_or(String::new(), |r| format!(" ({r})"));
+        log::info!("a watched device has changed");
+        tray::notify(&format!("{}{room}", self.name_of(id, device)), &text);
+        self.news = Some(id.to_string());
+    }
+
     // ---------------------------------------------------------------- what is shown
+
+    /// A device of Home Assistant, or something of this PC.
+    pub(super) fn device(&self, id: &str) -> Option<Device> {
+        if pc_core::is_own(id) {
+            pc_core::own_device(id, self.facts.as_deref())
+        } else {
+            self.home.device(id)
+        }
+    }
+
+    pub(super) fn room_of(&self, id: &str) -> Option<&str> {
+        self.home.rooms.iter().find(|r| r.devices.iter().any(|d| d == id)).map(|r| r.name.as_str())
+    }
+
+    /// What the user calls it, or its own name.
+    fn name_of(&self, id: &str, d: &Device) -> String {
+        self.settings.popup.tile(id).map(|t| t.own_name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| d.name.clone())
+    }
 
     fn row(&self, r: &Room) -> RoomRow {
         let lit = !self.home.on_ids(r).is_empty();
@@ -358,7 +432,9 @@ impl App {
 
     /// The room of a pinned icon, before Home Assistant has told about it.
     fn waiting_room(&self) -> Option<RoomRow> {
-        let Screen::Room(id) = &self.screen else { return None };
+        let Screen::Room(id) = &self.screen else {
+            return None;
+        };
         if !self.home.rooms.is_empty() {
             return None;
         }
@@ -375,69 +451,76 @@ impl App {
                 Some(r) => View::Room { row: self.row(r), devices: r.devices.iter().filter_map(|id| Some((id.clone(), self.home.device(id)?))).collect() },
                 None => match self.waiting_room() {
                     Some(row) => View::Room { row, devices: vec![] },
-                    None => self.grid(false),
+                    None => self.grid(),
                 },
             },
-            Screen::Page(id) => match self.home.device(id) {
-                Some(device) => View::Page { id: id.clone(), name: device.name.clone(), device },
-                None => self.grid(false),
+            Screen::Page(id) => match self.device(id) {
+                Some(device) => View::Page { id: id.clone(), name: self.name_of(id, &device), device },
+                None => self.grid(),
             },
-            Screen::Add(filter) => View::Add { groups: self.choices(filter), filter: filter.clone() },
-            Screen::Grid { edit } => self.grid(*edit),
+            Screen::Grid => self.grid(),
         };
         let shown = |id: &String| self.art.get(id).filter(|a| self.home.device(id).is_some_and(|d| d.picture.as_ref() == Some(&a.0))).and_then(|a| a.1.clone());
         let art = self.shown_devices().iter().filter_map(|id| Some((id.clone(), shown(id)?))).collect();
+        let ask = self.ask.as_ref().and_then(|(id, action)| {
+            let d = self.device(id)?;
+            let (text, yes) = risk::question(&d, &self.name_of(id, &d), action)?;
+            Some(Question { icon: self.icon_of(id, &d), text, yes: yes.into() })
+        });
         State {
+            grid: (self.settings.popup.columns, self.settings.popup.rows),
             // (what a menu on Windowsill's own icon would offer)
-            update: self.update.available.clone().filter(|_| matches!(view, View::Grid { edit: false, .. } | View::Welcome)),
+            update: self.update.available.clone().filter(|_| !matches!(view, View::Page { .. } | View::Room { .. })),
             view,
             online: self.is_online(),
             light,
             status,
             note: self.note.as_ref().map(|n| n.0.clone()),
-            ask: self.ask.clone(),
+            ask,
             ran: self.ran.as_ref().map(|r| r.0.clone()),
             art,
         }
     }
 
-    fn grid(&self, edit: bool) -> View {
-        let known = !self.home.rooms.is_empty() || self.is_online();
-        let tiles = self
-            .settings
-            .tiles
-            .iter()
-            .map(|t| {
-                let device = self.home.device(&t.device);
-                let room = self.home.rooms.iter().find(|r| r.devices.contains(&t.device)).map_or("", |r| r.name.as_str());
-                TileView { id: t.device.clone(), size: t.size, name: t.name.clone(), short: short_name(&t.name, room).into(), icon: t.icon.clone().unwrap_or_default(), device }
-            })
-            // (no longer shared: it waits in case the device comes back, and can be taken away while editing)
-            .filter(|t| t.device.is_some() || edit || !known)
-            .collect();
-        let home = &self.settings.connection.home;
-        View::Grid { tiles, edit, home: if home.is_empty() { "Home Assistant".into() } else { home.clone() } }
+    fn icon_of(&self, id: &str, d: &Device) -> String {
+        let own = self.settings.popup.tile(id).map(|t| t.own_icon.as_str()).filter(|i| !i.is_empty());
+        glyph::known(own, cards::device_icon(d)).to_string()
     }
 
-    /// The shared devices by room, as far as they fit what was typed.
-    fn choices(&self, filter: &str) -> Vec<(String, Vec<Choice>)> {
-        let words: Vec<String> = filter.to_lowercase().split_whitespace().map(Into::into).collect();
-        let mut seen = std::collections::HashSet::new();
-        let mut out = vec![];
-        for r in &self.home.rooms {
-            let mut list = vec![];
-            for id in &r.devices {
-                let Some(device) = self.home.device(id) else { continue };
-                let all = format!("{} {}", r.name, device.name).to_lowercase();
-                if words.iter().all(|w| all.contains(w)) && seen.insert(id.clone()) {
-                    list.push(Choice { id: id.clone(), added: self.settings.tiles.iter().any(|t| t.device == *id), device });
-                }
-            }
-            if !list.is_empty() {
-                out.push((r.name.clone(), list));
-            }
+    pub(super) fn tile_view(&self, t: &Tile) -> TileView {
+        let device = self.device(&t.device);
+        let (name, short) = match t.own_name.as_str() {
+            "" => (t.name.clone(), short_name(&t.name, self.room_of(&t.device).unwrap_or("")).to_string()),
+            own => (own.to_string(), own.to_string()),
+        };
+        let icon = match &device {
+            Some(d) => self.icon_of(&t.device, d),
+            None => Some(t.own_icon.clone()).filter(|i| !i.is_empty()).or(t.icon.clone()).unwrap_or_default(),
+        };
+        TileView { id: t.device.clone(), size: t.size, at: (t.col, t.row), name, short, icon, picked: !t.own_icon.is_empty(), device }
+    }
+
+    /// What stands at the top of a page of the popup.
+    pub(super) fn page_title(&self, page: usize) -> String {
+        let name = self.settings.popup.pages.get(page).map_or("", |p| p.name.as_str());
+        match (name, page, self.settings.connection.home.as_str()) {
+            ("", 0, "") => "Home Assistant".into(),
+            ("", 0, home) => home.into(),
+            ("", n, _) => format!("Page {}", n + 1),
+            (name, ..) => name.into(),
         }
-        out
+    }
+
+    fn grid(&self) -> View {
+        let popup = &self.settings.popup;
+        if popup.is_empty() {
+            return View::Empty { home: self.page_title(0) };
+        }
+        let known = !self.home.rooms.is_empty() || self.is_online();
+        let page = self.page.min(popup.pages.len() - 1);
+        // (what is no longer shared waits in case it comes back; Settings still shows it)
+        let tiles = popup.pages[page].tiles.iter().map(|t| self.tile_view(t)).filter(|t| t.device.is_some() || !known).collect();
+        View::Grid { tiles, title: self.page_title(page), page, pages: popup.pages.len() }
     }
 
     /// The devices on the screen now.
@@ -445,27 +528,19 @@ impl App {
         match &self.screen {
             Screen::Room(id) => self.home.room(id).map(|r| r.devices.clone()).unwrap_or_default(),
             Screen::Page(id) => vec![id.clone()],
-            Screen::Grid { .. } => self.settings.tiles.iter().map(|t| t.device.clone()).collect(),
-            Screen::Add(_) => vec![],
+            Screen::Grid => self.settings.popup.tiles().map(|t| t.device.clone()).collect(),
         }
-    }
-
-    fn toggle_tile(&mut self, id: &str) {
-        let before = self.settings.tiles.len();
-        self.settings.tiles.retain(|t| t.device != id);
-        if self.settings.tiles.len() == before {
-            let Some(d) = self.home.device(id) else { return };
-            let icon = Some(cards::device_icon(&d).to_string());
-            self.settings.tiles.push(Tile { device: id.into(), size: tiles::sizes(&d)[0], name: d.name, icon });
-        }
-        self.save();
     }
 
     /// Asks for the covers of what is shown, if they are not here yet.
     fn want_covers(&mut self) {
-        let Some(l) = self.link.as_ref().filter(|_| matches!(self.online, Online::Yes)) else { return };
+        let Some(l) = self.link.as_ref().filter(|_| matches!(self.online, Online::Yes)) else {
+            return;
+        };
         for id in &self.shown_devices() {
-            let Some(mark) = self.home.device(id).and_then(|d| d.picture) else { continue };
+            let Some(mark) = self.home.device(id).and_then(|d| d.picture) else {
+                continue;
+            };
             if self.art.get(id).map_or(true, |a| a.0 != mark) {
                 l.say(protocol::picture(id));
                 self.art.insert(id.clone(), (mark, None));
@@ -475,6 +550,9 @@ impl App {
 
     /// Brings icons, panel and Settings up to date.
     pub fn refresh(&mut self) {
+        // (this PC is looked at for Home Assistant, and for its volume on the popup)
+        let own = self.settings.popup.tile("pc:volume").is_some() && (panel::is_open() || self.settings_open());
+        pc::watch(self.is_online() || own);
         let (light, status) = self.status();
         let dot = match light {
             Light::Ok => Some(tray::DOT_OK),
@@ -519,7 +597,7 @@ impl App {
     /// Brings back the popup that was left open somewhere.
     fn reopen(&mut self) {
         if let Some(at) = self.settings.popup_at {
-            self.screen = Screen::Grid { edit: false };
+            self.screen = Screen::Grid;
             panel::show(self.panel_state(), tray::MAIN, Some(at));
         }
     }
@@ -534,10 +612,12 @@ impl App {
 
     fn open_panel(&mut self, icon: u32) {
         self.close_panel();
-        self.screen = self.room_of_icon(icon).map_or(Screen::Grid { edit: false }, Screen::Room);
+        self.page = self.page.min(self.settings.popup.pages.len() - 1);
+        self.screen = self.room_of_icon(icon).map_or(Screen::Grid, Screen::Room);
         (self.note, self.ask) = (None, None);
         self.want_covers();
         panel::show(self.panel_state(), icon, None);
+        self.refresh();
     }
 
     pub fn pin(&mut self, room: &str, on: bool) {
@@ -555,28 +635,63 @@ impl App {
         self.seq
     }
 
+    /// Something for this PC itself.
+    fn act_here(&mut self, a: PcAction) {
+        if let Some(f) = &mut self.facts {
+            match a {
+                PcAction::Volume(v) => f.volume = Some(v),
+                PcAction::Muted(on) => f.muted = Some(on),
+                _ => {}
+            }
+        }
+        let wait = if a == PcAction::Monitors(false) { DARK_MS } else { 0 };
+        if !matches!(a, PcAction::Volume(_) | PcAction::Muted(_)) {
+            panel::dismiss();
+        }
+        slint::Timer::single_shot(std::time::Duration::from_millis(wait), move || pc::act(a, false, tray::window(), None));
+    }
+
+    /// Registers the shortcut with Windows. False: another program has it.
+    pub(super) fn set_shortcut(&self) -> bool {
+        tray::set_hotkey(Shortcut::parse(&self.settings.shortcut))
+    }
+
     fn act(&mut self, device: &str, action: Action) {
+        if pc_core::is_own(device) {
+            if let Some(a) = pc_core::own_action(device, &action) {
+                self.act_here(a);
+            }
+            return;
+        }
         let seq = self.next_seq();
-        let Some(l) = self.link.as_ref().filter(|_| matches!(self.online, Online::Yes)) else { return };
+        let Some(l) = self.link.as_ref().filter(|_| matches!(self.online, Online::Yes)) else {
+            return;
+        };
         l.say(protocol::command(seq, device, &action));
         self.home.wish(device, &action, seq, sys::mono_ms());
+        self.did.insert(device.to_string(), sys::mono_ms());
     }
 
     fn all_off(&mut self, room: &str) {
         let seq = self.next_seq();
-        let Some(l) = self.link.as_ref().filter(|_| matches!(self.online, Online::Yes)) else { return };
-        let Some(on) = self.home.room(room).map(|r| self.home.on_ids(r)) else { return };
+        let Some(l) = self.link.as_ref().filter(|_| matches!(self.online, Online::Yes)) else {
+            return;
+        };
+        let Some(on) = self.home.room(room).map(|r| self.home.on_ids(r)) else {
+            return;
+        };
         l.say(protocol::all_off(seq, room));
         let now = sys::mono_ms();
         on.iter().for_each(|id| self.home.wish(id, &Action::Off, seq, now));
+        self.did.extend(on.into_iter().map(|id| (id, now)));
     }
 
     /// What a slider at `level` means for a device, and whether it may follow the slider all the way.
     fn level(&self, device: &str, level: u8) -> Option<(Action, bool)> {
-        let d = self.home.device(device)?;
+        let d = self.device(device)?;
         Some(match d.kind.as_str() {
             "light" => (Action::Brightness(level), true),
-            "media_player" => (Action::Level(level), true),
+            "media_player" | "volume" => (Action::Level(level), true),
             "number" | "input_number" => (Action::Target(from_level(&d, level)?), false),
             // (a motor should not start and stop on the way)
             _ => (Action::Level(level), false),
@@ -586,7 +701,9 @@ impl App {
     /// While a slider moves, only some of its steps are sent, and always the last one.
     fn slide(&mut self, device: String, level: u8, done: bool) {
         let now = sys::mono_ms();
-        let Some((action, follow)) = self.level(&device, level) else { return };
+        let Some((action, follow)) = self.level(&device, level) else {
+            return;
+        };
         if done || (follow && now >= self.slid_at + SLIDE_MS) {
             self.slide = None;
             self.slid_at = now;
@@ -595,7 +712,10 @@ impl App {
         }
         // (the number of a request that is not sent: only shown for now)
         let seq = self.next_seq();
-        self.home.wish(&device, &action, seq, now);
+        match (&action, &mut self.facts) {
+            (Action::Level(l), Some(f)) if pc_core::is_own(&device) => f.volume = Some(*l),
+            _ => self.home.wish(&device, &action, seq, now),
+        }
         if follow {
             if self.slide.is_none() {
                 let wait = self.slid_at + SLIDE_MS - now;
@@ -607,7 +727,9 @@ impl App {
 
     /// Plus or minus. Several presses in a row become one request.
     fn step(&mut self, device: String, which: Which, up: bool) {
-        let Some(d) = self.home.device(&device).filter(|_| self.is_online()) else { return };
+        let Some(d) = self.home.device(&device).filter(|_| self.is_online()) else {
+            return;
+        };
         let action = match (which, d.target, d.low, d.high) {
             (Which::Target, Some(t), ..) => Action::Target(stepped(&d, t, up)),
             (Which::Low, _, Some(low), Some(high)) => Action::Range(stepped(&d, low, up).min(high), high),
@@ -621,7 +743,9 @@ impl App {
 
     /// The list of a device's modes, under its button.
     fn choose(&mut self, device: String) {
-        let Some(d) = self.home.device(&device) else { return };
+        let Some(d) = self.home.device(&device) else {
+            return;
+        };
         let items = d.modes.iter().enumerate().map(|(i, m)| MenuItem { id: i as u32 + 1, text: m.name.clone(), checked: d.mode.as_ref() == Some(&m.id) }).collect();
         let modes: Vec<String> = d.modes.into_iter().map(|m| m.id).collect();
         let at = panel::below(&Act::Choose { device: device.clone() });
@@ -631,44 +755,14 @@ impl App {
     fn on_panel(&mut self, a: Act) {
         self.note = None;
         // (a question is answered by its own two buttons; anything else takes it back)
-        self.ask = None;
+        let asked = self.ask.take();
         match a {
             Act::Open { device } => self.screen = Screen::Page(device),
-            Act::Back => self.screen = Screen::Grid { edit: matches!(self.screen, Screen::Add(_)) && !self.settings.tiles.is_empty() },
-            Act::Edit => self.screen = Screen::Grid { edit: true },
-            Act::Done => self.screen = Screen::Grid { edit: false },
-            Act::Add => self.screen = Screen::Add(String::new()),
-            Act::Toggle { device } | Act::Remove { device } => {
-                self.toggle_tile(&device);
-                // (nothing left to edit)
-                if self.settings.tiles.is_empty() && matches!(self.screen, Screen::Grid { .. }) {
-                    self.screen = Screen::Grid { edit: false };
-                }
-            }
-            Act::Resize { device } => {
-                let d = self.home.device(&device);
-                if let (Some(d), Some(t)) = (d, self.settings.tiles.iter_mut().find(|t| t.device == device)) {
-                    t.size = tiles::next_size(&d, t.size);
-                    self.save();
-                }
-            }
-            Act::Move { device, to } => {
-                let all = &mut self.settings.tiles;
-                if let Some(i) = all.iter().position(|t| t.device == device).filter(|_| to < all.len()) {
-                    let t = all.remove(i);
-                    all.insert(to, t);
-                }
-            }
-            Act::Dropped => self.save(),
-            Act::Grab { .. } => {}
-            Act::Type(c) => {
-                if let Screen::Add(text) = &mut self.screen {
-                    if c == '\u{8}' {
-                        text.pop();
-                    } else if text.chars().count() < 40 {
-                        text.push(c);
-                    }
-                }
+            Act::Back => self.screen = Screen::Grid,
+            Act::Flip(page) => self.page = page.min(self.settings.popup.pages.len() - 1),
+            Act::Design => {
+                panel::dismiss();
+                self.open_settings(Some(PAGE_POPUP));
             }
             Act::Moved(x, y) => {
                 // (a room's panel stays too, but only the popup itself comes back after a restart)
@@ -679,7 +773,17 @@ impl App {
             }
             Act::PinRoom(id) => self.pin(&id, !self.settings.is_pinned(&id)),
             Act::AllOff(id) => self.all_off(&id),
+            Act::Yes => {
+                if let Some((device, action)) = asked {
+                    self.act(&device, action);
+                }
+            }
             Act::Do { device, action } => {
+                let asks = self.settings.popup.tile(&device).is_none_or(|t| !t.at_once);
+                if asks && self.device(&device).is_some_and(|d| risk::question(&d, "", &action).is_some()) {
+                    self.ask = Some((device, action));
+                    return self.refresh();
+                }
                 if action == Action::Press("run") {
                     self.ran = Some((device.clone(), sys::mono_ms() + RAN_MS));
                 }
@@ -687,24 +791,17 @@ impl App {
             }
             Act::Step { device, which, up } => self.step(device, which, up),
             Act::Choose { device } => self.choose(device),
-            Act::Ask { device } => {
-                if matches!(self.screen, Screen::Grid { .. }) {
-                    self.screen = Screen::Page(device.clone());
-                }
-                self.ask = Some(device);
-            }
             Act::NotNow => {}
             Act::Update => {
                 panel::dismiss();
                 self.open_settings(Some(PAGE_UPDATES));
-                self.update_now();
             }
             Act::Slide { device, level, done } => self.slide(device, level, done),
             Act::TryAgain => self.try_now(),
             Act::Close => self.close_panel(),
             Act::Settings => {
                 panel::dismiss();
-                self.open_settings(None);
+                self.open_settings(self.settings.paired().then_some(PAGE_POPUP));
             }
             Act::Connect => {
                 panel::dismiss();
@@ -735,6 +832,22 @@ impl App {
                 self.refresh();
             }
             Cmd::MenuClosed => panel::after_menu(),
+            Cmd::Shortcut => {
+                if panel::is_open() && panel::open_for() == Some(tray::MAIN) {
+                    self.close_panel();
+                } else {
+                    self.open_panel(tray::MAIN);
+                }
+            }
+            Cmd::BalloonClick if self.news.is_some() => {
+                // (what the notification was about)
+                let device = self.news.take().filter(|id| self.home.device(id).is_some());
+                self.open_panel(tray::MAIN);
+                if let Some(id) = device {
+                    self.screen = Screen::Page(id);
+                    self.refresh();
+                }
+            }
             Cmd::BalloonClick => self.open_settings(self.update.available.is_some().then_some(PAGE_UPDATES)),
             Cmd::ShowSettings => self.open_settings(None),
             Cmd::ThemeChanged => {
@@ -747,13 +860,25 @@ impl App {
                 self.try_now();
             }
             Cmd::PcFacts(f) => {
-                self.facts = Some(f);
+                let sound = |f: &Facts| (f.volume, f.muted);
+                let new = self.facts.as_deref().map(sound) != Some(sound(&f));
+                // (not while the slider is moved here: it would jump back)
+                if sys::mono_ms() < self.slid_at + 2000 {
+                    let (volume, muted) = self.facts.as_deref().map(sound).unwrap_or_default();
+                    self.facts = Some(Box::new(Facts { volume, muted, ..*f }));
+                } else {
+                    self.facts = Some(f);
+                }
                 self.tell_pc();
+                if new && self.settings.popup.tile("pc:volume").is_some() {
+                    self.refresh();
+                }
             }
             Cmd::PcAsked { seq, action, data } => self.asked(seq, &action, &data),
             Cmd::PcDone { seq: Some(seq), error } => self.answer(seq, error.as_deref()),
             Cmd::PcDone { seq: None, error } => {
                 if let Some(e) = error {
+                    self.news = None;
                     tray::notify("Windowsill", &e);
                 }
             }
@@ -796,6 +921,7 @@ impl App {
                     self.update.ready = None; // an older one was downloaded earlier
                 }
                 if !self.update.asked && self.update.available.as_ref() != Some(&version) {
+                    self.news = None;
                     tray::notify("Windowsill update", &format!("Version {version} is available. Open Settings > Updates to install it."));
                 }
                 self.update.available = Some(version);
@@ -851,6 +977,7 @@ impl App {
             Err(e) => format!("Update failed: {e:#}"),
         };
         tray::create();
+        self.set_shortcut();
         // (the new version may have taken over the connection)
         self.connect();
         self.reopen();

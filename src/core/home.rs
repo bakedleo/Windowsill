@@ -124,6 +124,11 @@ impl Home {
         self.devices.insert(id, device);
     }
 
+    /// All devices as Home Assistant reported them.
+    pub fn known(&self) -> impl Iterator<Item = (&String, &Device)> {
+        self.devices.iter()
+    }
+
     pub fn room(&self, id: &str) -> Option<&Room> {
         self.rooms.iter().find(|r| r.id == id)
     }
@@ -271,7 +276,11 @@ pub fn short_name<'a>(name: &'a str, room: &str) -> &'a str {
             let rest = &name[room.len()..];
             let short = rest.trim_start();
             // (not "Officer" in the Office, and never nothing)
-            if short.is_empty() || short.len() == rest.len() { name } else { short }
+            if short.is_empty() || short.len() == rest.len() {
+                name
+            } else {
+                short
+            }
         }
         _ => name,
     }
@@ -347,7 +356,16 @@ mod tests {
     fn other_kinds_show_what_is_asked_for() {
         let fan = Device { kind: "fan".into(), available: true, on: Some(false), level: Some(0), ..Default::default() };
         let mut h = Home::default();
-        h.set_rooms(vec![], HashMap::from([("f".into(), fan.clone()), ("m".into(), Device { kind: "media_player".into(), available: true, state: Some("paused".into()), text: Some("Paused".into()), on: Some(false), ..Default::default() })]));
+        h.set_rooms(
+            vec![],
+            HashMap::from([
+                ("f".into(), fan.clone()),
+                (
+                    "m".into(),
+                    Device { kind: "media_player".into(), available: true, state: Some("paused".into()), text: Some("Paused".into()), on: Some(false), ..Default::default() },
+                ),
+            ]),
+        );
         h.wish("f", &Action::Off, 1, 0);
         h.wish("f", &Action::Level(67), 2, 0);
         assert_eq!((h.device("f").unwrap().on, h.device("f").unwrap().level), (Some(true), Some(67)));
@@ -386,7 +404,14 @@ mod tests {
     #[test]
     fn a_room_in_a_line() {
         let mut h = home();
-        let sensor = |class: &str, text: &str, unit: &str| Device { kind: "sensor".into(), available: true, class: Some(class.into()), text: Some(text.into()), unit: Some(unit.into()), ..Default::default() };
+        let sensor = |class: &str, text: &str, unit: &str| Device {
+            kind: "sensor".into(),
+            available: true,
+            class: Some(class.into()),
+            text: Some(text.into()),
+            unit: Some(unit.into()),
+            ..Default::default()
+        };
         let room = Room { devices: vec!["t".into(), "h".into()], ..Default::default() };
         h.devices.insert("t".into(), sensor("temperature", "70.4", "°F"));
         h.devices.insert("h".into(), sensor("humidity", "49", "%"));

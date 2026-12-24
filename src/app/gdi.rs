@@ -43,3 +43,23 @@ impl Drop for Buffer {
         }
     }
 }
+
+/// What `draw` paints, as 0x00RRGGBB from the top left.
+pub fn pixels(w: i32, h: i32, draw: impl FnOnce(HDC)) -> Vec<u32> {
+    let (w, h) = (w.max(1), h.max(1));
+    let mut out = vec![0u32; (w * h) as usize];
+    unsafe {
+        let screen = GetDC(None);
+        let b = Buffer::new(screen, w, h);
+        draw(b.dc);
+        let mut info = BITMAPINFO::default();
+        // (a negative height: the first line is the top one)
+        info.bmiHeader = BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() };
+        // (a bitmap that is selected cannot be read)
+        SelectObject(b.dc, b.old);
+        GetDIBits(b.dc, b.bmp, 0, h as u32, Some(out.as_mut_ptr() as *mut _), &mut info, DIB_RGB_COLORS);
+        ReleaseDC(None, screen);
+    }
+    out.iter_mut().for_each(|p| *p &= 0xffffff);
+    out
+}

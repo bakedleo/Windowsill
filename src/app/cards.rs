@@ -1,6 +1,6 @@
 //! What a room's panel shows for each kind of device.
 
-use crate::app::panel::{Act, Draw, Maker, Which, AMBER, W};
+use crate::app::panel::{Act, Draw, Maker, Which, AMBER};
 use crate::app::pictures::Art;
 use crate::app::text::{font, measure, Align};
 use crate::app::theme::Palette;
@@ -23,8 +23,6 @@ pub fn is_chip(d: &Device) -> bool {
 pub struct Room<'a> {
     pub name: &'a str,
     pub online: bool,
-    /// The lock whose "Unlock" waits for a yes.
-    pub ask: Option<&'a str>,
     /// The scene or button that was just pressed.
     pub ran: Option<&'a str>,
     pub art: &'a [(String, Arc<Art>)],
@@ -110,6 +108,8 @@ pub fn sub(d: &Device) -> String {
             Some(t) => format!("{}: {t}", word(d)),
             None => word(d),
         },
+        "volume" if d.muted == Some(true) => "Muted".into(),
+        "volume" => format!("{}%", d.level.unwrap_or(0)),
         "cover" | "valve" | "lock" | "vacuum" | "binary_sensor" => word(d),
         "sensor" => reading(d).unwrap_or_else(|| "Unknown".into()),
         "select" | "input_select" => d.mode.as_ref().map(|m| mode_name(d, m)).unwrap_or_else(|| "Nothing chosen".into()),
@@ -232,7 +232,7 @@ impl Maker {
 
     /// Scenes and the like: a pill each, as many in a line as fit.
     fn chips(&mut self, p: &Palette, room: &Room, devices: &[(String, Device)], y: f32) -> f32 {
-        let (left, right) = (12.0, W - 12.0);
+        let (left, right) = (12.0, self.w - 12.0);
         let (mut x, mut y) = (left, y + 4.0);
         let f = font(13.0, 600, self.s);
         for (id, d) in devices {
@@ -258,13 +258,13 @@ impl Maker {
         let can = |what: &str| usable && d.can.iter().any(|c| c == what);
         // the card itself comes first, and is as high as what is on it turns out to be
         let back = self.els.len();
-        self.put(12.0, y, W - 24.0, 52.0, Draw::Box { color: p.card, border: Some(p.line), radius: 7.0, hot: None }, None);
+        self.put(12.0, y, self.w - 24.0, 52.0, Draw::Box { color: p.card, border: Some(p.line), radius: 7.0, hot: None }, None);
         self.device_icon(p, room, id, d, usable, y);
 
         let toggle = switch(d);
         let run = |name: &'static str| Act::Do { device: id.into(), action: Action::Press(name) };
         // what stands at the right of the name
-        let mut right = W - 24.0;
+        let mut right = self.w - 24.0;
         let state = d.state.as_deref().unwrap_or("");
         match d.kind.as_str() {
             "climate" if d.target.is_some() => {
@@ -279,7 +279,7 @@ impl Maker {
             "lock" => {
                 let locked = matches!(state, "locked" | "locking");
                 right -= 84.0;
-                let act = if locked { Act::Ask { device: id.into() } } else { run("lock") };
+                let act = run(if locked { "unlock" } else { "lock" });
                 let face = if usable && !state.is_empty() { Face::Usual } else { Face::Off };
                 self.button(p, right, y + 9.0, 84.0, 34.0, if locked { "Unlock" } else { "Lock" }, face, 6.0, act);
             }
@@ -304,7 +304,7 @@ impl Maker {
         let name = short_name(&d.name, room.name);
         let color = if d.available { p.text } else { p.text_faint };
         // a value at the right says it all
-        if d.kind == "sensor" && right < W - 24.0 {
+        if d.kind == "sensor" && right < self.w - 24.0 {
             self.text(60.0, y, width, 52.0, name, 14.0, 600, color);
         } else {
             self.text(60.0, y + 7.0, width, 21.0, name, 14.0, 600, color);
@@ -314,13 +314,6 @@ impl Maker {
         let mut at = y + 48.0;
         if usable {
             at = self.controls(p, id, d, on, &can, at, false);
-        }
-        if usable && room.ask == Some(id) {
-            self.text(60.0, at - 2.0, W - 84.0, 22.0, &format!("Unlock {name}?"), 13.0, 600, p.text);
-            let w = (W - 90.0) / 2.0;
-            self.button(p, 60.0, at + 22.0, w, 34.0, "Unlock", Face::Chosen, 6.0, run("unlock"));
-            self.button(p, 66.0 + w, at + 22.0, w, 34.0, "Cancel", Face::Usual, 6.0, Act::NotNow);
-            at += 64.0;
         }
         let h = if at > y + 48.0 { at - y + 2.0 } else { 52.0 };
         self.els[back].r.bottom = self.px(y + h);
@@ -480,6 +473,11 @@ impl Maker {
                     self.slider(p, x, at, all, id, level, 0, Some(format!("{level}%")));
                     at += 30.0;
                 }
+            }
+            "volume" => {
+                let muted = d.muted == Some(true);
+                self.row(p, at, id, vec![(if muted { "Unmute" } else { "Mute" }.to_string(), Action::Mute(!muted), chosen(muted))]);
+                at += 40.0;
             }
             "vacuum" => {
                 let mut buttons = vec![];
