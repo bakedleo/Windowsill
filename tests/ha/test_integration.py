@@ -13,7 +13,7 @@ import aiohttp
 import pytest
 import pytest_asyncio
 
-from home import URL, Home, Pc
+from home import REPO, URL, Home, Pc
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -747,3 +747,9 @@ async def test_nothing_went_wrong_in_the_log(s):
     ]
     # (the deliberately broken switch is Home Assistant's to report)
     assert not [line for line in bad if "nothing.here" not in line], bad
+
+
+async def test_one_manifest() -> None:
+    """HAIGS refuses the source archive when a second manifest.json is in it."""
+    found = [f for part in ("custom_components", "tests") for f in (REPO / part).rglob("manifest.json")]
+    assert found == [REPO / "custom_components" / "windowsill" / "manifest.json"]
