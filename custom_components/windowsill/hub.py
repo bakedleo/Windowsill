@@ -13,6 +13,7 @@ from .pairing import Pairing, PairingCode, PairResult, hash_key, key_matches, ne
 
 if TYPE_CHECKING:
     from .connection import Connection
+    from .pc import Report
 
 type WindowsillConfigEntry = ConfigEntry[Hub]
 
@@ -98,8 +99,20 @@ class Hub:
             self._tell()
 
     @callback
+    def report(self, pc: str) -> Report | None:
+        """Return what a connected PC told about itself."""
+        connection = self.connections.get(pc)
+        return connection.report if connection else None
+
+    @callback
+    def reported(self, connection: Connection) -> None:
+        """Pass on that a PC told something new."""
+        if self.connections.get(connection.pc) is connection:
+            self._tell()
+
+    @callback
     def listen(self, listener: Callable[[], None]) -> Callable[[], None]:
-        """Call `listener` when PCs come, go, connect or disconnect."""
+        """Call `listener` when PCs come, go, connect, disconnect or tell something."""
         self._listeners.append(listener)
         return lambda: self._listeners.remove(listener)
 

@@ -575,6 +575,135 @@ async def test_connected_sensor_and_rename(s):
     await s.home.wait_state(sensor, "off")
 
 
+FACTS = {
+    "locked": False,
+    "idle": 3,
+    "user": "alex",
+    "monitors": True,
+    "full_screen": False,
+    "cpu": 12,
+    "gpu": None,
+    "memory": 48.5,
+    "boot": "2026-12-24T07:00:00+00:00",
+    "disks": {"C": 412.0, "cd": 1, "Ä": 1},
+    "volume": 40,
+    "muted": False,
+    "title": "Secret plans",
+}
+
+
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
+async def den(s):
+    """A PC that tells about itself."""
+    pc = await pair(s, "DEN")
+    yield pc
+    await pc.close()
+    await s.home.remove_subentry(s.entry, (await s.home.subentries(s.entry))["DEN"]["subentry_id"])
+    await asyncio.sleep(0.3)
+    assert not await den_states(s)
+
+
+async def den_states(s) -> dict[str, str]:
+    states = await s.home.get("/api/states")
+    return {
+        e["entity_id"].replace(".den_", "."): e["state"]
+        for e in states
+        if e["entity_id"].split(".")[1][:4] == "den_"
+    }
+
+
+async def tell(s, den, can: list, **changes) -> dict[str, str]:
+    facts = {k: v for k, v in (FACTS | changes).items() if v != "leave out"}
+    await den.ws.send_json({"type": "pc", "facts": facts, "can": can})
+    await asyncio.sleep(0.4)
+    return await den_states(s)
+
+
+async def test_pc_as_a_device(s, den):
+    await den.connect()
+    assert await den_states(s) == {"binary_sensor.connected": "on"}
+    now = await tell(s, den, [])
+    assert now == {
+        "binary_sensor.connected": "on",
+        "binary_sensor.locked": "off",
+        "binary_sensor.full_screen": "off",
+        "binary_sensor.monitors": "on",
+        "binary_sensor.muted": "off",
+        "sensor.idle_time": "3",
+        "sensor.signed_in_user": "alex",
+        "sensor.cpu_load": "12",
+        "sensor.memory_used": "48.5",
+        "sensor.last_boot": "2026-12-24T07:00:00+00:00",
+        "sensor.free_space_c": "412.0",
+        "sensor.volume": "40",
+    }
+    now = await tell(s, den, [], locked=True, gpu=7, memory="much", idle=-1)
+    assert (now["binary_sensor.locked"], now["sensor.gpu_load"]) == ("on", "7")
+    assert (now["sensor.memory_used"], now["sensor.idle_time"]) == ("unknown", "unknown")
+    # what the PC no longer shares is gone, and not only without a value
+    now = await tell(s, den, [], user="leave out", gpu=None)
+    assert "sensor.signed_in_user" not in now
+    assert now["sensor.gpu_load"] == "unknown"
+    await den.close()
+    await s.home.wait_state("binary_sensor.den_connected", "off")
+    assert set((await den_states(s)).values()) == {"off", "unavailable"}
+
+
+async def test_pc_is_asked(s, den):
+    await den.connect()
+    everything = ["lock", "sleep", "shut_down", "monitors", "volume", "format_the_disk", 7]
+    now = await tell(s, den, everything)
+    assert {k for k in now if k.startswith("button.")} == {"button.lock", "button.sleep", "button.shut_down"}
+    assert (now["switch.monitors"], now["switch.mute"], now["number.volume"]) == ("on", "off", "40")
+    assert not {"binary_sensor.monitors", "binary_sensor.muted", "sensor.volume"} & set(now)
+
+    async def ask(action: str, entity: str, reply: dict, **data) -> tuple[dict, bool]:
+        async def press() -> bool:
+            try:
+                await s.home.call(action, entity, **data)
+            except AssertionError:
+                return False
+            return True
+
+        pressed = asyncio.create_task(press())
+        asked = await den.read("pc_command")
+        await den.ws.send_json({"type": "pc_result", "seq": asked["seq"], **reply})
+        return {k: asked[k] for k in ("action", "data")}, await pressed
+
+    yes = {"ok": True}
+    assert await ask("button.press", "button.den_shut_down", yes) == (
+        {"action": "shut_down", "data": {}},
+        True,
+    )
+    assert await ask("number.set_value", "number.den_volume", yes, value=55) == (
+        {"action": "volume", "data": {"level": 55}},
+        True,
+    )
+    assert await ask("switch.turn_off", "switch.den_monitors", yes) == (
+        {"action": "monitors", "data": {"on": False}},
+        True,
+    )
+    assert (await ask("switch.turn_on", "switch.den_mute", {"ok": False, "message": "No sound device"}))[
+        1
+    ] is False
+    # taken back at the PC
+    now = await tell(s, den, ["lock"])
+    assert {k for k in now if k.split(".")[0] in ("button", "switch", "number")} == {"button.lock"}
+    assert now["binary_sensor.monitors"] == "on"
+    await den.close()
+
+
+async def test_pc_gone_while_asked(s, den):
+    await den.connect()
+    await tell(s, den, ["lock"])
+    pressed = asyncio.create_task(s.home.call("button.press", "button.den_lock"))
+    await den.read("pc_command")
+    await den.close()
+    with pytest.raises(AssertionError):
+        await asyncio.wait_for(pressed, 5)
+    assert (await den_states(s))["button.lock"] == "unavailable"
+
+
 async def test_removed_pc_is_out_at_once(s):
     pc = await pair(s, "GONE")
     sub = (await s.home.subentries(s.entry))["GONE"]["subentry_id"]
@@ -586,6 +715,7 @@ async def test_removed_pc_is_out_at_once(s):
     assert (await pc.read("bye"))["reason"] == "removed"
     assert (await pc.connect())["reason"] == "not_paired"
     assert (await s.home.state("input_boolean.secret"))["state"] == "off"
+    await asyncio.sleep(0.2)
     assert not any("gone" in e["entity_id"] for e in await s.home.get("/api/states"))
     await s.home.remove_subentry(s.entry, room["subentry_id"])
 

@@ -1,6 +1,7 @@
 //! What the app remembers. The key is stored encrypted for the Windows user (src/app/sys.rs).
 
 use crate::core::appearance::Appearance;
+use crate::core::pc::Shared;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -14,6 +15,8 @@ pub struct Settings {
     pub last_pin_id: u32,
     pub appearance: Appearance,
     pub updates: Updates,
+    /// What Home Assistant may see of this PC, and do with it.
+    pub pc: Shared,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]

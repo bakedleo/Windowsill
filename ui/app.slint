@@ -2,6 +2,7 @@ import { Button, ComboBox, LineEdit, Switch, ScrollView, Palette } from "std-wid
 
 export struct RoomTile { name: string, sub: string, icon: image, pinned: bool }
 export struct IconTile { name: string, image: image }
+export struct SwitchRow { icon: string, title: string, text: string, on: bool }
 
 // Windows 11 Settings look: a page, and cards with a hairline border. The colours come from the
 // app (theme and colour scheme, src/core/appearance.rs); these are only starting values.
@@ -184,6 +185,9 @@ export component SettingsWindow inherits Window {
     in property <int> icon-index;
     in property <image> tray-preview;
     callback pick-icon(int);
+    in property <[SwitchRow]> pc-see;
+    in property <[SwitchRow]> pc-do;
+    callback share-pc(bool, int, bool);
     callback save-appearance();
 
     // updates
@@ -470,7 +474,29 @@ export component SettingsWindow inherits Window {
                         control-width: 120px;
                         Switch { checked <=> root.autostart; toggled => { root.set-autostart(self.checked); } }
                     }
-                    Text { text: root.general-status; wrap: word-wrap; color: Look.bad; }
+                    if root.general-status != "": Text { text: root.general-status; wrap: word-wrap; color: Look.bad; }
+                    Rectangle { height: 10px; }
+                    SectionTitle { text: "Home Assistant can see"; }
+                    Hint { text: "This PC is a device in Home Assistant. What you turn off here is not sent, and goes away there."; }
+                    for r[i] in root.pc-see: SettingCard {
+                        icon: r.icon;
+                        title: r.title;
+                        description: r.text;
+                        control-width: 120px;
+                        Switch { checked: r.on; accessible-label: r.title; toggled => { root.share-pc(false, i, self.checked); } }
+                    }
+                    Rectangle { height: 10px; }
+                    SectionTitle { text: "Home Assistant can do"; }
+                    for r[i] in root.pc-do: SettingCard {
+                        icon: r.icon;
+                        title: r.title;
+                        description: r.text;
+                        control-width: 120px;
+                        Switch { checked: r.on; accessible-label: r.title; toggled => { root.share-pc(true, i, self.checked); } }
+                    }
+                    Rectangle { height: 10px; }
+                    SectionTitle { text: "Never shared"; }
+                    Hint { text: "Which app is in front and window titles, what this PC is playing, and whether the microphone or camera is in use."; }
                 }
             }
 
@@ -569,6 +595,47 @@ export component SettingsWindow inherits Window {
                     }
                     Hint { text: "Icons: Material Design Icons by Pictogrammers (Apache License 2.0)."; }
                 }
+            }
+        }
+    }
+}
+
+// The minute before Home Assistant's shutdown, restart, sleep, ...
+export component CountdownWindow inherits Window {
+    in property <string> doing;
+    in property <string> left;
+    in property <string> text;
+    in property <string> now-label;
+    in property <float> part: 1;
+    callback cancel();
+    callback now();
+    public function set-scheme(dark: bool) { Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light; }
+    title: "Windowsill";
+    no-frame: true;
+    always-on-top: true;
+    width: 380px;
+    height: 176px;
+    background: Look.page;
+    Rectangle {
+        border-width: 1px;
+        border-color: Look.line;
+        VerticalLayout {
+            padding: 20px;
+            spacing: 6px;
+            Text { text: root.doing + " in " + root.left; color: Look.text; font-size: 20px; font-weight: 600; }
+            Text { text: root.text; color: Look.text-dim; font-size: 13px; wrap: word-wrap; }
+            Rectangle { height: 6px; }
+            Rectangle {
+                height: 4px;
+                border-radius: 2px;
+                background: Look.line;
+                Rectangle { x: 0; width: parent.width * root.part; border-radius: 2px; background: Look.accent; }
+            }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                spacing: 8px;
+                Button { text: "Cancel"; primary: true; horizontal-stretch: 1; clicked => { root.cancel(); } }
+                Button { text: root.now-label; horizontal-stretch: 1; clicked => { root.now(); } }
             }
         }
     }

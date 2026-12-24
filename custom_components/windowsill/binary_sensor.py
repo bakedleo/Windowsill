@@ -1,17 +1,44 @@
-"""Shows which PCs are connected."""
+"""Whether a PC is connected, and what it tells that is so or not."""
+
+from collections.abc import Mapping
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
+    BinarySensorEntityDescription,
 )
 from homeassistant.config_entries import ConfigSubentry
-from homeassistant.const import EntityCategory
+from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import CONF_PC_ID, DOMAIN
 from .hub import Hub, WindowsillConfigEntry
+from .pc import PcEntity, Report, follow_pcs
+
+SENSORS = {
+    d.key: d
+    for d in (
+        BinarySensorEntityDescription(key="locked", translation_key="locked"),
+        BinarySensorEntityDescription(key="full_screen", translation_key="full_screen"),
+        BinarySensorEntityDescription(
+            key="charging",
+            translation_key="charging",
+            device_class=BinarySensorDeviceClass.BATTERY_CHARGING,
+        ),
+        BinarySensorEntityDescription(key="monitors", translation_key="monitors"),
+        BinarySensorEntityDescription(key="muted", translation_key="muted"),
+    )
+}
+# These are switches where the PC allows this.
+SWITCHES = {"monitors": "monitors", "muted": "volume"}
+
+
+def _wanted(report: Report) -> Mapping[str, BinarySensorEntityDescription]:
+    return {
+        key: d for key, d in SENSORS.items() if key in report.facts and SWITCHES.get(key) not in report.can
+    }
 
 
 async def async_setup_entry(
@@ -19,7 +46,7 @@ async def async_setup_entry(
     entry: WindowsillConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add a sensor for each PC, also for those that are paired later."""
+    """Add the sensors of each PC, also of those that are paired later."""
     hub = entry.runtime_data
     known: set[str] = set()
 
@@ -34,6 +61,7 @@ async def async_setup_entry(
 
     entry.async_on_unload(hub.listen(add_new))
     add_new()
+    follow_pcs(hass, entry, async_add_entities, Platform.BINARY_SENSOR, _wanted, PcBinarySensor)
 
 
 class ConnectedSensor(BinarySensorEntity):
@@ -61,3 +89,12 @@ class ConnectedSensor(BinarySensorEntity):
     async def async_added_to_hass(self) -> None:
         """Follow the connections."""
         self.async_on_remove(self._hub.listen(self.async_write_ha_state))
+
+
+class PcBinarySensor(PcEntity, BinarySensorEntity):
+    """Something a PC tells that is so or not."""
+
+    @property
+    def is_on(self) -> bool | None:
+        """What the PC told."""
+        return self.fact

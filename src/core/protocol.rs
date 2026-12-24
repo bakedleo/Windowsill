@@ -48,6 +48,13 @@ pub enum FromHome {
         /// Base64.
         data: String,
     },
+    /// Something for this PC to do.
+    PcCommand {
+        seq: i64,
+        action: String,
+        #[serde(default)]
+        data: Value,
+    },
     /// From a newer integration.
     #[serde(other)]
     Unknown,

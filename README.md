@@ -15,7 +15,13 @@ It does lights, fans, switches, thermostats, humidifiers, media players, covers,
 scenes, scripts, buttons, lists, numbers, on/off helpers and sensors. Fifteen icons, each with a color
 scheme of its own, are under *Settings > Appearance*.
 
-This is an early version: the PC itself as a device in Home Assistant, and notifications, come next.
+The PC is a device in Home Assistant too, for automations: whether it is locked, idle or full screen, who is
+signed in, whether the monitors are on, its load, free space, battery and volume. Home Assistant can lock it, shut it
+down or put it to sleep, turn the monitors on and off, and set the volume. Before a shutdown, restart, sleep,
+hibernation or sign-out the PC counts down a minute, and whoever sits there can cancel. Each of these can be
+turned off under *Settings > This PC*; hibernating, restarting and signing out are off to begin with.
+
+This is an early version. Notifications come next.
 
 ## Set up
 
@@ -34,6 +40,8 @@ This is an early version: the PC itself as a device in Home Assistant, and notif
 - With its key a PC sees only the rooms shared with it, and can only do to their devices what the panel
   offers. It has no access to anything else in Home Assistant. This is checked in Home Assistant,
   not in the app.
+- The PC never tells which app is in front, window titles, what it is playing, or whether the microphone or
+  camera is in use. What is turned off under *This PC* is not sent, and the app refuses requests for it.
 - Home Assistant keeps only a fingerprint of the key. On the PC it is encrypted for your Windows account.
 - To take the key back, remove the PC on the Windowsill page.
 - Over `http://` the connection is not encrypted, as with every other use of Home Assistant that way.

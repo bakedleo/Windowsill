@@ -6,10 +6,11 @@ use crate::app::theme;
 use crate::app::ui_queue::{post, push, Cmd};
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering::SeqCst};
-use windows::core::PCWSTR;
+use windows::core::{GUID, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Power::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windowsill::core::glyph;
@@ -27,6 +28,14 @@ pub struct MenuItem {
     pub id: u32,
     pub text: String,
     pub checked: bool,
+}
+
+/// GUID_SESSION_DISPLAY_STATUS: the monitors of this user's session.
+const SESSION_DISPLAY_STATUS: GUID = GUID::from_u128(0x2b84c20e_ad23_4ddf_93db_05ffbd7efca5);
+
+/// The hidden window behind the icons.
+pub fn window() -> isize {
+    TRAY.with(|t| t.borrow().as_ref().map_or(0, |t| t.hwnd.0 as isize))
 }
 
 /// How an icon looks.
@@ -151,6 +160,10 @@ pub fn create() {
         RegisterClassExW(&wc);
         let hwnd = CreateWindowExW(WINDOW_EX_STYLE::default(), PCWSTR(cls.as_ptr()), PCWSTR(cls.as_ptr()), WS_OVERLAPPED, 0, 0, 0, 0, None, None, hinst, None).expect("tray window");
         TASKBAR_CREATED.with(|t| *t.borrow_mut() = RegisterWindowMessageW(PCWSTR(wide("TaskbarCreated").as_ptr())));
+        // Windows says at once, and then at every change, whether the monitors are on
+        if let Err(e) = RegisterPowerSettingNotification(HANDLE(hwnd.0), &SESSION_DISPLAY_STATUS, DEVICE_NOTIFY_WINDOW_HANDLE) {
+            log::warn!("no word about the monitors: {e}");
+        }
         TRAY.with(|t| *t.borrow_mut() = Some(Tray { hwnd, shown: vec![] }));
     }
 }
@@ -345,8 +358,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             DefWindowProcW(hwnd, msg, wp, lp)
         }
         WM_POWERBROADCAST => {
-            if wp.0 as u32 == PBT_APMRESUMEAUTOMATIC {
-                push(Cmd::Resumed);
+            match wp.0 as u32 {
+                PBT_APMRESUMEAUTOMATIC => push(Cmd::Resumed),
+                PBT_POWERSETTINGCHANGE => {
+                    let s = &*(lp.0 as *const POWERBROADCAST_SETTING);
+                    if s.PowerSetting == SESSION_DISPLAY_STATUS && s.DataLength >= 1 {
+                        crate::app::pc::MONITORS.store(s.Data[0], SeqCst);
+                    }
+                }
+                _ => {}
             }
             LRESULT(1)
         }

@@ -4,11 +4,12 @@ use crate::app::state::App;
 use crate::app::theme;
 use crate::app::ui_queue::{push, Cmd};
 use crate::app::{net, shortcuts, sys, tray};
-use crate::{IconTile, Look, RoomTile, SettingsWindow};
+use crate::{CountdownWindow, IconTile, Look, RoomTile, SettingsWindow, SwitchRow};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use windows::Win32::Foundation::HWND;
 use windowsill::core::appearance::{ThemeMode, DEFAULT_SCHEME};
 use windowsill::core::icon::{render_icon, ICONS};
+use windowsill::core::pc::{PcAction, Shared};
 use windowsill::core::{address, glyph, protocol};
 
 #[derive(Debug, Clone)]
@@ -20,6 +21,8 @@ pub enum UiAct {
     SetAutostart(bool),
     SaveAppearance,
     PickIcon(i32),
+    /// Whether of "can do" (else "can see"), which row, on.
+    SharePc(bool, i32, bool),
     SaveUpdates,
     CheckUpdates,
     InstallUpdate,
@@ -28,6 +31,28 @@ pub enum UiAct {
 
 pub const PAGE_CONNECTION: i32 = 0;
 pub const PAGE_UPDATES: i32 = 4;
+
+type Row = (&'static str, &'static str, &'static str, fn(&mut Shared) -> &mut bool);
+
+const SEE: [Row; 7] = [
+    ("\u{E72E}", "Locked", "Whether this PC is locked", |s| &mut s.see_locked),
+    ("\u{E916}", "Idle time", "Minutes since the last key press or mouse movement", |s| &mut s.see_idle),
+    ("\u{E77B}", "Signed-in user", "The name of the Windows account", |s| &mut s.see_user),
+    ("\u{E7F4}", "Monitors", "Whether they are on", |s| &mut s.see_monitors),
+    ("\u{E740}", "Full screen", "Whether something fills the screen, never what it is", |s| &mut s.see_full_screen),
+    ("\u{E9D9}", "Load and space", "CPU, GPU, memory, free disk space, battery and last boot", |s| &mut s.see_load),
+    ("\u{E767}", "Volume and mute", "Of the sound device in use", |s| &mut s.see_volume),
+];
+
+const DO: [Row; 7] = [
+    ("\u{E72E}", "Lock", "", |s| &mut s.do_lock),
+    ("\u{E7E8}", "Shut down and sleep", "After a minute in which you can cancel it here", |s| &mut s.do_power),
+    ("\u{E777}", "Hibernate and restart", "After a minute in which you can cancel it here", |s| &mut s.do_restart),
+    ("\u{F3B1}", "Sign out", "After a minute in which you can cancel it here", |s| &mut s.do_sign_out),
+    ("\u{E7F4}", "Turn the monitors on and off", "", |s| &mut s.do_monitors),
+    ("\u{E767}", "Set the volume", "And mute", |s| &mut s.do_volume),
+    ("\u{E7BA}", "Shut down despite unsaved work", "Off: a program with unsaved work can hold up a shutdown. On: it is closed, and that work is lost", |s| &mut s.force),
+];
 
 fn q(a: UiAct) {
     push(Cmd::Ui(a));
@@ -83,11 +108,76 @@ impl App {
         w.set_pair_error(s(""));
         w.set_autostart(sys::autostart_enabled());
         self.fill_appearance();
+        self.fill_pc();
         w.set_update_mode(self.settings.updates.mode);
         w.set_update_channel(self.settings.updates.pre_releases as i32);
         w.set_version(s(windowsill::VERSION));
         self.refresh_settings();
         self.refresh_update_ui();
+    }
+
+    fn fill_pc(&self) {
+        let Some(w) = &self.settings_win else { return };
+        let mut now = self.settings.pc.clone();
+        let mut rows = |rows: &[Row]| {
+            let rows: Vec<SwitchRow> = rows.iter().map(|r| SwitchRow { icon: s(r.0), title: s(r.1), text: s(r.2), on: *(r.3)(&mut now) }).collect();
+            ModelRc::new(VecModel::from(rows))
+        };
+        w.set_pc_see(rows(&SEE));
+        w.set_pc_do(rows(&DO));
+    }
+
+    /// The minute before a shutdown and the like.
+    pub fn show_countdown(&mut self, a: PcAction) {
+        if self.countdown_win.is_none() {
+            match CountdownWindow::new() {
+                Ok(w) => {
+                    w.on_cancel(|| push(Cmd::Countdown(false)));
+                    w.on_now(|| push(Cmd::Countdown(true)));
+                    w.window().on_close_requested(|| {
+                        push(Cmd::Countdown(false));
+                        slint::CloseRequestResponse::HideWindow
+                    });
+                    self.countdown_win = Some(w);
+                }
+                Err(e) => {
+                    log::error!("countdown window: {e}");
+                    return;
+                }
+            }
+        }
+        let w = self.countdown_win.as_ref().unwrap();
+        let (doing, what, now) = a.words();
+        w.set_doing(s(doing));
+        w.set_text(s(&format!("Home Assistant asked this PC to {what}.")));
+        w.set_now_label(s(now));
+        let p = theme::palette();
+        dress(&w.global::<Look>(), &p);
+        w.invoke_set_scheme(p.dark);
+        self.fill_countdown(1.0, 60);
+        let w = self.countdown_win.as_ref().unwrap();
+        if let Err(e) = w.show() {
+            log::error!("cannot show window: {e}");
+        }
+        set_widget_accent(w.window(), rgb(p.accent));
+        // beside the clock, above everything else
+        let m = sys::monitor_for("").work;
+        let k = sys::scale_at(m);
+        let (width, height, gap) = ((380.0 * k) as i32, (176.0 * k) as i32, (12.0 * k) as i32);
+        w.window().set_position(slint::PhysicalPosition::new(m.x + m.w - width - gap, m.y + m.h - height - gap));
+    }
+
+    pub fn fill_countdown(&self, part: f32, seconds: u64) {
+        if let Some(w) = &self.countdown_win {
+            w.set_part(part);
+            w.set_left(s(&format!("{}:{:02}", seconds / 60, seconds % 60)));
+        }
+    }
+
+    pub fn hide_countdown(&self) {
+        if let Some(w) = &self.countdown_win {
+            let _ = w.hide();
+        }
     }
 
     fn fill_appearance(&self) {
@@ -143,20 +233,7 @@ impl App {
         // (as it is while connected, at the pixels this screen has)
         let small = (16.0 * w.window().scale_factor()).round() as u32;
         w.set_tray_preview(image(&render_icon(theme::icon(), small, Some(tray::DOT_OK)), small));
-        l.set_dark(p.dark);
-        l.set_page(rgb(p.bg));
-        l.set_card(rgb(p.card));
-        l.set_card_hover(rgb(p.card_hover));
-        l.set_card_border(rgb(p.border));
-        l.set_nav_hover(rgb(p.hover));
-        l.set_line(rgb(p.line));
-        l.set_text(rgb(p.text));
-        l.set_text_dim(rgb(p.text_dim));
-        l.set_text_faint(rgb(p.text_faint));
-        l.set_accent(rgb(p.accent));
-        l.set_ok(rgb(p.ok));
-        l.set_warn(rgb(p.warn));
-        l.set_bad(rgb(p.err));
+        dress(&l, &p);
         w.invoke_set_scheme(p.dark);
         self.style_frame();
     }
@@ -240,6 +317,13 @@ impl App {
                     self.appearance_changed();
                 }
             }
+            UiAct::SharePc(act, i, on) => {
+                if let Some(r) = if act { &DO } else { &SEE }.get(i.max(0) as usize) {
+                    *(r.3)(&mut self.settings.pc) = on;
+                    self.save();
+                    self.tell_pc();
+                }
+            }
             UiAct::SaveUpdates => {
                 self.settings.updates.mode = w.get_update_mode().clamp(0, 2);
                 self.settings.updates.pre_releases = w.get_update_channel() == 1;
@@ -321,6 +405,24 @@ fn icon_face() -> &'static str {
     }
 }
 
+/// The colours of a window.
+fn dress(l: &Look, p: &theme::Palette) {
+    l.set_dark(p.dark);
+    l.set_page(rgb(p.bg));
+    l.set_card(rgb(p.card));
+    l.set_card_hover(rgb(p.card_hover));
+    l.set_card_border(rgb(p.border));
+    l.set_nav_hover(rgb(p.hover));
+    l.set_line(rgb(p.line));
+    l.set_text(rgb(p.text));
+    l.set_text_dim(rgb(p.text_dim));
+    l.set_text_faint(rgb(p.text_faint));
+    l.set_accent(rgb(p.accent));
+    l.set_ok(rgb(p.ok));
+    l.set_warn(rgb(p.warn));
+    l.set_bad(rgb(p.err));
+}
+
 fn rgb(c: u32) -> slint::Color {
     slint::Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
@@ -365,6 +467,7 @@ fn wire(w: &SettingsWindow) {
     w.on_set_autostart(|on| q(UiAct::SetAutostart(on)));
     w.on_save_appearance(|| q(UiAct::SaveAppearance));
     w.on_pick_icon(|i| q(UiAct::PickIcon(i)));
+    w.on_share_pc(|act, i, on| q(UiAct::SharePc(act, i, on)));
     w.on_save_updates(|| q(UiAct::SaveUpdates));
     w.on_check_updates(|| q(UiAct::CheckUpdates));
     w.on_install_update(|| q(UiAct::InstallUpdate));

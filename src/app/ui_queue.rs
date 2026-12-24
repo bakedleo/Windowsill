@@ -20,6 +20,13 @@ pub enum Cmd {
     Resumed,
     Panel(crate::app::panel::Act),
     Net { run: u64, msg: crate::app::net::NetMsg },
+    /// What this PC knows about itself has changed.
+    PcFacts(Box<windowsill::core::pc::Facts>),
+    /// Home Assistant asks this PC to do something.
+    PcAsked { seq: i64, action: String, data: serde_json::Value },
+    PcDone { seq: Option<i64>, error: Option<String> },
+    /// A button of the countdown: true now, false not at all.
+    Countdown(bool),
     Paired { address: String, result: Result<crate::app::net::PairDone, String> },
     Update(crate::app::updater::UpdateMsg),
     Ui(crate::app::ui::UiAct),

@@ -73,7 +73,38 @@
   },
   "entity": {
     "binary_sensor": {
-      "connected": { "name": "Connected" }
+      "connected": { "name": "Connected" },
+      "locked": { "name": "Locked" },
+      "full_screen": { "name": "Full screen" },
+      "charging": { "name": "Charging" },
+      "monitors": { "name": "Monitors" },
+      "muted": { "name": "Muted" }
+    },
+    "button": {
+      "lock": { "name": "Lock" },
+      "sleep": { "name": "Sleep" },
+      "shut_down": { "name": "Shut down" },
+      "restart": { "name": "Restart" },
+      "hibernate": { "name": "Hibernate" },
+      "sign_out": { "name": "Sign out" }
+    },
+    "number": {
+      "volume": { "name": "Volume" }
+    },
+    "sensor": {
+      "idle": { "name": "Idle time" },
+      "user": { "name": "Signed-in user" },
+      "cpu": { "name": "CPU load" },
+      "gpu": { "name": "GPU load" },
+      "memory": { "name": "Memory used" },
+      "battery": { "name": "Battery" },
+      "boot": { "name": "Last boot" },
+      "disk": { "name": "Free space {drive}" },
+      "volume": { "name": "Volume" }
+    },
+    "switch": {
+      "monitors": { "name": "Monitors" },
+      "muted": { "name": "Mute" }
     }
   }
 }

@@ -16,6 +16,7 @@ mod app {
     pub mod net;
     pub mod paint;
     pub mod panel;
+    pub mod pc;
     pub mod pictures;
     pub mod shortcuts;
     pub mod state;
@@ -118,6 +119,7 @@ fn main() {
     // Only now: what the network says before the event loop runs would be lost, and a home in the same
     // network answers within milliseconds.
     slint::Timer::single_shot(std::time::Duration::ZERO, || push(Cmd::Connect));
+    app::pc::start();
     let tick = slint::Timer::default();
     tick.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(250), || push(Cmd::Tick));
     if first_run || open_settings {
@@ -163,6 +165,14 @@ fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::A
                     push(Cmd::Ui(app::ui::UiAct::Pair));
                 }
             }
+            // a request as from Home Assistant: name|data
+            "pc" => {
+                let (what, data) = arg.split_once('|').unwrap_or((&arg, "{}"));
+                let data = serde_json::from_str(data).unwrap_or_default();
+                push(Cmd::PcAsked { seq: 0, action: what.into(), data });
+            }
+            // the buttons of the countdown: 0 cancel, 1 now
+            "countdown" => push(Cmd::Countdown(number == 1)),
             // stands in for the Windows theme
             "wintheme" => {
                 std::env::set_var("WINDOWSILL_THEME", &arg);

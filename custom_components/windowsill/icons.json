@@ -1,0 +1,35 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "locked": { "default": "mdi:monitor-account", "state": { "on": "mdi:monitor-lock" } },
+      "full_screen": { "default": "mdi:fullscreen-exit", "state": { "on": "mdi:fullscreen" } },
+      "monitors": { "default": "mdi:monitor", "state": { "off": "mdi:monitor-off" } },
+      "muted": { "default": "mdi:volume-high", "state": { "on": "mdi:volume-off" } }
+    },
+    "button": {
+      "lock": { "default": "mdi:monitor-lock" },
+      "sleep": { "default": "mdi:power-sleep" },
+      "shut_down": { "default": "mdi:power" },
+      "restart": { "default": "mdi:restart" },
+      "hibernate": { "default": "mdi:snowflake" },
+      "sign_out": { "default": "mdi:logout" }
+    },
+    "number": {
+      "volume": { "default": "mdi:volume-high" }
+    },
+    "sensor": {
+      "idle": { "default": "mdi:timer-sand" },
+      "user": { "default": "mdi:account" },
+      "cpu": { "default": "mdi:cpu-64-bit" },
+      "gpu": { "default": "mdi:expansion-card" },
+      "memory": { "default": "mdi:memory" },
+      "boot": { "default": "mdi:clock-start" },
+      "disk": { "default": "mdi:harddisk" },
+      "volume": { "default": "mdi:volume-high" }
+    },
+    "switch": {
+      "monitors": { "default": "mdi:monitor", "state": { "off": "mdi:monitor-off" } },
+      "muted": { "default": "mdi:volume-high", "state": { "on": "mdi:volume-off" } }
+    }
+  }
+}

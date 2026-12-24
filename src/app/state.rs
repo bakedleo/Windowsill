@@ -7,13 +7,14 @@ use crate::app::tray::{self, Look, MenuItem, Spec};
 use crate::app::ui::{PAGE_CONNECTION, PAGE_UPDATES};
 use crate::app::ui_queue::{push, Cmd};
 use crate::app::updater::{self, UpdateMsg};
-use crate::app::{sys, theme};
-use crate::SettingsWindow;
+use crate::app::{pc, sys, theme};
+use crate::{CountdownWindow, SettingsWindow};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::Arc;
 use windowsill::core::glyph;
 use windowsill::core::home::{from_level, stepped, Home};
+use windowsill::core::pc::{self as pc_core, Facts, PcAction};
 use windowsill::core::protocol::{self, Action, FromHome, Room};
 use windowsill::core::settings::Settings;
 
@@ -47,6 +48,8 @@ const NOTE_MS: u64 = 6000;
 const STEP_MS: u64 = 600;
 /// How long a scene looks pressed.
 const RAN_MS: u64 = 1500;
+/// Before Home Assistant's shutdown and the like.
+const COUNTDOWN_MS: u64 = 60_000;
 
 pub struct App {
     pub rt: Arc<tokio::runtime::Runtime>,
@@ -76,6 +79,11 @@ pub struct App {
     ran: Option<(String, u64)>,
     /// Covers by device: the mark of the one asked for, and the picture once it came.
     art: HashMap<String, (String, Option<Arc<Art>>)>,
+    facts: Option<Box<Facts>>,
+    /// What Home Assistant was told of this PC over this connection.
+    told: String,
+    countdown: Option<(PcAction, u64)>,
+    pub countdown_win: Option<CountdownWindow>,
 }
 
 impl App {
@@ -108,6 +116,10 @@ impl App {
             ask: None,
             ran: None,
             art: HashMap::new(),
+            facts: None,
+            told: String::new(),
+            countdown: None,
+            countdown_win: None,
         };
         a.refresh();
         a
@@ -145,6 +157,58 @@ impl App {
                 log::error!("the key cannot be read: {e:#}");
                 self.online = Online::No("The saved key cannot be read here. Disconnect and pair again".into());
             }
+        }
+    }
+
+    // ---------------------------------------------------------------- this PC as a device
+
+    /// Tells Home Assistant about this PC, if something it may see is new.
+    pub fn tell_pc(&mut self) {
+        let (Online::Yes, Some(l), Some(f)) = (&self.online, &self.link, &self.facts) else { return };
+        let text = self.settings.pc.message(f);
+        if text != self.told {
+            l.say(text.clone());
+            self.told = text;
+        }
+    }
+
+    fn asked(&mut self, seq: i64, action: &str, data: &serde_json::Value) {
+        let error = match PcAction::read(action, data) {
+            None => "This version of Windowsill cannot do that",
+            Some(a) if !self.settings.pc.allows(a) => "This PC does not allow that",
+            Some(a) => {
+                log::info!("Home Assistant asks: {a:?}");
+                if !a.counts_down() {
+                    pc::act(a, false, tray::window(), Some(seq));
+                    return;
+                }
+                // (asked again: the time that runs already counts)
+                if self.countdown.map(|c| c.0) != Some(a) {
+                    self.countdown = Some((a, sys::mono_ms() + COUNTDOWN_MS));
+                    self.show_countdown(a);
+                }
+                self.answer(seq, None);
+                return;
+            }
+        };
+        log::warn!("Home Assistant asked for {action}: {error}");
+        self.answer(seq, Some(error));
+    }
+
+    fn answer(&self, seq: i64, error: Option<&str>) {
+        if let Some(l) = &self.link {
+            l.say(pc_core::result(seq, error));
+        }
+    }
+
+    /// Ends the countdown, and with `now` does what it was for.
+    fn end_countdown(&mut self, now: bool) {
+        let Some((a, _)) = self.countdown.take() else { return };
+        self.hide_countdown();
+        log::info!("{a:?}: {}", if now { "now" } else { "cancelled" });
+        if now {
+            self.save();
+            pc::act(a, self.settings.pc.force, tray::window(), None);
         }
     }
 
@@ -186,6 +250,8 @@ impl App {
         match m {
             NetMsg::Online { home } => {
                 self.online = Online::Yes;
+                self.told.clear();
+                self.tell_pc();
                 if self.settings.connection.home != home {
                     self.settings.connection.home = home;
                     self.save();
@@ -230,8 +296,10 @@ impl App {
                     a.1 = art;
                 }
             }
+            NetMsg::Message(FromHome::PcCommand { seq, action, data }) => self.asked(seq, &action, &data),
             NetMsg::Message(_) => {}
         }
+        pc::watch(self.is_online());
         self.refresh();
     }
 
@@ -522,7 +590,23 @@ impl App {
                 theme::refresh();
                 self.restyle();
             }
-            Cmd::Resumed => self.try_now(),
+            Cmd::Resumed => {
+                // (the time went on while the PC slept: nobody saw it)
+                self.end_countdown(false);
+                self.try_now();
+            }
+            Cmd::PcFacts(f) => {
+                self.facts = Some(f);
+                self.tell_pc();
+            }
+            Cmd::PcAsked { seq, action, data } => self.asked(seq, &action, &data),
+            Cmd::PcDone { seq: Some(seq), error } => self.answer(seq, error.as_deref()),
+            Cmd::PcDone { seq: None, error } => {
+                if let Some(e) = error {
+                    tray::notify("Windowsill", &e);
+                }
+            }
+            Cmd::Countdown(now) => self.end_countdown(now),
             Cmd::Panel(a) => self.on_panel(a),
             Cmd::Net { run, msg } if run == self.runs => self.on_net(msg),
             // (from a connection that was given up)
@@ -628,6 +712,12 @@ impl App {
     fn tick(&mut self) {
         let now = sys::mono_ms();
         self.keep_accent();
+        if let Some((_, at)) = self.countdown {
+            match at.saturating_sub(now) {
+                0 => self.end_countdown(true),
+                left => self.fill_countdown(left as f32 / COUNTDOWN_MS as f32, left.div_ceil(1000)),
+            }
+        }
         if now >= self.slid_at + SLIDE_MS {
             if let Some((device, level)) = self.slide.take() {
                 self.slide(device, level, true);
@@ -681,6 +771,7 @@ impl App {
     pub fn shutdown(&mut self) {
         use slint::ComponentHandle;
         let _ = self.settings_win.as_ref().map(|w| w.hide());
+        self.hide_countdown();
         self.link = None;
         panel::hide();
         sys::closing("tray icons");

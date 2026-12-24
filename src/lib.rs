@@ -6,6 +6,7 @@ pub mod core {
     pub mod glyph;
     pub mod home;
     pub mod icon;
+    pub mod pc;
     pub mod place;
     pub mod protocol;
     pub mod settings;

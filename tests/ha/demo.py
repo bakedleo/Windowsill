@@ -78,11 +78,15 @@ async def main(folder: Path) -> None:
             for line in lines:
                 if line == "code":
                     await add_pc(home, entry)
+                elif line.startswith("states "):
+                    for e in await home.get("/api/states"):
+                        if line[7:] in e["entity_id"]:
+                            print(" ", e["entity_id"], "=", e["state"])
                 elif line.startswith("remove "):
                     await home.remove_subentry(entry, (await home.subentries(entry))[line[7:]]["subentry_id"])
                 elif line:
-                    action, entity = line.split()
-                    await home.call(action, entity)
+                    action, entity, *data = line.split()
+                    await home.call(action, entity, **dict(d.split("=") for d in data))
                 print("DONE", line, flush=True)
     finally:
         await home.stop()

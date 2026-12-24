@@ -22,11 +22,14 @@ from homeassistant.helpers.event import async_track_state_change_event
 from .const import LOGGER
 from .hub import Hub
 from .kinds import KINDS, BadCommand, describe, service_call
+from .pc import Report, read_report
 from .sharing import SharedDevice, SharedRoom, device_name, rooms_for
 from .words import load_icons
 
 SEND_TIMEOUT = 15
 MAX_RUNNING_COMMANDS = 20
+# How long a PC may take to say that it does what it was asked
+ANSWER_TIMEOUT = 10
 # (a cover is a few dozen KB; one far larger is not worth the wait)
 MAX_PICTURE = 2_000_000
 
@@ -52,6 +55,9 @@ class Connection:
         self._wake = asyncio.Event()
         self._closing: str | None = None
         self._commands: set[asyncio.Task[None]] = set()
+        self.report: Report | None = None
+        self._asked: dict[int, asyncio.Future[str | None]] = {}
+        self._asked_last = 0
 
     async def run(self) -> None:
         """Serve the PC until either side ends the connection."""
@@ -66,6 +72,9 @@ class Connection:
             reader.cancel()
             for task in list(self._commands):
                 task.cancel()
+            for answer in self._asked.values():
+                if not answer.done():
+                    answer.set_result("The PC disconnected")
             if self._untrack:
                 self._untrack()
             self._hub.disconnected(self)
@@ -81,6 +90,35 @@ class Connection:
         self._devices = {}
         self._rooms = []
         self._wake.set()
+
+    async def ask(self, action: str, data: dict[str, Any]) -> None:
+        """Have the PC do something it offers. Returns once it says that it does."""
+        if self.report is None or self._closing is not None:
+            raise HomeAssistantError("The PC is not connected")
+        self._asked_last += 1
+        seq = self._asked_last
+        answer = self._asked[seq] = self._hass.loop.create_future()
+        self._replies.append({"type": "pc_command", "seq": seq, "action": action, "data": data})
+        self._wake.set()
+        try:
+            async with asyncio.timeout(ANSWER_TIMEOUT):
+                error = await answer
+        except TimeoutError:
+            error = "The PC does not answer"
+        finally:
+            del self._asked[seq]
+        if error:
+            raise HomeAssistantError(error)
+
+    @callback
+    def _answered(self, message: dict[str, Any]) -> None:
+        seq = message.get("seq")
+        answer = self._asked.get(seq) if type(seq) is int else None
+        if answer is None or answer.done():
+            return
+        text = message.get("message")
+        refused = text[:200] if isinstance(text, str) and text else "The PC did not do it"
+        answer.set_result(None if message.get("ok") is True else refused)
 
     @callback
     def refresh(self) -> None:
@@ -188,6 +226,13 @@ class Connection:
                 self._start(message)
             elif message.get("type") == "picture" and len(self._commands) < MAX_RUNNING_COMMANDS:
                 self._run(self._picture(message.get("id")))
+            elif message.get("type") == "pc":
+                report = read_report(message)
+                if report != self.report:
+                    self.report = report
+                    self._hub.reported(self)
+            elif message.get("type") == "pc_result":
+                self._answered(message)
 
     @callback
     def _start(self, message: dict[str, Any]) -> None:
