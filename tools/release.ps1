@@ -1,0 +1,96 @@
+# Builds, signs and publishes a Windowsill release on git.szehner.com: the app (zip and installer) and the
+# Home Assistant integration (windowsill-ha.zip, which HACS installs). Both have the same version.
+#   tools/release.ps1 -Notes notes.md              version from Cargo.toml; 0.x and "-mN" versions go out as pre-releases
+#   tools/release.ps1 -Notes notes.md -DryRun      build, zip and sign only (dist\)
+# Run with PowerShell 7 (pwsh). Needs: the release key (tools/release-key.ps1 -New, once)
+# and the Forgejo token in ~/.ssh/forgejo_claude.token (never printed).
+param([Parameter(Mandatory)] [string]$Notes, [switch]$DryRun)
+$ErrorActionPreference = "Stop"
+$repo = Resolve-Path (Join-Path $PSScriptRoot "..")
+Set-Location $repo
+
+$version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+$tag = "v$version"
+$pre = $version.Contains("-") -or $version.StartsWith("0.")
+$manifest = Get-Content custom_components\windowsill\manifest.json -Raw | ConvertFrom-Json
+if ($manifest.version -ne $version) { throw "manifest.json has version $($manifest.version), Cargo.toml $version" }
+Write-Host "Windowsill $version ($(if ($pre) { 'pre-release' } else { 'release' }))"
+
+if (-not $DryRun) {
+    if (git status --porcelain) { throw "commit first: the working tree has changes" }
+    $head = (git rev-parse HEAD).Trim()
+    $remote = (git ls-remote origin refs/heads/main) -split "\s+" | Select-Object -First 1
+    if ($remote -ne $head) { throw "push main first (origin/main is $remote, HEAD is $head)" }
+}
+
+cargo test --lib --quiet
+if ($LASTEXITCODE) { throw "tests failed" }
+cargo build --release
+if ($LASTEXITCODE) { throw "build failed" }
+
+$dist = Join-Path $repo "dist"
+$stage = Join-Path $dist "stage"
+if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
+New-Item -ItemType Directory -Force $stage | Out-Null
+Copy-Item target\release\windowsill.exe $stage
+Copy-Item README.md, LICENSE $stage
+# The uninstaller program goes into the zip too, so that an in-app update can replace the installed one
+$iscc = Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"
+if (-not (Test-Path $iscc)) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+$numeric = ($version -split "-")[0]
+$un = Join-Path $dist "uninstaller"
+& $iscc /Qp "/DAppVer=$version" "/DFileVer=$numeric" "/DOutDir=$un" (Join-Path $repo "installer\uninstaller.iss")
+if ($LASTEXITCODE) { throw "uninstaller build failed" }
+Start-Process (Join-Path $un "uninstaller-build.exe") -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$un\app`"" -Wait
+Copy-Item (Join-Path $un "app\unins000.exe") (Join-Path $stage "uninstaller.bin")
+
+$zipName = "windowsill-windows-x64.zip"
+$zip = Join-Path $dist $zipName
+Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -CompressionLevel Optimal
+$hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+Set-Content -Path "$zip.sha256" -Value "$hash  $zipName" -NoNewline -Encoding ascii
+& (Join-Path $PSScriptRoot "release-key.ps1") -Sign $zip -Version $version
+if (-not (Test-Path "$zip.minisig")) { throw "signing failed" }
+Write-Host "dist ready: $zipName  sha256 $hash"
+
+# The integration: its files at the top of the zip, as HACS wants them
+$ha = Join-Path $dist "windowsill-ha.zip"
+$parts = Join-Path $dist "ha"
+New-Item -ItemType Directory $parts | Out-Null
+Copy-Item custom_components\windowsill\* $parts -Recurse -Exclude __pycache__
+Compress-Archive -Path (Join-Path $parts "*") -DestinationPath $ha -CompressionLevel Optimal
+$hahash = (Get-FileHash $ha -Algorithm SHA256).Hash.ToLower()
+Write-Host "integration ready: windowsill-ha.zip  sha256 $hahash"
+
+# Per-user installer (Inno Setup); version info needs plain numbers
+& $iscc /Qp "/DAppVer=$version" "/DFileVer=$numeric" "/DSrcDir=$stage" "/DOutDir=$dist" (Join-Path $repo "installer\windowsill.iss")
+if ($LASTEXITCODE) { throw "installer build failed" }
+$setup = Join-Path $dist "windowsill-setup-x64.exe"
+$shash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+Set-Content -Path "$setup.sha256" -Value "$shash  windowsill-setup-x64.exe" -NoNewline -Encoding ascii
+& (Join-Path $PSScriptRoot "release-key.ps1") -Sign $setup -Version $version
+if (-not (Test-Path "$setup.minisig", $ha)) { throw "signing the installer failed" }
+Write-Host "installer ready: sha256 $shash (not Authenticode-signed: no code-signing certificate on this PC)"
+if ($DryRun) { return }
+
+$token = (Get-Content (Join-Path $HOME ".ssh\forgejo_claude.token") -Raw).Trim()
+$api = "https://git.szehner.com/api/v1/repos/claude/windowsill"
+$headers = @{ Authorization = "token $token" }
+$body = @{
+    tag_name         = $tag
+    target_commitish = "main"
+    name             = "Windowsill $version"
+    # (the store reads the checksum of the integration from this line; there must be only one)
+    body             = [IO.File]::ReadAllText((Resolve-Path $Notes)).TrimEnd() + "`n`nSHA-256: $hahash`n"
+    prerelease       = $pre
+    draft            = $false
+} | ConvertTo-Json
+$rel = Invoke-RestMethod -Method Post -Uri "$api/releases" -Headers $headers -ContentType "application/json; charset=utf-8" -Body ([Text.Encoding]::UTF8.GetBytes($body))
+foreach ($f in @($zip, "$zip.sha256", "$zip.minisig", $setup, "$setup.sha256", "$setup.minisig")) {
+    $name = Split-Path $f -Leaf
+    $form = @{ attachment = Get-Item $f }
+    Invoke-RestMethod -Method Post -Uri "$api/releases/$($rel.id)/assets?name=$name" -Headers $headers -Form $form | Out-Null
+    Write-Host "uploaded $name"
+}
+$token = $null
+Write-Host "published: https://git.szehner.com/claude/windowsill/releases/tag/$tag"

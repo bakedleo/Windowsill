@@ -1,0 +1,83 @@
+"""A throwaway Home Assistant to try the app with: `python demo.py [folder]`.
+
+Prints a code for the app. Once a PC has used it, shares two rooms with it. After that every line in
+`<folder>/do` ("light.turn_on light.desk_light", or "code" for another code) is carried out.
+"""
+
+import asyncio
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+
+from home import HERE, REPO, Home
+
+
+async def add_pc(home: Home, entry: str) -> None:
+    before = set(await home.subentries(entry))
+    flow = await home.open_dialog(entry, "pc")
+    print("CODE", flow["description_placeholders"]["code"], flush=True)
+    while (await home.step(flow))["type"] != "abort":
+        await asyncio.sleep(0.5)
+    print("PAIRED", *(set(await home.subentries(entry)) - before), flush=True)
+
+
+async def share(home: Home, entry: str, name: str, area: str, icon: str, more: list[str]) -> None:
+    pcs = [s["subentry_id"] for s in (await home.subentries(entry)).values() if s["subentry_type"] == "pc"]
+    flow = await home.step(await home.open_dialog(entry, "room"), {"area": area})
+    ids = [
+        e["id"]
+        for e in await home.ws(type="config/entity_registry/list")
+        if e["area_id"] == area and e["entity_id"] != "switch.broken"
+    ]
+    room = {"name": name, "pcs": pcs, "position": 1, "icon": icon, "devices": ids, "more_devices": more}
+    done = await home.step(flow, room)
+    assert done["type"] == "create_entry", done
+
+
+async def main(folder: Path) -> None:
+    home = Home(folder)
+    config = (HERE / "configuration.yaml").read_text()
+    shutil.copytree(REPO / "custom_components", folder / "custom_components")
+    (folder / "configuration.yaml").write_text(
+        config.replace("server_host: 127.0.0.1", "server_host: 0.0.0.0")
+    )
+    await home.start()
+    office = await home.ws(type="config/area_registry/create", name="Office", icon="mdi:desk")
+    reading = await home.ws(type="config/area_registry/create", name="Reading room", icon="mdi:bookshelf")
+    where = {
+        "light.desk_light": office,
+        "switch.heater": office,
+        "switch.broken": office,
+        "light.plain_light": reading,
+    }
+    for entity, area in where.items():
+        await home.ws(type="config/entity_registry/update", entity_id=entity, area_id=area["area_id"])
+    entry = await home.add_windowsill()
+    await add_pc(home, entry)
+    await share(home, entry, "Office", office["area_id"], "mdi:desk", ["input_boolean.guest_mode"])
+    await share(home, entry, "Reading room", reading["area_id"], "mdi:bookshelf", [])
+    print("READY", flush=True)
+    orders = folder / "do"
+    try:
+        while True:
+            await asyncio.sleep(0.3)
+            if not orders.exists():
+                continue
+            lines = orders.read_text().splitlines()
+            orders.unlink()
+            for line in lines:
+                if line == "code":
+                    await add_pc(home, entry)
+                elif line.startswith("remove "):
+                    await home.remove_subentry(entry, (await home.subentries(entry))[line[7:]]["subentry_id"])
+                elif line:
+                    action, entity = line.split()
+                    await home.call(action, entity)
+                print("DONE", line, flush=True)
+    finally:
+        await home.stop()
+
+
+if __name__ == "__main__":
+    asyncio.run(main(Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp())))

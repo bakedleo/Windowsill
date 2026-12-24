@@ -46,6 +46,7 @@ template:
     switch:
       - name: Heater
         unique_id: heater
+        icon: mdi:radiator
         state: "{{ is_state('input_boolean.heater_power', 'on') }}"
         turn_on: { action: input_boolean.turn_on, target: { entity_id: input_boolean.heater_power } }
         turn_off: { action: input_boolean.turn_off, target: { entity_id: input_boolean.heater_power } }

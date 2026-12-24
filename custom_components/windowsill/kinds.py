@@ -20,6 +20,7 @@ from homeassistant.components.light import (
     ATTR_SUPPORTED_COLOR_MODES,
 )
 from homeassistant.const import (
+    ATTR_ICON,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     STATE_ON,
@@ -30,6 +31,8 @@ from homeassistant.core import State
 
 COLOR_MODES = {"hs", "rgb", "rgbw", "rgbww", "xy"}
 HEX_COLOR = re.compile(r"#[0-9a-fA-F]{6}")
+# (the app has only the icons Home Assistant comes with)
+ICON = re.compile(r"mdi:[a-z0-9-]{1,60}")
 
 
 class BadCommand(Exception):
@@ -140,7 +143,11 @@ def kind_of(entity_id: str) -> str | None:
 def describe(kind: str, name: str, state: State | None) -> dict[str, Any]:
     """Return what a PC may know about a device right now."""
     out: dict[str, Any] = {"kind": kind, "name": name, "available": False}
-    if state is None or state.state == STATE_UNAVAILABLE:
+    if state is None:
+        return out
+    if ICON.fullmatch(icon := str(state.attributes.get(ATTR_ICON))):
+        out["icon"] = icon
+    if state.state == STATE_UNAVAILABLE:
         return out
     out["available"] = True
     if state.state != STATE_UNKNOWN:

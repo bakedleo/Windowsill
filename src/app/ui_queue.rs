@@ -1,0 +1,65 @@
+//! The UI thread's command queue. Window procedures and background threads never touch the
+//! app state directly: they queue a `Cmd`, and the app handles the queue from the event loop.
+
+use std::cell::RefCell;
+
+#[derive(Debug)]
+pub enum Cmd {
+    /// A click on a tray icon (its id).
+    TrayClick(u32),
+    TrayMenu(u32),
+    /// Chosen in the menu of a tray icon.
+    Menu { icon: u32, id: u32 },
+    MenuClosed,
+    BalloonClick,
+    /// Another start of the program asks this one to show itself.
+    ShowSettings,
+    /// Windows changed its theme or accent colour.
+    ThemeChanged,
+    Resumed,
+    Panel(crate::app::panel::Act),
+    Net { run: u64, msg: crate::app::net::NetMsg },
+    Paired { address: String, result: Result<crate::app::net::PairDone, String> },
+    Update(crate::app::updater::UpdateMsg),
+    Ui(crate::app::ui::UiAct),
+    Tick,
+    Quit,
+}
+
+thread_local! {
+    static QUEUE: RefCell<Vec<Cmd>> = const { RefCell::new(Vec::new()) };
+    static SCHEDULED: RefCell<bool> = const { RefCell::new(false) };
+    static HANDLER: RefCell<Option<Box<dyn FnMut(Cmd)>>> = const { RefCell::new(None) };
+}
+
+pub fn set_handler(h: Box<dyn FnMut(Cmd)>) {
+    HANDLER.with(|x| *x.borrow_mut() = Some(h));
+}
+
+/// Queues a command (UI thread only).
+pub fn push(c: Cmd) {
+    QUEUE.with(|q| q.borrow_mut().push(c));
+    let need = SCHEDULED.with(|s| !std::mem::replace(&mut *s.borrow_mut(), true));
+    if need {
+        let _ = slint::invoke_from_event_loop(drain);
+    }
+}
+
+/// Queues a command from any thread.
+pub fn post(c: Cmd) {
+    let _ = slint::invoke_from_event_loop(move || push(c));
+}
+
+fn drain() {
+    SCHEDULED.with(|s| *s.borrow_mut() = false);
+    // re-entered while the handler runs (a modal loop): the outer drain does the rest
+    let Some(mut h) = HANDLER.with(|h| h.borrow_mut().take()) else { return };
+    loop {
+        let batch: Vec<Cmd> = QUEUE.with(|q| std::mem::take(&mut *q.borrow_mut()));
+        if batch.is_empty() {
+            break;
+        }
+        batch.into_iter().for_each(&mut h);
+    }
+    HANDLER.with(|x| *x.borrow_mut() = Some(h));
+}

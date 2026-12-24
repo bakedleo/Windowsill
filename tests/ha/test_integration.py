@@ -119,7 +119,9 @@ async def test_rooms_arrive(s, pc):
     desk = pc.devices[s.ids["light.desk_light"]]
     assert desk["can_dim"] and desk["can_color"] and desk["on"] is False
     # nothing beyond what a panel shows
-    assert set(pc.devices[s.ids["switch.heater"]]) == {"kind", "name", "available", "on"}
+    heater = pc.devices[s.ids["switch.heater"]]
+    assert set(heater) == {"kind", "name", "icon", "available", "on"}
+    assert heater["icon"] == "mdi:radiator"
 
 
 async def test_control(s, pc):
@@ -132,9 +134,7 @@ async def test_control(s, pc):
     await pc.read_until(lambda: pc.devices[desk].get("color") == "#0000ff")
     assert "kelvin" not in pc.devices[desk]
     assert (await pc.command(id=desk, action="turn_on", data={"kelvin": 4000}))["ok"]
-    await pc.read_until(
-        lambda: pc.devices[desk].get("kelvin") == 4000
-    )
+    await pc.read_until(lambda: pc.devices[desk].get("kelvin") == 4000)
     heater = pc.device("Heater")
     assert (await pc.command(id=heater, action="turn_on"))["ok"]
     await s.home.wait_state("switch.heater", "on")

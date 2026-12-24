@@ -1,0 +1,15 @@
+//! Windowsill core: everything that does not touch Windows, so it can be unit-tested anywhere.
+
+pub mod core {
+    pub mod address;
+    pub mod appearance;
+    pub mod glyph;
+    pub mod home;
+    pub mod icon;
+    pub mod place;
+    pub mod protocol;
+    pub mod settings;
+    pub mod update;
+}
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

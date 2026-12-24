@@ -1,0 +1,503 @@
+import { Button, ComboBox, LineEdit, Switch, ScrollView, Palette } from "std-widgets.slint";
+
+export struct RoomTile { name: string, sub: string, icon: image, pinned: bool }
+
+// Windows 11 Settings look: a page, and cards with a hairline border. The colours come from the
+// app (theme and colour scheme, src/core/appearance.rs); these are only starting values.
+export global Look {
+    // the settings window width, so cards can size their control column without a layout loop
+    in-out property <length> window-width: 980px;
+    in-out property <string> icon-font: "Segoe Fluent Icons";
+    in-out property <image> app-icon;
+    in-out property <bool> dark;
+    in-out property <color> page: #f3f3f3;
+    in-out property <color> card: #fbfbfb;
+    in-out property <color> card-hover: #f6f6f6;
+    in-out property <color> card-border: #e5e5e5;
+    in-out property <color> nav-hover: #eaeaea;
+    in-out property <color> line: #e3e3e3;
+    in-out property <color> text: #1a1a1a;
+    in-out property <color> text-dim: #5d5d5d;
+    in-out property <color> text-faint: #767676;
+    in-out property <color> accent: #005fb8;
+    in-out property <color> ok: #0f7b0f;
+    in-out property <color> warn: #9d5d00;
+    in-out property <color> bad: #c42b1c;
+}
+
+component Icon inherits Text {
+    font-family: Look.icon-font;
+    font-size: 16px;
+    color: Look.text;
+    vertical-alignment: center;
+    horizontal-alignment: center;
+}
+
+component NavItem inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> selected;
+    callback clicked();
+    height: 36px;
+    border-radius: 5px;
+    background: selected ? Look.nav-hover : (ta.has-hover ? Look.nav-hover : transparent);
+    ta := TouchArea { clicked => { root.clicked(); } }
+    if selected: Rectangle {
+        x: 0;
+        width: 3px;
+        height: 16px;
+        border-radius: 1.5px;
+        background: Look.accent;
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        spacing: 14px;
+        Icon { text: root.icon; width: 18px; }
+        Text { text: root.text; vertical-alignment: center; color: Look.text; font-size: 14px; }
+    }
+}
+
+component Hint inherits Text {
+    wrap: word-wrap;
+    font-size: 12px;
+    color: Look.text-dim;
+}
+
+component PageTitle inherits Text {
+    font-size: 28px;
+    font-weight: 600;
+    color: Look.text;
+}
+
+component SectionTitle inherits Text {
+    font-size: 14px;
+    font-weight: 600;
+    color: Look.text;
+}
+
+// A settings card: icon, title and description on the left, the control on the right.
+component SettingCard inherits Rectangle {
+    in property <string> icon;
+    // instead of the icon
+    in property <image> picture;
+    in property <string> title;
+    in property <string> description;
+    in property <length> control-width: 260px;
+    // the control fills its column (text boxes, lists); else it sits at the right (buttons, switches)
+    in property <bool> fill;
+    min-height: 68px;
+    border-radius: 6px;
+    background: Look.card;
+    border-width: 1px;
+    border-color: Look.card-border;
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 16px;
+        if root.icon != "": Icon { text: root.icon; width: 20px; font-size: 18px; }
+        if root.icon == "" && root.picture.width > 0: VerticalLayout { alignment: center; Image { source: root.picture; width: 24px; height: 24px; colorize: Look.accent; } }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text { text: root.title; color: Look.text; font-size: 14px; wrap: word-wrap; }
+            if root.description != "": Text { text: root.description; color: Look.text-dim; font-size: 12px; wrap: word-wrap; }
+        }
+        HorizontalLayout {
+            // narrower windows: the control column gives way (page width = window - nav - paddings)
+            horizontal-stretch: 0;
+            width: min(root.control-width, max(170px, (Look.window-width - (Look.window-width < 900px ? 210px : 250px) - 150px) * 0.42));
+            alignment: root.fill ? LayoutAlignment.stretch : LayoutAlignment.end;
+            spacing: 8px;
+            VerticalLayout {
+                horizontal-stretch: root.fill ? 1 : 0;
+                alignment: center;
+                @children
+            }
+        }
+    }
+}
+
+// A plain card for free-form content.
+component Card inherits Rectangle {
+    border-radius: 6px;
+    background: Look.card;
+    border-width: 1px;
+    border-color: Look.card-border;
+}
+
+component StatusDot inherits Rectangle {
+    in property <int> state; // 0 ok, 1 busy, 2 bad
+    width: 10px;
+    height: 10px;
+    border-radius: 5px;
+    background: state == 0 ? Look.ok : (state == 1 ? Look.warn : Look.bad);
+}
+
+export component SettingsWindow inherits Window {
+    changed width => { Look.window-width = self.width; }
+    init => { Look.window-width = self.width; }
+    title: "Windowsill Settings";
+    preferred-width: 940px;
+    preferred-height: 660px;
+    min-width: 780px;
+    min-height: 480px;
+    background: Look.page;
+
+    in-out property <int> page: 0;
+    public function set-scheme(dark: bool) { Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light; }
+
+    // connection
+    in-out property <string> address;
+    in-out property <string> pc-name;
+    in-out property <string> code;
+    in property <bool> paired;
+    in property <bool> pairing;
+    in property <bool> plain;
+    in property <string> pair-error;
+    in property <string> conn-status;
+    in property <string> conn-detail;
+    in property <int> conn-state: 1;
+    property <bool> asking-forget;
+    callback pair();
+    callback forget();
+    callback try-again();
+
+    // rooms
+    in property <[RoomTile]> rooms;
+    callback pin-room(int, bool);
+
+    // this PC
+    in-out property <bool> autostart;
+    in property <string> general-status;
+    callback set-autostart(bool);
+
+    // appearance
+    in-out property <int> theme-index;
+    in-out property <int> colors-index;
+    callback save-appearance();
+
+    // updates
+    in-out property <int> update-mode;
+    in-out property <int> update-channel;
+    in property <string> update-status;
+    in property <string> update-notes;
+    in property <bool> update-ready;
+    in property <bool> update-busy;
+    callback save-updates();
+    callback check-updates();
+    callback install-update();
+
+    // about
+    in property <string> version;
+    callback open-log-folder();
+
+    // a click on empty space takes the focus (and the caret) out of a text box
+    blur := FocusScope { x: 0; y: 0; width: 1px; height: 1px; }
+    TouchArea { x: 0; y: 0; width: root.width; height: root.height; clicked => { blur.focus(); } }
+
+    // placed (x, y set) so the nav can follow the window width without a binding loop
+    HorizontalLayout {
+        x: 0; y: 0;
+        width: root.width;
+        height: root.height;
+        padding: 0px;
+        // ---------------------------------------------------------------- navigation
+        Rectangle {
+            width: root.width < 900px ? 210px : 250px;
+            background: Look.page;
+            VerticalLayout {
+                padding: 12px;
+                padding-top: 16px;
+                spacing: 3px;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-bottom: 14px;
+                    spacing: 12px;
+                    Image { source: Look.app-icon; width: 36px; height: 36px; }
+                    VerticalLayout {
+                        alignment: center;
+                        Text { text: "Windowsill"; font-size: 15px; font-weight: 600; color: Look.text; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+                            VerticalLayout { alignment: center; StatusDot { state: root.conn-state; width: 8px; height: 8px; border-radius: 4px; } }
+                            Text { text: root.conn-state == 0 ? "Connected" : (root.paired && root.conn-state == 1 ? "Connecting" : "Not connected"); font-size: 12px; color: Look.text-dim; }
+                        }
+                    }
+                }
+                NavItem { icon: "\u{E968}"; text: "Connection"; selected: root.page == 0; clicked => { root.page = 0; } }
+                NavItem { icon: "\u{E718}"; text: "Rooms"; selected: root.page == 1; clicked => { root.page = 1; } }
+                NavItem { icon: "\u{E790}"; text: "Appearance"; selected: root.page == 2; clicked => { root.page = 2; } }
+                NavItem { icon: "\u{E977}"; text: "This PC"; selected: root.page == 3; clicked => { root.page = 3; } }
+                NavItem { icon: "\u{E895}"; text: "Updates"; selected: root.page == 4; clicked => { root.page = 4; } }
+                NavItem { icon: "\u{E946}"; text: "About"; selected: root.page == 5; clicked => { root.page = 5; } }
+                Rectangle {}
+            }
+        }
+
+        // ---------------------------------------------------------------- pages
+        Rectangle {
+            background: Look.page;
+
+            if root.page == 0: sv0 := ScrollView {
+                content-width: self.visible-width;
+                content-height: sv0-body.preferred-height;
+                sv0-body := VerticalLayout {
+                    width: sv0.visible-width;
+                    padding: 28px;
+                    padding-top: 20px;
+                    spacing: 6px;
+                    alignment: start;
+                    PageTitle { text: "Connection"; }
+                    Rectangle { height: 8px; }
+                    Card {
+                        HorizontalLayout {
+                            padding: 18px;
+                            spacing: 14px;
+                            VerticalLayout { alignment: center; StatusDot { state: root.conn-state; width: 12px; height: 12px; border-radius: 6px; } }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 2px;
+                                Text { text: root.conn-status; wrap: word-wrap; color: Look.text; font-size: 14px; font-weight: 600; }
+                                if root.conn-detail != "": Text { text: root.conn-detail; wrap: word-wrap; color: Look.text-dim; font-size: 12px; }
+                            }
+                            if root.paired: VerticalLayout {
+                                horizontal-stretch: 0;
+                                alignment: center;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    if root.conn-state == 2: Button { text: "Try again"; clicked => { root.try-again(); } }
+                                    if !root.asking-forget: Button { text: "Disconnect"; clicked => { root.asking-forget = true; } }
+                                    if root.asking-forget: Button { text: "Disconnect this PC"; clicked => { root.asking-forget = false; root.forget(); } }
+                                    if root.asking-forget: Button { text: "Cancel"; clicked => { root.asking-forget = false; } }
+                                }
+                            }
+                        }
+                    }
+                    if root.asking-forget: Hint { text: "This PC forgets its key, and the rooms and pinned icons go away. To connect again you need a new code."; }
+                    Rectangle { height: 10px; }
+                    if !root.paired: SectionTitle { text: "Connect to Home Assistant"; }
+                    if !root.paired: Hint { text: "In Home Assistant, open Settings > Devices & services > Windowsill and choose Add PC. It shows a code to enter here."; }
+                    if !root.paired: SettingCard {
+                        icon: "\u{E968}";
+                        title: "Address";
+                        description: "As you open Home Assistant in a browser";
+                        control-width: 300px; fill: true;
+                        LineEdit { text <=> root.address; placeholder-text: "homeassistant.local"; accepted => { root.pair(); } }
+                    }
+                    if !root.paired: SettingCard {
+                        icon: "\u{E977}";
+                        title: "Name of this PC";
+                        description: "What Home Assistant calls it";
+                        control-width: 300px; fill: true;
+                        LineEdit { text <=> root.pc-name; accepted => { root.pair(); } }
+                    }
+                    if !root.paired: SettingCard {
+                        icon: "\u{E8D7}";
+                        title: "Code";
+                        description: "Six digits, good for one PC and ten minutes";
+                        control-width: 300px; fill: true;
+                        LineEdit { text <=> root.code; placeholder-text: "123 456"; accepted => { root.pair(); } }
+                    }
+                    if !root.paired: Rectangle { height: 4px; }
+                    if !root.paired: HorizontalLayout {
+                        spacing: 14px;
+                        VerticalLayout {
+                            horizontal-stretch: 0;
+                            alignment: center;
+                            Button { text: root.pairing ? "Connecting..." : "Connect"; primary: true; enabled: !root.pairing; clicked => { root.pair(); } }
+                        }
+                        Text { horizontal-stretch: 1; text: root.pair-error; wrap: word-wrap; vertical-alignment: center; color: Look.bad; }
+                    }
+                    if !root.paired && root.plain: Hint { text: "This address uses http: the connection is not encrypted. That is usual inside a home network. From outside, use an https address."; color: Look.warn; }
+                    Rectangle { height: 6px; }
+                    Hint { text: "This PC gets its own key. It works only for the rooms shared with this PC, and you can take it back in Home Assistant at any time. It is stored encrypted for your Windows account."; }
+                }
+            }
+
+            if root.page == 1: sv1 := ScrollView {
+                content-width: self.visible-width;
+                content-height: sv1-body.preferred-height;
+                sv1-body := VerticalLayout {
+                    width: sv1.visible-width;
+                    padding: 28px;
+                    padding-top: 20px;
+                    spacing: 6px;
+                    alignment: start;
+                    PageTitle { text: "Rooms"; }
+                    Rectangle { height: 8px; }
+                    Hint { text: "A pinned room has an icon of its own beside the clock. If you can't see it there, open the ^ arrow and drag it onto the taskbar."; }
+                    Rectangle { height: 4px; }
+                    for r[i] in root.rooms: SettingCard {
+                        picture: r.icon;
+                        title: r.name;
+                        description: r.sub;
+                        control-width: 130px;
+                        Button { text: r.pinned ? "Unpin" : "Pin"; clicked => { root.pin-room(i, !r.pinned); } }
+                    }
+                    if root.rooms.length == 0: Card {
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 4px;
+                            Text { text: "No rooms yet"; color: Look.text; font-size: 14px; font-weight: 600; }
+                            Text { text: root.paired ? "In Home Assistant, open Settings > Devices & services > Windowsill and choose Share a room." : "Connect to Home Assistant first."; wrap: word-wrap; color: Look.text-dim; }
+                        }
+                    }
+                    Rectangle { height: 6px; }
+                    Hint { text: "Which rooms and devices are here is decided in Home Assistant. Nothing else is sent to this PC."; }
+                }
+            }
+
+            if root.page == 2: sv2 := ScrollView {
+                content-width: self.visible-width;
+                content-height: sv2-body.preferred-height;
+                sv2-body := VerticalLayout {
+                    width: sv2.visible-width;
+                    padding: 28px;
+                    padding-top: 20px;
+                    spacing: 6px;
+                    alignment: start;
+                    PageTitle { text: "Appearance"; }
+                    Rectangle { height: 8px; }
+                    SettingCard {
+                        icon: "\u{E793}";
+                        title: "Theme";
+                        description: root.theme-index == 0 ? "Light or dark, as set in Windows" : "For Settings and the panel";
+                        control-width: 200px; fill: true;
+                        ComboBox { model: ["Follow Windows", "Light", "Dark"]; current-index <=> root.theme-index; selected => { root.save-appearance(); } }
+                    }
+                    SettingCard {
+                        icon: "\u{E790}";
+                        title: "Colors";
+                        description: root.colors-index == 0 ? "The blue of the Windowsill icon" : "Neutral greys with your Windows accent color";
+                        control-width: 200px; fill: true;
+                        ComboBox { model: ["Windowsill", "Windows accent"]; current-index <=> root.colors-index; selected => { root.save-appearance(); } }
+                    }
+                }
+            }
+
+            if root.page == 3: sv3 := ScrollView {
+                content-width: self.visible-width;
+                content-height: sv3-body.preferred-height;
+                sv3-body := VerticalLayout {
+                    width: sv3.visible-width;
+                    padding: 28px;
+                    padding-top: 20px;
+                    spacing: 6px;
+                    alignment: start;
+                    PageTitle { text: "This PC"; }
+                    Rectangle { height: 8px; }
+                    SettingCard {
+                        icon: "\u{E7E8}";
+                        title: "Start with Windows";
+                        description: "Windowsill waits beside the clock";
+                        control-width: 120px;
+                        Switch { checked <=> root.autostart; toggled => { root.set-autostart(self.checked); } }
+                    }
+                    Text { text: root.general-status; wrap: word-wrap; color: Look.bad; }
+                }
+            }
+
+            if root.page == 4: sv6 := ScrollView {
+                content-width: self.visible-width;
+                content-height: sv6-body.preferred-height;
+                sv6-body := VerticalLayout {
+                    width: sv6.visible-width;
+                    padding: 28px;
+                    padding-top: 20px;
+                    spacing: 6px;
+                    alignment: start;
+                    PageTitle { text: "Updates"; }
+                    Rectangle { height: 8px; }
+                    Card {
+                        HorizontalLayout {
+                            padding: 18px;
+                            spacing: 16px;
+                            Icon { text: "\u{E895}"; font-size: 28px; width: 36px; }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 2px;
+                                Text { text: root.update-ready ? "An update is available" : "Windowsill " + root.version; color: Look.text; font-size: 16px; font-weight: 600; }
+                                Text { text: root.update-status; wrap: word-wrap; color: Look.text-dim; }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 0;
+                                alignment: center;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    if root.update-ready: Button { text: "Update now"; primary: true; enabled: !root.update-busy; clicked => { root.install-update(); } }
+                                    Button { text: "Check now"; enabled: !root.update-busy; clicked => { root.check-updates(); } }
+                                }
+                            }
+                        }
+                    }
+                    if root.update-notes != "": Card {
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 8px;
+                            Text { text: "What's new"; color: Look.text; font-weight: 600; }
+                            Text { text: root.update-notes; color: Look.text-dim; wrap: word-wrap; }
+                        }
+                    }
+                    Rectangle { height: 6px; }
+                    SettingCard {
+                        icon: "\u{E896}";
+                        title: "Install updates";
+                        description: "Checked at start and every 6 hours";
+                        control-width: 220px; fill: true;
+                        ComboBox { model: ["Automatically", "Ask me first", "Never check"]; current-index <=> root.update-mode; selected => { root.save-updates(); } }
+                    }
+                    SettingCard {
+                        icon: "\u{E9D9}";
+                        title: "Channel";
+                        description: "Pre-releases get new features first";
+                        control-width: 220px; fill: true;
+                        ComboBox { model: ["Stable releases", "Pre-releases too"]; current-index <=> root.update-channel; selected => { root.save-updates(); } }
+                    }
+                    Hint { text: "Updates come from git.szehner.com. Every download is checked against its SHA-256 and the Windowsill release signature before it is installed."; }
+                }
+            }
+
+            if root.page == 5: sv5 := ScrollView {
+                content-width: self.visible-width;
+                content-height: sv5-body.preferred-height;
+                sv5-body := VerticalLayout {
+                    width: sv5.visible-width;
+                    padding: 28px;
+                    padding-top: 20px;
+                    spacing: 6px;
+                    alignment: start;
+                    PageTitle { text: "About"; }
+                    Rectangle { height: 8px; }
+                    Card {
+                        HorizontalLayout {
+                            padding: 18px;
+                            spacing: 16px;
+                            Image { source: Look.app-icon; width: 48px; height: 48px; }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                Text { text: "Windowsill " + root.version; color: Look.text; font-size: 16px; font-weight: 600; }
+                                Text { text: "Rooms from Home Assistant beside the clock. Talks only to your Home Assistant and, for updates, to git.szehner.com. No cloud, no telemetry."; wrap: word-wrap; color: Look.text-dim; }
+                            }
+                        }
+                    }
+                    Rectangle { height: 6px; }
+                    SettingCard {
+                        icon: "\u{E9F9}";
+                        title: "Logs";
+                        description: "Useful when something does not work. They never contain the key or a code.";
+                        control-width: 120px;
+                        Button { text: "Open folder"; clicked => { root.open-log-folder(); } }
+                    }
+                    Hint { text: "Icons: Material Design Icons by Pictogrammers (Apache License 2.0)."; }
+                }
+            }
+        }
+    }
+}

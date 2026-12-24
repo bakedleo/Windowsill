@@ -1,0 +1,351 @@
+//! The Settings window: filling it, and what its controls do.
+
+use crate::app::state::App;
+use crate::app::theme;
+use crate::app::ui_queue::{push, Cmd};
+use crate::app::{net, sys, tray};
+use crate::{Look, RoomTile, SettingsWindow};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use windows::Win32::Foundation::HWND;
+use windowsill::core::appearance::{Colors, ThemeMode};
+use windowsill::core::icon::{render_icon, ICON};
+use windowsill::core::{address, glyph, protocol};
+
+#[derive(Debug, Clone)]
+pub enum UiAct {
+    Pair,
+    Forget,
+    TryAgain,
+    PinRoom(i32, bool),
+    SetAutostart(bool),
+    SaveAppearance,
+    SaveUpdates,
+    CheckUpdates,
+    InstallUpdate,
+    OpenLogFolder,
+}
+
+pub const PAGE_CONNECTION: i32 = 0;
+pub const PAGE_UPDATES: i32 = 4;
+
+fn q(a: UiAct) {
+    push(Cmd::Ui(a));
+}
+
+fn s(x: &str) -> SharedString {
+    SharedString::from(x)
+}
+
+impl App {
+    /// `page` None: the one it is on, or the first. What is being typed in an open window stays.
+    pub fn open_settings(&mut self, page: Option<i32>) {
+        if let Some(w) = self.settings_win.as_ref().filter(|w| w.window().is_visible()) {
+            if let Some(p) = page {
+                w.set_page(p);
+            }
+            bring_to_front(w.window());
+            return;
+        }
+        if self.settings_win.is_none() {
+            let w = match SettingsWindow::new() {
+                Ok(w) => w,
+                Err(e) => {
+                    log::error!("settings window: {e}");
+                    return;
+                }
+            };
+            w.global::<Look>().set_icon_font(s(icon_face()));
+            wire(&w);
+            self.settings_win = Some(w);
+        }
+        self.fill_settings();
+        self.restyle_windows();
+        let w = self.settings_win.as_ref().unwrap();
+        w.set_page(page.unwrap_or(PAGE_CONNECTION));
+        if let Err(e) = w.show() {
+            log::error!("cannot show window: {e}");
+        }
+        self.restyle_windows();
+        bring_to_front(self.settings_win.as_ref().unwrap().window());
+    }
+
+    fn fill_settings(&self) {
+        let Some(w) = &self.settings_win else { return };
+        let c = &self.settings.connection;
+        w.set_address(s(&c.address));
+        if w.get_pc_name().is_empty() {
+            w.set_pc_name(s(&std::env::var("COMPUTERNAME").unwrap_or_else(|_| "My PC".into())));
+        }
+        w.set_code(s(""));
+        w.set_pair_error(s(""));
+        w.set_autostart(sys::autostart_enabled());
+        w.set_theme_index(match self.settings.appearance.theme {
+            ThemeMode::Windows => 0,
+            ThemeMode::Light => 1,
+            ThemeMode::Dark => 2,
+        });
+        w.set_colors_index((self.settings.appearance.colors == Colors::Windows) as i32);
+        w.set_update_mode(self.settings.updates.mode);
+        w.set_update_channel(self.settings.updates.pre_releases as i32);
+        w.set_version(s(windowsill::VERSION));
+        self.refresh_settings();
+        self.refresh_update_ui();
+    }
+
+    /// The parts that change by themselves: the connection and the rooms.
+    pub fn refresh_settings(&self) {
+        let Some(w) = &self.settings_win else { return };
+        let paired = self.settings.paired();
+        w.set_paired(paired);
+        w.set_pairing(self.pairing);
+        let (light, status) = self.status();
+        w.set_conn_state(light as i32);
+        w.set_conn_status(s(&status));
+        w.set_conn_detail(s(&if paired { self.settings.connection.address.clone() } else { String::new() }));
+        let rows: Vec<RoomTile> = self
+            .room_rows()
+            .into_iter()
+            .map(|r| RoomTile { name: s(&r.name), sub: s(&r.sub), icon: image(&glyph::argb(&r.icon, 48, 1.0, 0xffffff), 48), pinned: r.pinned })
+            .collect();
+        // (images compare by identity: look at the rest, so that a row is only made anew when it changed)
+        let old = w.get_rooms();
+        let same = old.row_count() == rows.len() && old.iter().zip(&rows).all(|(a, b)| (a.name, a.sub, a.pinned) == (b.name.clone(), b.sub.clone(), b.pinned));
+        if !same {
+            w.set_rooms(ModelRc::new(VecModel::from(rows)));
+        }
+    }
+
+    pub fn restyle_windows(&self) {
+        let Some(w) = &self.settings_win else { return };
+        let p = theme::palette();
+        let l = w.global::<Look>();
+        l.set_app_icon(image(&render_icon(&ICON, 128, None), 128));
+        l.set_dark(p.dark);
+        l.set_page(rgb(p.bg));
+        l.set_card(rgb(p.card));
+        l.set_card_hover(rgb(p.card_hover));
+        l.set_card_border(rgb(p.border));
+        l.set_nav_hover(rgb(p.hover));
+        l.set_line(rgb(p.line));
+        l.set_text(rgb(p.text));
+        l.set_text_dim(rgb(p.text_dim));
+        l.set_text_faint(rgb(p.text_faint));
+        l.set_accent(rgb(p.accent));
+        l.set_ok(rgb(p.ok));
+        l.set_warn(rgb(p.warn));
+        l.set_bad(rgb(p.err));
+        w.invoke_set_scheme(p.dark);
+        self.style_frame();
+    }
+
+    /// Title bar and icon. Slint makes a window a moment after `show`: tries again until then.
+    fn style_frame(&self) {
+        let Some(w) = self.settings_win.as_ref().filter(|w| w.window().is_visible()) else { return };
+        let done = style_window(w.window(), &theme::palette());
+        self.styled.set(done);
+        if !done {
+            slint::Timer::single_shot(std::time::Duration::from_millis(60), || push(Cmd::Tick));
+        }
+    }
+
+    /// Slint takes the Windows accent colour whenever a window opens or the Windows theme
+    /// changes; this puts the scheme's one back. Cheap when nothing changed.
+    pub fn keep_accent(&self) {
+        if !self.styled.get() {
+            self.style_frame();
+        }
+        if let Some(w) = &self.settings_win {
+            set_widget_accent(w.window(), rgb(theme::palette().accent));
+        }
+    }
+
+    pub fn settings_open(&self) -> bool {
+        self.settings_win.as_ref().is_some_and(|w| w.window().is_visible())
+    }
+
+    pub fn refresh_update_ui(&self) {
+        let Some(w) = &self.settings_win else { return };
+        let u = &self.update;
+        let st = match (u.checking, u.install_when_ready) {
+            (true, true) => "Downloading the update. Windowsill restarts when it is done.",
+            (true, false) => "Checking...",
+            _ if u.status.is_empty() => "Not checked yet.",
+            _ => &u.status,
+        };
+        w.set_update_busy(u.checking);
+        w.set_update_status(s(st));
+        w.set_update_ready(u.available.is_some());
+        let notes: String = match u.available {
+            Some(_) => plain_notes(&u.notes),
+            None => String::new(),
+        };
+        w.set_update_notes(s(&notes));
+    }
+
+    pub fn on_ui(&mut self, a: UiAct) {
+        let Some(w) = self.settings_win.as_ref().map(|w| w.clone_strong()) else { return };
+        match a {
+            UiAct::Pair => self.start_pairing(&w.get_address(), &w.get_code(), &w.get_pc_name()),
+            UiAct::Forget => self.forget_home(),
+            UiAct::TryAgain => self.try_now(),
+            UiAct::PinRoom(i, on) => {
+                if let Some(r) = self.home.rooms.get(i as usize).map(|r| r.id.clone()) {
+                    self.pin(&r, on);
+                }
+            }
+            UiAct::SetAutostart(on) => {
+                let r = sys::set_autostart(on);
+                w.set_general_status(s(&r.err().map(|e| format!("Windows did not take that: {e:#}")).unwrap_or_default()));
+                w.set_autostart(sys::autostart_enabled());
+            }
+            UiAct::SaveAppearance => {
+                self.settings.appearance.theme = [ThemeMode::Windows, ThemeMode::Light, ThemeMode::Dark][w.get_theme_index().clamp(0, 2) as usize];
+                self.settings.appearance.colors = if w.get_colors_index() == 1 { Colors::Windows } else { Colors::Windowsill };
+                self.save();
+                theme::set_appearance(&self.settings.appearance);
+                self.restyle();
+            }
+            UiAct::SaveUpdates => {
+                self.settings.updates.mode = w.get_update_mode().clamp(0, 2);
+                self.settings.updates.pre_releases = w.get_update_channel() == 1;
+                self.save();
+            }
+            UiAct::CheckUpdates => {
+                self.update.asked = true;
+                self.start_update_check(false);
+            }
+            UiAct::InstallUpdate => self.update_now(),
+            UiAct::OpenLogFolder => sys::open_url(&sys::data_dir().to_string_lossy()),
+        }
+    }
+
+    fn start_pairing(&mut self, typed: &str, code: &str, name: &str) {
+        if self.pairing {
+            return;
+        }
+        let error = |app: &App, text: &str| {
+            if let Some(w) = &app.settings_win {
+                w.set_pair_error(s(text));
+            }
+        };
+        let Some(a) = address::parse(typed) else { return error(self, "Enter the address of Home Assistant, such as homeassistant.local") };
+        let Some(code) = protocol::clean_code(code) else { return error(self, "The code has six digits") };
+        let name = if name.trim().is_empty() { "My PC" } else { name.trim() };
+        error(self, "");
+        if let Some(w) = &self.settings_win {
+            w.set_plain(!a.tls);
+        }
+        if self.settings.connection.pc_id.len() != 32 {
+            self.settings.connection.pc_id = sys::new_id();
+        }
+        self.pairing = true;
+        net::pair(&self.rt, a, code, self.settings.connection.pc_id.clone(), name.to_string());
+        self.refresh_settings();
+    }
+
+    pub fn on_paired(&mut self, address: String, result: Result<net::PairDone, String>) {
+        self.pairing = false;
+        match result.and_then(|p| sys::protect(&p.key).map(|k| (p, k)).map_err(|e| format!("The key cannot be stored: {e:#}"))) {
+            Ok((p, key)) => {
+                let c = &mut self.settings.connection;
+                (c.address, c.home, c.key, c.certificates) = (address, p.home, key, p.certificates);
+                self.save();
+                self.connect();
+                if let Some(w) = &self.settings_win {
+                    w.set_code(s(""));
+                    w.set_address(s(&self.settings.connection.address));
+                }
+            }
+            Err(e) => {
+                if let Some(w) = &self.settings_win {
+                    w.set_pair_error(s(&e));
+                }
+            }
+        }
+        self.refresh();
+    }
+}
+
+/// Release notes without their Markdown.
+fn plain_notes(md: &str) -> String {
+    let line = |l: &str| {
+        let l = l.trim_start_matches('#').trim_start();
+        l.strip_prefix("- ").map(|t| format!("\u{2022} {t}")).unwrap_or(l.to_string())
+    };
+    // (the line with the checksum is for HACS)
+    let text = md.replace(['*', '`'], "").lines().filter(|l| !l.starts_with("SHA-256:")).map(|l| line(l.trim())).collect::<Vec<_>>().join("\n");
+    text.trim().chars().take(2500).collect()
+}
+
+fn icon_face() -> &'static str {
+    let fluent = sys::reg_string(windows::Win32::System::Registry::HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts", "Segoe Fluent Icons (TrueType)").is_some();
+    if fluent {
+        "Segoe Fluent Icons"
+    } else {
+        "Segoe MDL2 Assets"
+    }
+}
+
+fn rgb(c: u32) -> slint::Color {
+    slint::Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8)
+}
+
+fn image(argb: &[u32], size: u32) -> slint::Image {
+    let px: Vec<u8> = argb.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, (p >> 24) as u8]).collect();
+    slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(&px, size, size))
+}
+
+/// Buttons, switches and lists take their accent from here (hue and strength; Slint keeps the
+/// lightness Windows uses). Not public API in Slint, so its version is pinned in Cargo.toml.
+fn set_widget_accent(w: &slint::Window, c: slint::Color) {
+    slint::private_unstable_api::re_exports::WindowInner::from_pub(w).context().set_accent_color(c);
+}
+
+/// Icon, title bar theme and accent of a Slint window. False while its native window does not
+/// exist yet (Slint makes it a moment after `show`).
+fn style_window(w: &slint::Window, p: &theme::Palette) -> bool {
+    set_widget_accent(w, rgb(p.accent));
+    let Some(hwnd) = hwnd_of(w) else { return false };
+    tray::set_window_icon(hwnd);
+    sys::set_title_bar(hwnd, p.dark, p.bg, p.text);
+    true
+}
+
+/// The native window, once there is one.
+fn hwnd_of(w: &slint::Window) -> Option<HWND> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let handle = w.window_handle();
+    let h = handle.window_handle().ok()?;
+    match h.as_raw() {
+        RawWindowHandle::Win32(h) => Some(HWND(h.hwnd.get() as *mut _)),
+        _ => None,
+    }
+}
+
+fn wire(w: &SettingsWindow) {
+    w.on_pair(|| q(UiAct::Pair));
+    w.on_forget(|| q(UiAct::Forget));
+    w.on_try_again(|| q(UiAct::TryAgain));
+    w.on_pin_room(|i, on| q(UiAct::PinRoom(i, on)));
+    w.on_set_autostart(|on| q(UiAct::SetAutostart(on)));
+    w.on_save_appearance(|| q(UiAct::SaveAppearance));
+    w.on_save_updates(|| q(UiAct::SaveUpdates));
+    w.on_check_updates(|| q(UiAct::CheckUpdates));
+    w.on_install_update(|| q(UiAct::InstallUpdate));
+    w.on_open_log_folder(|| q(UiAct::OpenLogFolder));
+    w.window().on_close_requested(|| slint::CloseRequestResponse::HideWindow);
+}
+
+/// (A window shown for the first time has no native window yet, and comes to the front by itself.)
+fn bring_to_front(w: &slint::Window) {
+    use windows::Win32::UI::WindowsAndMessaging::{IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE};
+    w.set_minimized(false);
+    if let Some(h) = hwnd_of(w) {
+        unsafe {
+            if IsIconic(h).as_bool() {
+                let _ = ShowWindow(h, SW_RESTORE);
+            }
+            let _ = SetForegroundWindow(h);
+        }
+    }
+}

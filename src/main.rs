@@ -1,0 +1,170 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+//! Windowsill: rooms from Home Assistant in the Windows notification area.
+
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("Windowsill runs on Windows only.");
+}
+
+#[cfg(windows)]
+slint::include_modules!();
+
+#[cfg(windows)]
+mod app {
+    pub mod gdi;
+    pub mod net;
+    pub mod paint;
+    pub mod panel;
+    pub mod shortcuts;
+    pub mod state;
+    pub mod sys;
+    pub mod text;
+    pub mod theme;
+    pub mod tls;
+    pub mod tray;
+    pub mod ui;
+    pub mod ui_queue;
+    pub mod updater;
+}
+
+#[cfg(windows)]
+fn main() {
+    use app::state::{App, Args};
+    use app::ui_queue::{push, set_handler, Cmd};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::Arc;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, LPARAM, WPARAM};
+    use windows::Win32::System::Threading::{CreateMutexW, GetCurrentProcess, TerminateProcess};
+    use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+    use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, FindWindowW, PostMessageW, ASFW_ANY};
+
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+    app::sys::init_logging();
+    // A panic on the UI thread would otherwise leave the process hanging on its way out
+    // (seen with the window system's event loop); log it and end the process outright.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!("crash: {info}");
+        default_hook(info);
+        if std::thread::current().name() == Some("main") {
+            log::logger().flush();
+            unsafe {
+                let _ = TerminateProcess(GetCurrentProcess(), 3);
+            }
+        }
+    }));
+
+    let mut args = Args { after_update: None };
+    let mut open_settings = false;
+    let mut script = String::new();
+    let mut argv = std::env::args().skip(1);
+    while let Some(a) = argv.next() {
+        match a.as_str() {
+            "--after-update" => args.after_update = argv.next().and_then(|p| p.parse().ok()),
+            "--autostart" => {}
+            "--settings" => open_settings = true,
+            "--script" => script = argv.next().unwrap_or_default(),
+            other => log::warn!("unknown argument {other}"),
+        }
+    }
+    log::info!("Windowsill {} starting (after_update={:?})", windowsill::VERSION, args.after_update);
+
+    // One Windowsill per user session. A second start opens Settings in the first one. An update
+    // hand-over shares the mutex with the old process.
+    unsafe {
+        // (a copy with its own folders is a test copy, and runs beside the real one)
+        let home = std::env::var("WINDOWSILL_HOME").unwrap_or_default().replace(['\\', '/', ':'], "_");
+        let name = app::sys::wide(&format!("Local\\WindowsillSingleInstance{home}"));
+        let one = CreateMutexW(None, false, PCWSTR(name.as_ptr()));
+        if GetLastError() == ERROR_ALREADY_EXISTS && args.after_update.is_none() {
+            let cls = app::sys::wide("WindowsillTray");
+            if let Ok(h) = FindWindowW(PCWSTR(cls.as_ptr()), PCWSTR::null()) {
+                // this start has the right to the foreground; the running one needs it
+                let _ = AllowSetForegroundWindow(ASFW_ANY);
+                let _ = PostMessageW(h, app::tray::WM_SHOW_SETTINGS, WPARAM(0), LPARAM(0));
+            }
+            log::info!("already running; asked it to open Settings");
+            return;
+        }
+        std::mem::forget(one);
+    }
+    app::updater::cleanup_old();
+    app::shortcuts::update_uninstaller();
+    app::sys::sync_installed_version();
+    app::paint::startup();
+
+    let rt = Arc::new(tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().thread_name("windowsill-net").build().expect("tokio runtime"));
+    app::tray::create();
+    let first_run = !app::sys::config_dir().join("settings.json").exists();
+    let state = Rc::new(RefCell::new(App::new(rt.clone(), args)));
+    {
+        let st = state.clone();
+        set_handler(Box::new(move |c| {
+            if let Ok(mut a) = st.try_borrow_mut() {
+                a.handle(c);
+            } else {
+                // a nested message loop while handling: try again shortly
+                slint::Timer::single_shot(std::time::Duration::from_millis(15), move || push(c));
+            }
+        }));
+    }
+    let tick = slint::Timer::default();
+    tick.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(250), || push(Cmd::Tick));
+    if first_run || open_settings {
+        slint::Timer::single_shot(std::time::Duration::from_millis(300), || push(Cmd::ShowSettings));
+    }
+    run_script(&script, &state);
+
+    if let Err(e) = slint::run_event_loop_until_quit() {
+        log::error!("event loop: {e}");
+    }
+    state.borrow_mut().shutdown();
+    log::info!("Windowsill stopped");
+    drop(state);
+    app::sys::closing("network");
+    if let Ok(rt) = Arc::try_unwrap(rt) {
+        rt.shutdown_timeout(std::time::Duration::from_millis(500));
+    }
+    app::sys::end_process();
+}
+
+/// Test hook: `--script "2000:trayclick=1;4000:press=2;6000:quit"` does these things at the given
+/// times (ms after start), so that menus and windows can be checked without clicking.
+#[cfg(windows)]
+fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::App>>) {
+    use app::ui_queue::{push, Cmd};
+    for step in script.split(';').filter(|s| !s.trim().is_empty()) {
+        let Some((at, action)) = step.split_once(':') else { continue };
+        let Ok(at) = at.trim().parse::<u64>() else { continue };
+        let (name, arg) = action.split_once('=').unwrap_or((action, ""));
+        let (name, arg) = (name.trim().to_string(), arg.trim().to_string());
+        let number = arg.parse::<u32>().unwrap_or(0);
+        let state = state.clone();
+        slint::Timer::single_shot(std::time::Duration::from_millis(at), move || match name.as_str() {
+            "trayclick" => push(Cmd::TrayClick(number)),
+            "traymenu" => push(Cmd::TrayMenu(number)),
+            "press" => app::panel::press(number as usize),
+            "settings" => state.borrow_mut().open_settings(Some(number as i32)),
+            // address|code|name
+            "pair" => {
+                if let (Some(w), [a, c, n]) = (&state.borrow().settings_win, &arg.split('|').collect::<Vec<_>>()[..]) {
+                    w.set_address((*a).into());
+                    w.set_code((*c).into());
+                    w.set_pc_name((*n).into());
+                    push(Cmd::Ui(app::ui::UiAct::Pair));
+                }
+            }
+            // stands in for the Windows theme
+            "wintheme" => {
+                std::env::set_var("WINDOWSILL_THEME", &arg);
+                push(Cmd::ThemeChanged);
+            }
+            "quit" => push(Cmd::Quit),
+            other => log::warn!("script: unknown action {other}"),
+        });
+    }
+}

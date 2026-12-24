@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 34 34">
+  <title>Windowsill</title>
+  <rect x="0" y="0" width="34.0" height="34.0" rx="8" fill="#6fa6ff"/>
+  <rect x="8" y="5.5" width="18.0" height="18.0" rx="2" fill="#102c72"/>
+  <rect x="5" y="25" width="24.0" height="3.5" rx="1.5" fill="#102c72"/>
+  <rect x="10" y="7.5" width="6.2" height="6.2" rx="0" fill="#cfe9ff"/>
+  <rect x="17.8" y="7.5" width="6.2" height="6.2" rx="0" fill="#ffd76a"/>
+  <rect x="10" y="15.3" width="6.2" height="6.2" rx="0" fill="#cfe9ff"/>
+  <rect x="17.8" y="15.3" width="6.2" height="6.2" rx="0" fill="#cfe9ff"/>
+</svg>

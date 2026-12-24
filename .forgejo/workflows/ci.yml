@@ -34,3 +34,18 @@ jobs:
         run: |
           . /tmp/venv/bin/activate
           cd tests/ha && timeout 300 python -m pytest
+
+  # The parts of the app that do not need Windows. (The app itself is built and tried on Windows.)
+  core:
+    runs-on: python
+    container:
+      image: rust:1-bookworm
+    steps:
+      - name: Install Node for checkout
+        run: |
+          if ! command -v node >/dev/null; then
+            apt-get update -qq && apt-get install -y -qq nodejs >/dev/null
+          fi
+      - uses: actions/checkout@v4
+      - name: Test
+        run: cargo test --lib --locked

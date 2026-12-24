@@ -1,0 +1,129 @@
+//! What the app remembers. The key is stored encrypted for the Windows user (src/app/sys.rs).
+
+use crate::core::appearance::Appearance;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub connection: Connection,
+    pub pins: Vec<Pin>,
+    /// Never given out twice: Windows remembers by it where the user put an icon.
+    pub last_pin_id: u32,
+    pub appearance: Appearance,
+    pub updates: Updates,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Connection {
+    /// "http://homeassistant.local:8123"
+    pub address: String,
+    /// Made once, 32 hex digits. Home Assistant knows this PC by it.
+    pub pc_id: String,
+    /// Encrypted.
+    pub key: String,
+    pub home: String,
+    /// Certificates noted while pairing: host to SHA-256.
+    pub certificates: BTreeMap<String, String>,
+}
+
+/// A room with an icon of its own in the notification area.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Pin {
+    pub room: String,
+    pub id: u32,
+    /// As last seen, to show the icon before Home Assistant has answered.
+    pub name: String,
+    pub icon: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Updates {
+    /// 0 install by itself, 1 ask, 2 never look
+    pub mode: i32,
+    pub pre_releases: bool,
+    /// Versions that did not start here.
+    pub bad: Vec<String>,
+}
+
+impl Default for Updates {
+    fn default() -> Self {
+        Updates { mode: 1, pre_releases: crate::VERSION.starts_with("0."), bad: vec![] }
+    }
+}
+
+impl Settings {
+    /// Unreadable settings are kept aside as settings.bad.json, and the app starts afresh.
+    pub fn load(file: &Path) -> Settings {
+        let Ok(text) = std::fs::read_to_string(file) else { return Settings::default() };
+        serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_else(|e| {
+            log::error!("settings cannot be read ({e}); starting afresh");
+            let _ = std::fs::copy(file, file.with_extension("bad.json"));
+            Settings::default()
+        })
+    }
+
+    /// Written beside the old file and then put in its place, so there is always a whole one.
+    pub fn save(&self, file: &Path) -> std::io::Result<()> {
+        let new = file.with_extension("new");
+        std::fs::write(&new, serde_json::to_string_pretty(self)?)?;
+        std::fs::rename(new, file)
+    }
+
+    pub fn paired(&self) -> bool {
+        !self.connection.key.is_empty() && !self.connection.address.is_empty()
+    }
+
+    pub fn is_pinned(&self, room: &str) -> bool {
+        self.pins.iter().any(|p| p.room == room)
+    }
+
+    pub fn set_pinned(&mut self, room: &str, name: &str, icon: Option<&str>, on: bool) {
+        self.pins.retain(|p| p.room != room);
+        if on {
+            self.last_pin_id = self.last_pin_id.max(100) + 1;
+            self.pins.push(Pin { room: room.into(), id: self.last_pin_id, name: name.into(), icon: icon.map(Into::into) });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_survive_a_round_trip_and_odd_files() {
+        let dir = std::env::temp_dir().join(format!("windowsill-settings-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        assert_eq!(Settings::load(&file), Settings::default());
+        let mut s = Settings::default();
+        s.connection.address = "http://ha:8123".into();
+        s.set_pinned("r1", "Office", Some("mdi:desk"), true);
+        s.set_pinned("r2", "Kitchen", None, true);
+        s.save(&file).unwrap();
+        assert_eq!(Settings::load(&file), s);
+        std::fs::write(&file, r#"{"pins":[{"room":"x"}],"appearance":{"theme":"sepia","colors":"red"},"future":1}"#).unwrap();
+        assert_eq!(Settings::load(&file).pins[0].room, "x");
+        std::fs::write(&file, "{").unwrap();
+        assert_eq!(Settings::load(&file), Settings::default());
+        assert!(dir.join("settings.bad.json").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_pin_id_is_not_used_again() {
+        let mut s = Settings::default();
+        s.set_pinned("a", "A", None, true);
+        let first = s.pins[0].id;
+        s.set_pinned("a", "A", None, false);
+        assert!(!s.is_pinned("a"));
+        s.set_pinned("a", "A", None, true);
+        assert!(s.pins[0].id > first);
+    }
+}
