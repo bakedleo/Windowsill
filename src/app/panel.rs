@@ -3,13 +3,16 @@
 //! What it shows is laid out as a list of `El`ements; painting, clicking and the keyboard all work from
 //! that one list. A click leaves here as an `Act`.
 
+use crate::app::cards;
 use crate::app::gdi::{fill, Buffer};
 use crate::app::paint::G;
+use crate::app::pictures::{Art, SIDE};
 use crate::app::sys::{mono_ms, wide};
 use crate::app::text::{self, colorref, font, measure, Align, Font};
 use crate::app::theme::{self, Palette};
 use crate::app::ui_queue::{push, Cmd};
 use std::cell::RefCell;
+use std::sync::Arc;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
@@ -29,8 +32,16 @@ pub enum Act {
     Back,
     AllOff(String),
     Do { device: String, action: Action },
-    /// The brightness slider; `done` when it is let go.
+    /// A slider: brightness, speed, volume, ...; `done` when it is let go.
     Slide { device: String, level: u8, done: bool },
+    /// Minus or plus beside a temperature or a number.
+    Step { device: String, which: Which, up: bool },
+    /// Opens the list of modes.
+    Choose { device: String },
+    /// "Unlock": asks first.
+    Ask { device: String },
+    NotNow,
+    Update,
     Settings,
     /// "Connect": Settings, at the connection.
     Connect,
@@ -38,6 +49,14 @@ pub enum Act {
     Quit,
     /// Escape, or a click elsewhere.
     Close,
+}
+
+/// Which of a thermostat's temperatures.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Which {
+    Target,
+    Low,
+    High,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -73,35 +92,42 @@ pub struct State {
     pub status: String,
     /// Something that went wrong with the last click.
     pub note: Option<String>,
+    /// A newer version to change to.
+    pub update: Option<String>,
+    /// The lock whose "Unlock" waits for a yes.
+    pub ask: Option<String>,
+    /// The scene or button that was just pressed.
+    pub ran: Option<String>,
+    /// Covers of what the media players play.
+    pub art: Vec<(String, Arc<Art>)>,
 }
 
-/// The colours of the mock-ups: name, colour, and the colour temperature for lights without colours.
-const SWATCHES: [(u32, Option<u32>); 5] = [(0xffb454, Some(2700)), (0xfff4e0, Some(4000)), (0x4f8cff, None), (0x2fc4b2, None), (0xff6fa8, None)];
-const COOL: (u32, Option<u32>) = (0xdcebff, Some(6000));
-const AMBER: u32 = 0xffd76a;
+pub const AMBER: u32 = 0xffd76a;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Zone {
+pub enum Zone {
     Head,
     Body,
     Foot,
 }
 
 #[derive(Debug, Clone)]
-enum Draw {
+pub enum Draw {
     Text { text: String, font: Font, color: u32, align: Align },
     Box { color: u32, border: Option<u32>, radius: f32, hot: Option<u32> },
     Icon { name: String, color: u32, size: i32 },
     AppIcon,
     Dot { color: u32 },
     Switch { on: bool, enabled: bool },
-    Slider { level: u8 },
+    /// `low`: its level at the left end.
+    Slider { level: u8, low: u8 },
+    Picture(Arc<Art>),
     Swatch { color: u32, chosen: bool },
 }
 
-struct El {
+pub struct El {
     zone: Zone,
-    r: RECT,
+    pub r: RECT,
     draw: Draw,
     act: Option<Act>,
 }
@@ -127,74 +153,37 @@ fn same(a: &Act, b: &Act) -> bool {
     match (a, b) {
         (Act::Slide { device: a, .. }, Act::Slide { device: b, .. }) => a == b,
         (Act::Do { device: a, action: Action::On | Action::Off }, Act::Do { device: b, action: Action::On | Action::Off }) => a == b,
+        (Act::Do { device: a, action: Action::Press("play" | "pause") }, Act::Do { device: b, action: Action::Press("play" | "pause") }) => a == b,
+        (Act::Do { device: a, action: Action::Mute(_) }, Act::Do { device: b, action: Action::Mute(_) }) => a == b,
         _ => a == b,
     }
 }
 
-const W: f32 = 362.0;
+pub const W: f32 = 362.0;
 
 /// Adds elements with positions in unscaled pixels.
-struct Maker {
-    els: Vec<El>,
-    s: f32,
+pub struct Maker {
+    pub els: Vec<El>,
+    pub s: f32,
     zone: Zone,
 }
 
 impl Maker {
-    fn px(&self, v: f32) -> i32 {
+    pub fn px(&self, v: f32) -> i32 {
         (v * self.s).round() as i32
     }
-    fn put(&mut self, x: f32, y: f32, w: f32, h: f32, draw: Draw, act: Option<Act>) {
+    pub fn put(&mut self, x: f32, y: f32, w: f32, h: f32, draw: Draw, act: Option<Act>) {
         let r = RECT { left: self.px(x), top: self.px(y), right: self.px(x + w), bottom: self.px(y + h) };
         self.els.push(El { zone: self.zone, r, draw, act });
     }
-    fn text(&mut self, x: f32, y: f32, w: f32, h: f32, text: &str, size: f32, weight: u16, color: u32) {
+    pub fn text(&mut self, x: f32, y: f32, w: f32, h: f32, text: &str, size: f32, weight: u16, color: u32) {
         let font = font(size, weight, self.s);
         self.put(x, y, w, h, Draw::Text { text: text.into(), font, color, align: Align::Left }, None);
     }
-    fn icon(&mut self, x: f32, y: f32, w: f32, h: f32, name: &str, size: f32, color: u32) {
+    pub fn icon(&mut self, x: f32, y: f32, w: f32, h: f32, name: &str, size: f32, color: u32) {
         let size = self.px(size);
         self.put(x, y, w, h, Draw::Icon { name: name.into(), color, size }, None);
     }
-}
-
-fn device_icon(d: &Device) -> &str {
-    let on = d.on == Some(true);
-    let usual = match (d.kind.as_str(), on) {
-        ("light", true) => "lightbulb",
-        ("light", false) => "lightbulb-outline",
-        ("switch", _) => "power-socket-us",
-        (_, true) => "toggle-switch",
-        _ => "toggle-switch-off-outline",
-    };
-    glyph::known(d.icon.as_deref(), usual)
-}
-
-fn rgb(hex: &str) -> Option<u32> {
-    u32::from_str_radix(hex.strip_prefix('#')?, 16).ok()
-}
-
-fn close_color(a: u32, b: u32) -> bool {
-    [16, 8, 0].iter().all(|s| (a >> s & 0xff).abs_diff(b >> s & 0xff) < 14)
-}
-
-/// The swatches of a light, and which one it shows.
-fn swatches(d: &Device) -> Vec<(u32, Action, bool)> {
-    let shown = d.color.as_deref().and_then(rgb);
-    let list: Vec<(u32, Option<u32>)> = match (d.can_color, d.can_temp) {
-        (true, _) => SWATCHES.to_vec(),
-        (false, true) => vec![SWATCHES[0], SWATCHES[1], COOL],
-        _ => vec![],
-    };
-    list.into_iter()
-        .map(|(c, kelvin)| match kelvin.filter(|_| d.can_temp) {
-            Some(k) => {
-                let k = k.clamp(d.min_kelvin.unwrap_or(k), d.max_kelvin.unwrap_or(k).max(d.min_kelvin.unwrap_or(k)));
-                (c, Action::Kelvin(k), d.kelvin.is_some_and(|now| now.abs_diff(k) < 150))
-            }
-            None => (c, Action::Color(c), d.kelvin.is_none() && shown.is_some_and(|now| close_color(now, c))),
-        })
-        .collect()
 }
 
 fn plan(state: &State, s: f32, p: &Palette) -> Plan {
@@ -281,52 +270,15 @@ fn plan(state: &State, s: f32, p: &Palette) -> Plan {
             }
             y += 4.0;
         }
-        View::Room { devices, .. } => {
-            for (id, d) in devices {
-                let on = d.on == Some(true);
-                let usable = d.available && state.online;
-                let slider = usable && on && d.can_dim;
-                let colors = if usable && on { swatches(d) } else { vec![] };
-                let h = 52.0 + if slider { 32.0 } else { 0.0 } + if colors.is_empty() { 0.0 } else { 36.0 };
-                m.put(12.0, y, W - 24.0, h, card.clone(), None);
-                let lit = on && d.kind == "light";
-                let own = d.color.as_deref().and_then(rgb).filter(|_| d.can_color && d.kelvin.is_none());
-                let ic = match (usable, on) {
-                    (false, _) => p.text_faint,
-                    (_, false) => p.text_dim,
-                    _ if lit => own.unwrap_or(AMBER),
-                    _ => p.accent,
-                };
-                // a light's own colour may be as pale as the card: a darker copy behind it is its outline
-                if lit && usable && !p.dark {
-                    m.icon(24.0, y + 14.0, 24.0, 24.0, "lightbulb-outline", 24.0, mix(ic, 0x3a2a00, 0.55));
-                    m.icon(24.0, y + 14.0, 24.0, 24.0, device_icon(d), 21.0, ic);
-                } else {
-                    m.icon(24.0, y + 14.0, 24.0, 24.0, device_icon(d), 23.0, ic);
-                }
-                m.text(60.0, y + 7.0, W - 136.0, 21.0, &d.name, 14.0, 600, if d.available { p.text } else { p.text_faint });
-                let sub = match (d.available, d.on) {
-                    (false, _) => "Not available",
-                    (_, Some(true)) => "On",
-                    (_, Some(false)) => "Off",
-                    _ => "Unknown",
-                };
-                m.text(60.0, y + 26.0, W - 136.0, 18.0, sub, 12.0, 400, p.text_dim);
-                let flip = Act::Do { device: id.clone(), action: if on { Action::Off } else { Action::On } };
-                m.put(W - 76.0, y + 8.0, 52.0, 36.0, Draw::Switch { on, enabled: usable }, usable.then_some(flip));
-                let mut at = y + 46.0;
-                if slider {
-                    let level = d.brightness.unwrap_or(100);
-                    m.put(52.0, at, W - 124.0, 28.0, Draw::Slider { level }, Some(Act::Slide { device: id.clone(), level, done: true }));
-                    let f = font(12.0, 400, s);
-                    m.put(W - 70.0, at, 46.0, 28.0, Draw::Text { text: format!("{level}%"), font: f, color: p.text_dim, align: Align::Right }, None);
-                    at += 32.0;
-                }
-                for (i, (color, action, chosen)) in colors.into_iter().enumerate() {
-                    m.put(50.0 + i as f32 * 42.0, at, 38.0, 34.0, Draw::Swatch { color, chosen }, Some(Act::Do { device: id.clone(), action }));
-                }
-                y += h + 6.0;
-            }
+        View::Room { row, devices, .. } => {
+            let room = cards::Room {
+                name: &row.name,
+                online: state.online,
+                ask: state.ask.as_deref(),
+                ran: state.ran.as_deref(),
+                art: &state.art,
+            };
+            y = m.devices(p, &room, devices, y);
             if devices.is_empty() {
                 m.text(16.0, y, W - 32.0, 30.0, if state.online { "There are no devices in this room." } else { "The devices appear once Home Assistant is reached." }, 13.0, 400, p.text_dim);
                 y += 36.0;
@@ -343,10 +295,21 @@ fn plan(state: &State, s: f32, p: &Palette) -> Plan {
         m.text(40.0, 5.0, W - 56.0, 22.0, n, 12.0, 400, p.err);
         foot += 34.0;
     }
-    if !matches!(state.view, View::Room { .. }) {
+    if let Some(v) = &state.update {
+        m.button(p, 12.0, 2.0 + foot, W - 24.0, 36.0, &format!("Update to {v}"), cards::Face::Chosen, 6.0, Act::Update);
+        foot += 46.0;
+    }
+    {
         let line = Draw::Box { color: p.line, border: None, radius: 0.0, hot: None };
         m.put(0.0, foot, W, 1.0, line, None);
-        let mut buttons = vec![("cog-outline", "Settings", Act::Settings), ("power", "Quit", Act::Quit)];
+        // everything a menu would have is here
+        let mut buttons = match &state.view {
+            View::Room { row, .. } => {
+                let (icon, label) = if row.pinned { ("pin-off-outline", "Unpin") } else { ("pin-outline", "Pin") };
+                vec![(icon, label, Act::PinRoom(row.id.clone())), ("cog-outline", "Settings", Act::Settings)]
+            }
+            _ => vec![("cog-outline", "Settings", Act::Settings), ("power", "Quit", Act::Quit)],
+        };
         if state.light != Light::Ok && state.view != View::Welcome {
             buttons.insert(0, ("refresh", "Try again", Act::TryAgain));
         }
@@ -419,10 +382,12 @@ impl Panel {
 
     /// The level the slider of `act` has at window position x.
     fn level_at(&self, act: &Act, x: i32) -> Option<u8> {
-        let r = self.find(act)?.r;
+        let e = self.find(act)?;
+        let Draw::Slider { low, .. } = e.draw else { return None };
+        let (r, low) = (e.r, low as f32);
         let k = (8.0 * self.s) as i32;
         let (l, w) = (r.left + k, r.right - r.left - 2 * k);
-        Some((1.0 + (x - l) as f32 / w as f32 * 99.0).round().clamp(1.0, 100.0) as u8)
+        Some((low + (x - l) as f32 / w as f32 * (100.0 - low)).round().clamp(low, 100.0) as u8)
     }
 
     fn paint(&self, dc: HDC) {
@@ -431,6 +396,14 @@ impl Panel {
         fill(dc, rect(0, 0, self.plan.w, self.h), colorref(p.bg));
         let is = |x: &Option<Act>, e: &El| matches!((x, &e.act), (Some(a), Some(b)) if same(a, b));
         for zone in [Zone::Body, Zone::Head, Zone::Foot] {
+            // GDI+ and GDI do not agree on the clip region: text of the body may have gone past it
+            if zone == Zone::Head {
+                unsafe {
+                    SelectClipRgn(dc, None);
+                }
+                fill(dc, rect(0, 0, self.plan.w, self.plan.head), colorref(p.bg));
+                fill(dc, rect(0, self.h - self.plan.foot, self.plan.w, self.plan.foot), colorref(p.bg));
+            }
             unsafe {
                 let clip = match zone {
                     Zone::Body => CreateRectRgn(0, self.plan.head, self.plan.w, self.h - self.plan.foot),
@@ -483,10 +456,11 @@ impl Panel {
                             g.circle(kx, y as f32 + th as f32 / 2.0, k, c);
                         }
                     }
-                    Draw::Slider { level } => {
+                    Draw::Picture(art) => g.image_in(&art.px, SIDE as i32, r.left, r.top, w, h),
+                    Draw::Slider { level, low } => {
                         let k = 8.0 * s;
                         let (l, len) = (r.left as f32 + k, w as f32 - 2.0 * k);
-                        let x = l + len * (*level as f32 - 1.0) / 99.0;
+                        let x = l + len * (*level as f32 - *low as f32).max(0.0) / (100 - *low) as f32;
                         let th = (4.0 * s).round() as i32;
                         let y = cy as i32 - th / 2;
                         g.round_rect(l as i32, y, len as i32, th, th as f32 / 2.0, mix(p.card, p.text_faint, 0.6), 255);
@@ -672,6 +646,28 @@ pub fn hide() {
     }
 }
 
+/// Where a menu of the button `act` goes: its lower left corner on the screen.
+pub fn below(act: &Act) -> Option<POINT> {
+    PANEL.with(|p| {
+        let p = p.borrow();
+        let p = p.as_ref()?;
+        let r = p.at(p.find(act)?);
+        let mut pt = POINT { x: r.left, y: r.bottom };
+        unsafe {
+            let _ = ClientToScreen(p.hwnd, &mut pt);
+        }
+        Some(pt)
+    })
+}
+
+/// After a menu of its own: the panel closes if the user went elsewhere meanwhile.
+pub fn after_menu() {
+    let h = PANEL.with(|p| p.borrow().as_ref().map(|p| p.hwnd));
+    if h.is_some_and(|h| is_open() && unsafe { GetForegroundWindow() } != h) {
+        hide();
+    }
+}
+
 /// Test hook: presses the n-th thing that can be pressed.
 pub fn press(n: usize) {
     let act = PANEL.with(|p| p.borrow().as_ref().and_then(|p| p.plan.els.iter().filter_map(|e| e.act.clone()).nth(n)));
@@ -799,7 +795,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 }
                 key @ (0x25 | 0x27) => match p.focus.as_ref().and_then(|f| p.find(f)).and_then(|e| e.act.clone()) {
                     Some(Act::Slide { device, level, .. }) => {
-                        let level = if key == 0x25 { level.saturating_sub(5).max(1) } else { (level + 5).min(100) };
+                        let level = if key == 0x25 { level.saturating_sub(5) } else { (level + 5).min(100) };
                         Some(Act::Slide { device, level, done: true })
                     }
                     _ => None,

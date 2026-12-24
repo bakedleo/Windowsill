@@ -5,6 +5,7 @@ that changes the setup puts it back.
 """
 
 import asyncio
+import base64
 import json
 from pathlib import Path
 
@@ -147,6 +148,192 @@ async def test_control(s, pc):
     for entity in ("light.desk_light", "switch.heater", "input_boolean.guest_mode"):
         await s.home.wait_state(entity, "off")
     assert (await s.home.state("light.plain_light"))["state"] == "on", "it is not shared"
+
+
+HOUSE = [
+    "sensor.room_temperature",
+    "binary_sensor.office_window",
+    "scene.lake_placid",
+    "script.good_night",
+    "lock.front_door",
+    "cover.curtain",
+    "media_player.radio",
+    "media_player.hi_fi",
+    "climate.thermostat",
+    "fan.ceiling_fan",
+    "input_select.mood",
+    "input_number.dimness",
+]
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def house(s, pc):
+    """A second room with one of everything else."""
+    room = await share(s, "House", [s.pc_sub], more_devices=HOUSE)
+    await pc.read_until(lambda: len(pc.rooms) == 2)
+    yield pc
+    await s.home.remove_subentry(s.entry, room["subentry_id"])
+
+
+async def test_every_kind_is_described(s, house):
+    room = next(r for r in house.rooms if r["name"] == "House")
+    # in the order of the panel, whatever order they were chosen in
+    assert [house.devices[ref]["kind"] for ref in room["devices"]] == [
+        *("fan", "climate", "media_player", "media_player", "cover", "lock", "input_select", "input_number"),
+        *("scene", "script", "sensor", "binary_sensor"),
+    ]
+    told = {d["name"]: {k: v for k, v in d.items() if k != "name"} for d in house.devices.values()}
+    assert all(told[name].pop("available") for name in told if name != "Broken")
+    assert told["Ceiling Fan"] == {
+        "kind": "fan",
+        "icon": "mdi:fan-off",
+        "on": False,
+        "can": ["level"],
+        "level": 33,
+        "steps": 3,
+    }
+    assert told["Curtain"] == {
+        "kind": "cover",
+        "icon": "mdi:curtains",
+        "class": "curtain",
+        "state": "open",
+        "text": "Open",
+        "can": ["open", "close", "level"],
+        "level": 100,
+    }
+    assert told["Front Door"] == {"kind": "lock", "icon": "mdi:lock", "state": "locked", "text": "Locked"}
+    assert told["Room Temperature"] == {
+        "kind": "sensor",
+        "icon": "mdi:thermometer",
+        "class": "temperature",
+        "text": "20.5",
+        "unit": "°C",
+    }
+    assert told["Office Window"] == {
+        "kind": "binary_sensor",
+        "icon": "mdi:window-open-variant",
+        "class": "window",
+        "state": "on",
+        "text": "Open",
+    }
+    assert told["Lake Placid"] == {"kind": "scene", "icon": "mdi:pine-tree"}
+    assert set(told["Good night"]) == {"kind", "icon"}
+    heat = told["Thermostat"]
+    assert (heat["state"], heat["text"], heat["mode"]) == ("off", "Off", "off")
+    assert (heat["min"], heat["max"], heat["step"], heat["unit"]) == (10, 30, 0.5, "°C")
+    assert {"id": "heat", "name": "Heat"} in heat["modes"]
+    assert told["Dimness"]["target"] == 20 and told["Dimness"]["unit"] == "lx"
+    assert [m["name"] for m in told["Mood"]["modes"]] == ["Calm", "Busy", "Party"]
+    radio = told["Radio"]
+    assert (radio["on"], radio["state"], radio["level"]) == (False, "paused", 35)
+    assert {"play", "pause", "level"} <= set(radio["can"])
+
+
+async def test_every_kind_is_controlled(s, house):
+    async def do(name: str, action: str, **data) -> None:
+        answer = await house.command(id=house.device(name), action=action, data=data)
+        assert answer["ok"], (name, action, answer)
+
+    await do("Ceiling Fan", "set_level", level=67)
+    fan = await s.home.wait_state("fan.ceiling_fan", "on")
+    assert fan["attributes"]["percentage"] == 67
+    await do("Curtain", "set_level", level=40)
+    await s.home.wait_state("input_number.curtain_position", "40.0")
+    await do("Curtain", "close")
+    await s.home.wait_state("cover.curtain", "closed")
+    await do("Curtain", "open")
+    await s.home.wait_state("cover.curtain", "open")
+    await do("Front Door", "unlock")
+    await s.home.wait_state("lock.front_door", "unlocked")
+    await do("Front Door", "lock")
+    await s.home.wait_state("lock.front_door", "locked")
+    await do("Thermostat", "set_mode", mode="heat")
+    await do("Thermostat", "set_target", target=23.5)
+    heat = await s.home.wait_state("climate.thermostat", "heat")
+    assert heat["attributes"]["temperature"] == 23.5
+    await house.read_until(lambda: house.devices[house.device("Thermostat")]["text"] == "Heating")
+    await do("Thermostat", "set_mode", mode="off")
+    await do("Radio", "play")
+    await s.home.wait_state("media_player.radio", "playing")
+    await do("Radio", "set_level", level=20)
+    await s.home.wait_state("input_number.radio_volume", "0.2")
+    await do("Radio", "set_mode", mode="Party")
+    await s.home.wait_state("input_select.mood", "Party")
+    await do("Mood", "set_mode", mode="Calm")
+    await s.home.wait_state("input_select.mood", "Calm")
+    await do("Dimness", "set_target", target=35)
+    await s.home.wait_state("input_number.dimness", "35.0")
+    await do("Lake Placid", "run")
+    await s.home.wait_state("input_boolean.scene_ran", "on")
+    await do("Good night", "run")
+    await s.home.wait_state("input_boolean.script_ran", "on")
+    # the fan goes off, the radio (which has no "off") pauses, and nothing else is touched
+    room = next(r for r in house.rooms if r["name"] == "House")
+    assert (await house.command(action="all_off", room=room["id"]))["ok"]
+    await s.home.wait_state("fan.ceiling_fan", "off")
+    await s.home.wait_state("media_player.radio", "paused")
+    assert (await s.home.state("lock.front_door"))["state"] == "locked"
+    assert (await s.home.state("cover.curtain"))["state"] == "open"
+
+
+async def test_bad_requests_on_every_kind(house):
+    for name, action, data in [
+        ("Ceiling Fan", "set_level", {}),
+        ("Ceiling Fan", "set_level", {"level": 101}),
+        ("Ceiling Fan", "set_level", {"level": 5.5}),
+        ("Ceiling Fan", "set_mode", {"mode": "auto"}),
+        ("Ceiling Fan", "oscillate", {}),
+        ("Curtain", "set_level", {"level": 50, "entity_id": "all"}),
+        ("Front Door", "unlock", {"code": "1234"}),
+        ("Front Door", "open", {}),
+        ("Thermostat", "set_target", {"target": "21"}),
+        ("Thermostat", "set_target", {"target": True}),
+        ("Thermostat", "set_target", {"target": 1e300}),
+        ("Thermostat", "set_target", {"low": 25, "high": 20}),
+        ("Thermostat", "set_target", {"low": 20}),
+        ("Thermostat", "set_mode", {"mode": "party"}),
+        ("Thermostat", "set_mode", {"mode": ["heat"]}),
+        ("Radio", "play_media", {"media_content_id": "x"}),
+        ("Radio", "mute", {"on": 1}),
+        ("Mood", "set_mode", {"mode": "{{ 1 }}"}),
+        ("Lake Placid", "run", {"transition": 5}),
+        ("Lake Placid", "turn_off", {}),
+        ("Good night", "run", {"variables": {}}),
+        ("Room Temperature", "run", {}),
+        ("Office Window", "turn_on", {}),
+    ]:
+        answer = await house.command(id=house.device(name), action=action, data=data)
+        assert (answer["ok"], answer["error"]) == (False, "refused"), (name, action, data)
+
+
+async def test_the_cover_of_what_plays(s, house):
+    ref = house.device("Hi-Fi")
+    assert (await house.command(id=ref, action="turn_on"))["ok"]
+    await house.read_until(lambda: house.devices[ref]["on"])
+    player = house.devices[ref]
+    assert (player["title"], player["on"], player["muted"]) == ("The Piers - Harbor Lights", True, False)
+    # not its address, which holds a key
+    assert "token" not in json.dumps(player) and len(player["picture"]) == 16
+    await house.ws.send_json({"type": "picture", "id": ref})
+    sent = await house.read("picture")
+    assert (sent["id"], sent["picture"]) == (ref, player["picture"])
+    assert base64.b64decode(sent["data"]).startswith(b"\x89PNG")
+    assert (await house.command(id=ref, action="mute", data={"on": True}))["ok"]
+    await house.read_until(lambda: house.devices[ref]["muted"])
+    room = next(r for r in house.rooms if r["name"] == "House")
+    assert (await house.command(action="all_off", room=room["id"]))["ok"]
+    await s.home.wait_state("media_player.hi_fi", "off")
+    await house.read_until(lambda: not house.devices[ref]["on"])
+    assert "title" not in house.devices[ref] and "picture" not in house.devices[ref]
+    assert (await house.command(id=ref, action="turn_on"))["ok"]
+
+
+async def test_no_picture_of_anything_else(s, house):
+    house.seen.clear()
+    for ref in (house.device("Curtain"), house.device("Radio"), "media_player.radio", None, ["x"]):
+        await house.ws.send_json({"type": "picture", "id": ref})
+    assert (await house.command(id=house.device("Heater"), action="turn_off"))["ok"]
+    assert not [m for m in house.seen if m["type"] == "picture"]
 
 
 async def test_changes_from_elsewhere_arrive(s, pc):

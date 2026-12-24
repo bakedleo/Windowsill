@@ -1,6 +1,7 @@
 import { Button, ComboBox, LineEdit, Switch, ScrollView, Palette } from "std-widgets.slint";
 
 export struct RoomTile { name: string, sub: string, icon: image, pinned: bool }
+export struct IconTile { name: string, image: image }
 
 // Windows 11 Settings look: a page, and cards with a hairline border. The colours come from the
 // app (theme and colour scheme, src/core/appearance.rs); these are only starting values.
@@ -176,7 +177,13 @@ export component SettingsWindow inherits Window {
 
     // appearance
     in-out property <int> theme-index;
-    in-out property <int> colors-index;
+    in-out property <bool> match-icon;
+    in-out property <int> scheme-index;
+    in property <[string]> scheme-names;
+    in property <[IconTile]> icons;
+    in property <int> icon-index;
+    in property <image> tray-preview;
+    callback pick-icon(int);
     callback save-appearance();
 
     // updates
@@ -372,10 +379,75 @@ export component SettingsWindow inherits Window {
                     }
                     SettingCard {
                         icon: "\u{E790}";
-                        title: "Colors";
-                        description: root.colors-index == 0 ? "The blue of the Windowsill icon" : "Neutral greys with your Windows accent color";
+                        title: "Match color scheme to icon";
+                        description: "Picking an icon picks its colors too";
+                        control-width: 120px;
+                        Switch { checked <=> root.match-icon; toggled => { root.save-appearance(); } }
+                    }
+                    if !root.match-icon: SettingCard {
+                        icon: "\u{E771}";
+                        title: "Color scheme";
+                        description: root.scheme-index == 0 ? "Neutral greys with your Windows accent color" : "The colors of the " + root.scheme-names[root.scheme-index] + " icon";
                         control-width: 200px; fill: true;
-                        ComboBox { model: ["Windowsill", "Windows accent"]; current-index <=> root.colors-index; selected => { root.save-appearance(); } }
+                        ComboBox { model: root.scheme-names; current-index <=> root.scheme-index; selected => { root.save-appearance(); } }
+                    }
+                    Rectangle { height: 10px; }
+                    SectionTitle { text: "Icon"; }
+                    Hint { text: "Used in the notification area, on Windowsill's windows and shortcuts, and on the taskbar."; }
+                    Card {
+                        // preview: large, and at notification area size on a light and a dark taskbar
+                        height: 92px;
+                        HorizontalLayout {
+                            padding: 18px;
+                            spacing: 18px;
+                            VerticalLayout { alignment: center; Image { source: Look.app-icon; width: 56px; height: 56px; } }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 2px;
+                                Text { text: root.icons[root.icon-index].name; color: Look.text; font-size: 16px; font-weight: 600; }
+                                Text { text: "In the notification area"; color: Look.text-dim; font-size: 12px; }
+                            }
+                            for bar in [#eef1f5, #1c1f24]: VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 96px;
+                                    height: 40px;
+                                    border-radius: 5px;
+                                    background: bar;
+                                    border-width: 1px;
+                                    border-color: Look.line;
+                                    Image { source: root.tray-preview; width: 16px; height: 16px; }
+                                }
+                            }
+                        }
+                    }
+                    icon-grid := Card {
+                        property <length> cell: (self.width - 24px) / 5;
+                        height: 3 * 104px + 24px;
+                        for ic[i] in root.icons: Rectangle {
+                            x: 12px + mod(i, 5) * icon-grid.cell;
+                            y: 12px + floor(i / 5) * 104px;
+                            width: icon-grid.cell;
+                            height: 104px;
+                            accessible-role: radio-button;
+                            accessible-label: ic.name;
+                            accessible-checkable: true;
+                            accessible-checked: i == root.icon-index;
+                            accessible-action-default => { root.pick-icon(i); }
+                            ita := TouchArea { mouse-cursor: pointer; clicked => { root.pick-icon(i); } }
+                            Rectangle {
+                                x: 4px; y: 4px;
+                                width: parent.width - 8px;
+                                height: parent.height - 8px;
+                                border-radius: 6px;
+                                background: i == root.icon-index || ita.has-hover ? Look.nav-hover : transparent;
+                                border-width: i == root.icon-index ? 2px : 0px;
+                                border-color: Look.accent;
+                                Image { y: 12px; source: ic.image; width: 48px; height: 48px; }
+                                Text { y: 68px; width: parent.width; horizontal-alignment: center; text: ic.name; color: Look.text; font-size: 12px; font-weight: i == root.icon-index ? 600 : 400; }
+                            }
+                        }
                     }
                 }
             }

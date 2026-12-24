@@ -3,12 +3,12 @@
 use crate::app::state::App;
 use crate::app::theme;
 use crate::app::ui_queue::{push, Cmd};
-use crate::app::{net, sys, tray};
-use crate::{Look, RoomTile, SettingsWindow};
+use crate::app::{net, shortcuts, sys, tray};
+use crate::{IconTile, Look, RoomTile, SettingsWindow};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use windows::Win32::Foundation::HWND;
-use windowsill::core::appearance::{Colors, ThemeMode};
-use windowsill::core::icon::{render_icon, ICON};
+use windowsill::core::appearance::{ThemeMode, DEFAULT_SCHEME};
+use windowsill::core::icon::{render_icon, ICONS};
 use windowsill::core::{address, glyph, protocol};
 
 #[derive(Debug, Clone)]
@@ -19,6 +19,7 @@ pub enum UiAct {
     PinRoom(i32, bool),
     SetAutostart(bool),
     SaveAppearance,
+    PickIcon(i32),
     SaveUpdates,
     CheckUpdates,
     InstallUpdate,
@@ -55,6 +56,8 @@ impl App {
                 }
             };
             w.global::<Look>().set_icon_font(s(icon_face()));
+            w.set_icons(ModelRc::new(VecModel::from(ICONS.iter().map(|i| IconTile { name: s(i.name), image: image(&render_icon(i, 96, None), 96) }).collect::<Vec<_>>())));
+            w.set_scheme_names(ModelRc::new(VecModel::from(std::iter::once("Windows accent").chain(ICONS.iter().map(|i| i.name)).map(s).collect::<Vec<_>>())));
             wire(&w);
             self.settings_win = Some(w);
         }
@@ -79,17 +82,34 @@ impl App {
         w.set_code(s(""));
         w.set_pair_error(s(""));
         w.set_autostart(sys::autostart_enabled());
-        w.set_theme_index(match self.settings.appearance.theme {
-            ThemeMode::Windows => 0,
-            ThemeMode::Light => 1,
-            ThemeMode::Dark => 2,
-        });
-        w.set_colors_index((self.settings.appearance.colors == Colors::Windows) as i32);
+        self.fill_appearance();
         w.set_update_mode(self.settings.updates.mode);
         w.set_update_channel(self.settings.updates.pre_releases as i32);
         w.set_version(s(windowsill::VERSION));
         self.refresh_settings();
         self.refresh_update_ui();
+    }
+
+    fn fill_appearance(&self) {
+        let Some(w) = &self.settings_win else { return };
+        let a = &self.settings.appearance;
+        w.set_theme_index(match a.theme {
+            ThemeMode::Windows => 0,
+            ThemeMode::Light => 1,
+            ThemeMode::Dark => 2,
+        });
+        w.set_match_icon(a.match_icon);
+        w.set_scheme_index(ICONS.iter().position(|i| i.id == a.scheme).map(|i| i as i32 + 1).unwrap_or(0));
+        let icon = theme::icon();
+        w.set_icon_index(ICONS.iter().position(|i| i.id == icon.id).unwrap_or(0) as i32);
+    }
+
+    fn appearance_changed(&mut self) {
+        self.save();
+        theme::set_appearance(&self.settings.appearance);
+        self.fill_appearance();
+        self.restyle();
+        shortcuts::sync(theme::icon());
     }
 
     /// The parts that change by themselves: the connection and the rooms.
@@ -119,7 +139,10 @@ impl App {
         let Some(w) = &self.settings_win else { return };
         let p = theme::palette();
         let l = w.global::<Look>();
-        l.set_app_icon(image(&render_icon(&ICON, 128, None), 128));
+        l.set_app_icon(image(&render_icon(theme::icon(), 128, None), 128));
+        // (as it is while connected, at the pixels this screen has)
+        let small = (16.0 * w.window().scale_factor()).round() as u32;
+        w.set_tray_preview(image(&render_icon(theme::icon(), small, Some(tray::DOT_OK)), small));
         l.set_dark(p.dark);
         l.set_page(rgb(p.bg));
         l.set_card(rgb(p.card));
@@ -199,11 +222,23 @@ impl App {
                 w.set_autostart(sys::autostart_enabled());
             }
             UiAct::SaveAppearance => {
-                self.settings.appearance.theme = [ThemeMode::Windows, ThemeMode::Light, ThemeMode::Dark][w.get_theme_index().clamp(0, 2) as usize];
-                self.settings.appearance.colors = if w.get_colors_index() == 1 { Colors::Windows } else { Colors::Windowsill };
-                self.save();
-                theme::set_appearance(&self.settings.appearance);
-                self.restyle();
+                let a = &mut self.settings.appearance;
+                a.theme = [ThemeMode::Windows, ThemeMode::Light, ThemeMode::Dark][w.get_theme_index().clamp(0, 2) as usize];
+                let matched = w.get_match_icon();
+                if a.match_icon && !matched {
+                    // start from the colours on screen
+                    a.scheme = a.icon.clone();
+                } else {
+                    a.scheme = usize::try_from(w.get_scheme_index() - 1).ok().and_then(|i| ICONS.get(i)).map(|i| i.id).unwrap_or(DEFAULT_SCHEME).into();
+                }
+                a.match_icon = matched;
+                self.appearance_changed();
+            }
+            UiAct::PickIcon(i) => {
+                if let Some(i) = ICONS.get(i.max(0) as usize) {
+                    self.settings.appearance.icon = i.id.into();
+                    self.appearance_changed();
+                }
             }
             UiAct::SaveUpdates => {
                 self.settings.updates.mode = w.get_update_mode().clamp(0, 2);
@@ -329,6 +364,7 @@ fn wire(w: &SettingsWindow) {
     w.on_pin_room(|i, on| q(UiAct::PinRoom(i, on)));
     w.on_set_autostart(|on| q(UiAct::SetAutostart(on)));
     w.on_save_appearance(|| q(UiAct::SaveAppearance));
+    w.on_pick_icon(|i| q(UiAct::PickIcon(i)));
     w.on_save_updates(|| q(UiAct::SaveUpdates));
     w.on_check_updates(|| q(UiAct::CheckUpdates));
     w.on_install_update(|| q(UiAct::InstallUpdate));

@@ -1,5 +1,6 @@
 //! The connection to Home Assistant: pairing, and the WebSocket that stays open.
 
+use crate::app::pictures::{self, Art};
 use crate::app::tls::{self, PinState};
 use crate::app::ui_queue::{post, Cmd};
 use futures_util::{SinkExt, StreamExt};
@@ -17,6 +18,8 @@ use windowsill::core::protocol::{self, FromHome, PairRefused, PairRequest, Paire
 pub enum NetMsg {
     Online { home: String },
     Message(FromHome),
+    /// The cover asked for; None when it cannot be read.
+    Picture { id: String, picture: String, art: Option<Arc<Art>> },
     /// Not connected, and why. It is tried again by itself.
     Offline(String),
     /// Home Assistant does not take this PC (any more). Not tried again.
@@ -169,6 +172,11 @@ async fn session(run: u64, t: &Target, tls: Arc<rustls::ClientConfig>, rx: &mut 
                         };
                     }
                     Some(FromHome::Unknown) => {}
+                    // (reading it takes a moment: not on the thread that draws)
+                    Some(FromHome::Picture { id, picture, data }) => {
+                        let art = pictures::read(&data).map(Arc::new);
+                        post(Cmd::Net { run, msg: NetMsg::Picture { id, picture, art } });
+                    }
                     Some(m) => post(Cmd::Net { run, msg: NetMsg::Message(m) }),
                     None => return failed("Home Assistant sent something unreadable"),
                 }

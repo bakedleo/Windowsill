@@ -1,12 +1,14 @@
 """The private connection between Home Assistant and one PC."""
 
 import asyncio
-from collections.abc import Callable
+import base64
+from collections.abc import Callable, Coroutine
 import contextlib
 from typing import Any
 
 from aiohttp import WSMsgType, web
-from homeassistant.const import ATTR_ENTITY_ID, STATE_ON
+from homeassistant.components.media_player import DATA_COMPONENT as MEDIA_PLAYERS
+from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import (
     Context,
     Event,
@@ -21,9 +23,12 @@ from .const import LOGGER
 from .hub import Hub
 from .kinds import KINDS, BadCommand, describe, service_call
 from .sharing import SharedDevice, SharedRoom, device_name, rooms_for
+from .words import load_icons
 
 SEND_TIMEOUT = 15
 MAX_RUNNING_COMMANDS = 20
+# (a cover is a few dozen KB; one far larger is not worth the wait)
+MAX_PICTURE = 2_000_000
 
 
 class Connection:
@@ -50,6 +55,7 @@ class Connection:
 
     async def run(self) -> None:
         """Serve the PC until either side ends the connection."""
+        await load_icons(self._hass)
         self._share()
         self._hub.connected(self)
         LOGGER.debug("%s connected", self._name)
@@ -111,6 +117,7 @@ class Connection:
 
     def _describe(self, device: SharedDevice) -> dict[str, Any]:
         return describe(
+            self._hass,
             device.kind,
             device_name(self._hass, device.entity_id),
             self._hass.states.get(device.entity_id),
@@ -179,6 +186,8 @@ class Connection:
             # an unknown message is from a newer app: not for us
             if message.get("type") == "command":
                 self._start(message)
+            elif message.get("type") == "picture" and len(self._commands) < MAX_RUNNING_COMMANDS:
+                self._run(self._picture(message.get("id")))
 
     @callback
     def _start(self, message: dict[str, Any]) -> None:
@@ -188,11 +197,34 @@ class Connection:
         if len(self._commands) >= MAX_RUNNING_COMMANDS:
             self._reply(seq, "busy", "Home Assistant is still busy with earlier requests")
             return
-        task = self._hass.async_create_background_task(
-            self._command(seq, message), f"windowsill command {self._name}"
-        )
+        self._run(self._command(seq, message))
+
+    @callback
+    def _run(self, job: Coroutine[Any, Any, None]) -> None:
+        task = self._hass.async_create_background_task(job, f"windowsill command {self._name}")
         self._commands.add(task)
         task.add_done_callback(self._commands.discard)
+
+    async def _picture(self, ref: Any) -> None:
+        """Send the cover of what a shared media player plays."""
+        device = self._devices.get(ref) if isinstance(ref, str) else None
+        if device is None or device.kind != "media_player":
+            return
+        mark = self._describe(device).get("picture")
+        component = self._hass.data.get(MEDIA_PLAYERS)
+        player = component.get_entity(device.entity_id) if component else None
+        if mark is None or player is None:
+            return
+        data: bytes | None = None
+        try:
+            async with asyncio.timeout(20):
+                data, _ = await player.async_get_media_image()
+        except Exception as err:  # noqa: BLE001 - any integration's code runs here
+            LOGGER.debug("No picture of %s: %s", device.entity_id, err)
+        if data and len(data) <= MAX_PICTURE and ref in self._devices:
+            encoded = base64.b64encode(data).decode()
+            self._replies.append({"type": "picture", "id": ref, "picture": mark, "data": encoded})
+            self._wake.set()
 
     @callback
     def _reply(self, seq: int, error: str | None = None, text: str = "") -> None:
@@ -228,15 +260,22 @@ class Connection:
             room = next((r for r in self._rooms if r.room_id == message.get("room")), None)
             if room is None:
                 raise BadCommand("no such room")
-            by_kind: dict[str, list[str]] = {}
+            by_service: dict[tuple[str, str], list[str]] = {}
             for d in room.devices:
                 state = self._hass.states.get(d.entity_id)
-                if KINDS[d.kind].turns_off and state and state.state == STATE_ON:
-                    by_kind.setdefault(d.kind, []).append(d.entity_id)
-            return [(kind, "turn_off", {ATTR_ENTITY_ID: ids}) for kind, ids in by_kind.items()]
+                if (
+                    (off := KINDS[d.kind].off)
+                    and state
+                    and self._describe(d).get("on")
+                    and (service := off(state))
+                ):
+                    by_service.setdefault((d.kind, service), []).append(d.entity_id)
+            return [(*to, {ATTR_ENTITY_ID: ids}) for to, ids in by_service.items()]
         ref = message.get("id")
         device = self._devices.get(ref) if isinstance(ref, str) else None
         if device is None:
             raise BadCommand("no such device")
-        service, data = service_call(device.kind, action, message.get("data", {}))
+        service, data = service_call(
+            device.kind, self._hass.states.get(device.entity_id), action, message.get("data", {})
+        )
         return [(device.kind, service, {**data, ATTR_ENTITY_ID: device.entity_id})]

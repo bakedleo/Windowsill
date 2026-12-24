@@ -31,6 +31,7 @@ class Home:
         parts = self.folder / "custom_components"
         if not parts.exists():
             shutil.copytree(REPO / "custom_components", parts)
+            shutil.copytree(HERE / "test_player", parts / "test_player")
             shutil.copy(HERE / "configuration.yaml", self.folder)
         with self.log.open("ab") as out:
             self._process = await asyncio.create_subprocess_exec(

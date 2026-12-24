@@ -7,9 +7,10 @@ use std::cell::RefCell;
 pub enum Cmd {
     /// A click on a tray icon (its id).
     TrayClick(u32),
-    TrayMenu(u32),
-    /// Chosen in the menu of a tray icon.
-    Menu { icon: u32, id: u32 },
+    /// The app has started.
+    Connect,
+    /// Chosen in the list of a device's modes.
+    Mode { device: String, mode: String },
     MenuClosed,
     BalloonClick,
     /// Another start of the program asks this one to show itself.

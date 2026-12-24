@@ -4,11 +4,14 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import ATTR_DEVICE_CLASS
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 
 from .const import CONF_DEVICES, CONF_ICON, CONF_PCS, CONF_POSITION, SUBENTRY_ROOM
-from .kinds import KINDS, kind_of
+from .kinds import KINDS, SUGGESTED_CLASSES, kind_of
+
+ORDER = list(KINDS)
 
 
 @dataclass(frozen=True)
@@ -63,7 +66,12 @@ def rooms_for(hass: HomeAssistant, entry: ConfigEntry, pc: str) -> list[SharedRo
             room_id=s.subentry_id,
             name=s.title,
             icon=s.data.get(CONF_ICON),
-            devices=tuple(d for ref in s.data[CONF_DEVICES] if (d := resolve(registry, ref))),
+            devices=tuple(
+                sorted(
+                    (d for ref in s.data[CONF_DEVICES] if (d := resolve(registry, ref))),
+                    key=lambda d: ORDER.index(d.kind),
+                )
+            ),
         )
         for s in rooms
     ]
@@ -92,8 +100,34 @@ def suggested_devices(hass: HomeAssistant, area_id: str) -> list[SharedDevice]:
         and e.entity_category is None
         and er.async_get_effective_area_id(hass, e) == area_id
     )
-    order = list(KINDS)
     return sorted(
         (SharedDevice(e.id, e.entity_id, kind_of(e.entity_id) or "") for e in found),
-        key=lambda d: (order.index(d.kind), device_name(hass, d.entity_id).casefold()),
+        key=lambda d: (ORDER.index(d.kind), device_name(hass, d.entity_id).casefold()),
     )
+
+
+@callback
+def device_class(hass: HomeAssistant, entity_id: str) -> str | None:
+    """Return the device class of an entity, such as temperature."""
+    if (state := hass.states.get(entity_id)) and (found := state.attributes.get(ATTR_DEVICE_CLASS)):
+        return str(found)
+    entry = er.async_get(hass).async_get(entity_id)
+    return (entry.device_class or entry.original_device_class) if entry else None
+
+
+@callback
+def ticked(hass: HomeAssistant, device: SharedDevice) -> bool:
+    """Return whether a device is proposed for a new room, not only listed."""
+    return (
+        KINDS[device.kind].suggested
+        or (device.kind, device_class(hass, device.entity_id)) in SUGGESTED_CLASSES
+    )
+
+
+@callback
+def device_label(hass: HomeAssistant, device: SharedDevice) -> str:
+    """Return the name and kind of a device, for the setup dialog."""
+    kind = KINDS[device.kind].label
+    if device.kind in ("sensor", "binary_sensor") and (of := device_class(hass, device.entity_id)):
+        kind = of.replace("_", " ").capitalize()
+    return f"{device_name(hass, device.entity_id)} ({kind})"

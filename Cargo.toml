@@ -1,6 +1,6 @@
 [package]
 name = "windowsill"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Rooms from Home Assistant in the Windows notification area"
 license = "MIT"
@@ -34,7 +34,7 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-manual-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 webpki-roots = "0.26"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 raw-window-handle = "0.6"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 # pinned: ui.rs sets the widget accent colour through an unstable part of Slint
@@ -52,6 +52,7 @@ windows = { version = "0.58", features = [
     "Win32_System_LibraryLoader",
     "Win32_System_Threading",
     "Win32_System_Registry",
+    "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_Security",
     "Win32_Security_Cryptography",

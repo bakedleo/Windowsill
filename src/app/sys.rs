@@ -259,6 +259,11 @@ pub fn sync_installed_version() {
     }
 }
 
+/// The icon of Windowsill in the list of installed apps.
+pub fn set_installed_icon(ico: &std::path::Path) {
+    set_uninstall_values(&[("DisplayIcon", &ico.to_string_lossy())]);
+}
+
 /// The uninstaller Windows starts for this copy.
 pub fn installed_uninstaller() -> Option<PathBuf> {
     let s = reg_string(HKEY_CURRENT_USER, UNINSTALL_KEY, "UninstallString")?;

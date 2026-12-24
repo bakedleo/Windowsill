@@ -75,6 +75,10 @@ Type: filesandordirs; Name: "{app}\*.old"
 Type: filesandordirs; Name: "{localappdata}\Windowsill\update"
 Type: dirifempty; Name: "{app}"
 
+[UninstallDelete]
+; the icon the shortcuts showed (src/app/shortcuts.rs)
+Type: filesandordirs; Name: "{localappdata}\Windowsill\icons"
+
 [Code]
 procedure CurStepChanged(CurStep: TSetupStep);
 begin

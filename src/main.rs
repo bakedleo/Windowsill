@@ -11,10 +11,12 @@ slint::include_modules!();
 
 #[cfg(windows)]
 mod app {
+    pub mod cards;
     pub mod gdi;
     pub mod net;
     pub mod paint;
     pub mod panel;
+    pub mod pictures;
     pub mod shortcuts;
     pub mod state;
     pub mod sys;
@@ -112,6 +114,10 @@ fn main() {
             }
         }));
     }
+    app::shortcuts::sync(app::theme::icon());
+    // Only now: what the network says before the event loop runs would be lost, and a home in the same
+    // network answers within milliseconds.
+    slint::Timer::single_shot(std::time::Duration::ZERO, || push(Cmd::Connect));
     let tick = slint::Timer::default();
     tick.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(250), || push(Cmd::Tick));
     if first_run || open_settings {
@@ -146,7 +152,6 @@ fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::A
         let state = state.clone();
         slint::Timer::single_shot(std::time::Duration::from_millis(at), move || match name.as_str() {
             "trayclick" => push(Cmd::TrayClick(number)),
-            "traymenu" => push(Cmd::TrayMenu(number)),
             "press" => app::panel::press(number as usize),
             "settings" => state.borrow_mut().open_settings(Some(number as i32)),
             // address|code|name

@@ -41,6 +41,13 @@ pub enum FromHome {
     Bye {
         reason: String,
     },
+    /// The cover of what a media player plays, as asked for; `picture` is its mark (see Device).
+    Picture {
+        id: String,
+        picture: String,
+        /// Base64.
+        data: String,
+    },
     /// From a newer integration.
     #[serde(other)]
     Unknown,
@@ -55,6 +62,15 @@ pub struct Room {
     pub devices: Vec<String>,
 }
 
+/// One of a few to choose from: a heating mode, a source, a fan's preset.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+pub struct Mode {
+    pub id: String,
+    pub name: String,
+}
+
+/// What Home Assistant tells about a device (custom_components/windowsill/kinds.py). Which of it there is
+/// depends on the kind.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default)]
 pub struct Device {
@@ -62,7 +78,9 @@ pub struct Device {
     pub name: String,
     pub icon: Option<String>,
     pub available: bool,
-    /// None: Home Assistant does not know.
+    /// What sort of its kind it is, such as "temperature".
+    pub class: Option<String>,
+    /// Only for what "All off" turns off. None: Home Assistant does not know.
     pub on: Option<bool>,
     pub can_dim: bool,
     pub can_color: bool,
@@ -75,6 +93,30 @@ pub struct Device {
     pub color: Option<String>,
     /// Only while the light shows a colour temperature.
     pub kelvin: Option<u32>,
+    /// What else it can do: "open", "pause", "level", ...
+    pub can: Vec<String>,
+    /// Home Assistant's own name of the state ("closed"), and the word for it.
+    pub state: Option<String>,
+    pub text: Option<String>,
+    pub unit: Option<String>,
+    /// Percent: a fan's speed, a cover's position, a volume.
+    pub level: Option<u8>,
+    /// How many speeds a fan has.
+    pub steps: Option<u32>,
+    pub current: Option<f64>,
+    pub target: Option<f64>,
+    pub low: Option<f64>,
+    pub high: Option<f64>,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub step: Option<f64>,
+    pub modes: Vec<Mode>,
+    pub mode: Option<String>,
+    pub muted: Option<bool>,
+    /// What plays.
+    pub title: Option<String>,
+    /// Changes with the cover; there is none without it.
+    pub picture: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -104,7 +146,7 @@ pub fn auth(pc_id: &str, key: &str) -> String {
 }
 
 /// What to do with a device.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     On,
     Off,
@@ -113,21 +155,42 @@ pub enum Action {
     /// 0xRRGGBB
     Color(u32),
     Kelvin(u32),
+    /// Percent, 0 to 100.
+    Level(u8),
+    Mode(String),
+    /// A temperature, a humidity, a number.
+    Target(f64),
+    /// Heat to the first, cool to the second.
+    Range(f64, f64),
+    Mute(bool),
+    /// What needs nothing else said: "open", "lock", "next", "run", ...
+    Press(&'static str),
 }
 
-pub fn command(seq: u64, id: &str, action: Action) -> String {
+pub fn command(seq: u64, id: &str, action: &Action) -> String {
     let (name, data) = match action {
         Action::On => ("turn_on", json!({})),
         Action::Off => ("turn_off", json!({})),
-        Action::Brightness(p) => ("turn_on", json!({"brightness": p.clamp(1, 100)})),
+        Action::Brightness(p) => ("turn_on", json!({"brightness": (*p).clamp(1, 100)})),
         Action::Color(c) => ("turn_on", json!({"color": format!("#{c:06x}")})),
         Action::Kelvin(k) => ("turn_on", json!({"kelvin": k})),
+        Action::Level(p) => ("set_level", json!({"level": (*p).min(100)})),
+        Action::Mode(m) => ("set_mode", json!({"mode": m})),
+        Action::Target(t) => ("set_target", json!({"target": t})),
+        Action::Range(low, high) => ("set_target", json!({"low": low, "high": high})),
+        Action::Mute(on) => ("mute", json!({"on": on})),
+        Action::Press(name) => (*name, json!({})),
     };
     json!({"type": "command", "seq": seq, "id": id, "action": name, "data": data}).to_string()
 }
 
 pub fn all_off(seq: u64, room: &str) -> String {
     json!({"type": "command", "seq": seq, "action": "all_off", "room": room}).to_string()
+}
+
+/// Asks for the cover of a media player.
+pub fn picture(id: &str) -> String {
+    json!({"type": "picture", "id": id}).to_string()
 }
 
 pub fn read(text: &str) -> Option<FromHome> {
@@ -158,6 +221,14 @@ mod tests {
         assert_eq!(read(r#"{"type":"weather","x":1}"#), Some(FromHome::Unknown));
         assert_eq!(read(r#"{"type":"state","id":5}"#), Some(FromHome::Unknown));
         assert_eq!(read("nonsense"), None);
+    }
+
+    #[test]
+    fn commands_are_what_the_integration_knows() {
+        let say = |a: Action| serde_json::from_str::<Value>(&command(7, "x", &a)).unwrap();
+        assert_eq!(say(Action::Press("unlock")), json!({"type": "command", "seq": 7, "id": "x", "action": "unlock", "data": {}}));
+        assert_eq!(say(Action::Range(19.5, 23.0))["data"], json!({"low": 19.5, "high": 23.0}));
+        assert_eq!(say(Action::Color(0x00b7d6))["data"], json!({"color": "#00b7d6"}));
     }
 
     #[test]

@@ -18,6 +18,8 @@ todo = {
     *bootstrap.DEFAULT_INTEGRATIONS_RECOVERY_MODE,
     *("config", "onboarding", "input_boolean", "input_number", "input_text", "template"),
     *("light", "switch", "binary_sensor", "ffmpeg", "camera", "tts", "infrared", "radio_frequency"),
+    *("climate", "cover", "fan", "generic_thermostat", "input_select", "lock", "media_player", "scene"),
+    *("script", "sensor", "universal", "vacuum"),
 }
 seen: set[str] = set()
 packages: set[str] = set()

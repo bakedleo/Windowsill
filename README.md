@@ -8,11 +8,14 @@ in a panel beside the clock. A room you use often can have an icon of its own th
 
 <p>
   <img src="docs/rooms.png" alt="The list of rooms, light" width="300">
-  <img src="docs/room.png" alt="A room with its lights and switches, dark" width="300">
+  <img src="docs/room.png" alt="A room with a fan, a thermostat, media players and more" width="300">
 </p>
 
-This is an early version: it does lights, switches and on/off helpers. Other devices, notifications
-and the PC itself as a device in Home Assistant come next.
+It does lights, fans, switches, thermostats, humidifiers, media players, covers, valves, locks, vacuums,
+scenes, scripts, buttons, lists, numbers, on/off helpers and sensors. Fifteen icons, each with a color
+scheme of its own, are under *Settings > Appearance*.
+
+This is an early version: the PC itself as a device in Home Assistant, and notifications, come next.
 
 ## Set up
 

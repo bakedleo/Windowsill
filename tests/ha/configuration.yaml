@@ -14,9 +14,59 @@ input_boolean:
     name: Guest mode
   secret:
     name: Secret switch
+  fan_power:
+  radio_power:
+  scene_ran:
+  script_ran:
+  front_locked:
+    initial: true
 input_number:
   desk_level: { min: 0, max: 255, initial: 128 }
   desk_kelvin: { min: 2000, max: 6500, initial: 3000 }
+  fan_speed: { min: 0, max: 100, initial: 33 }
+  curtain_position: { min: 0, max: 100, initial: 100 }
+  radio_volume: { min: 0, max: 1, step: 0.01, initial: 0.35 }
+  dimness: { name: Dimness, min: 5, max: 50, step: 5, initial: 20, unit_of_measurement: lx }
+input_select:
+  mood:
+    name: Mood
+    options: [Calm, Busy, Party]
+scene:
+  - name: Lake Placid
+    icon: mdi:pine-tree
+    entities:
+      input_boolean.scene_ran: "on"
+script:
+  good_night:
+    alias: Good night
+    sequence:
+      - { action: input_boolean.turn_on, target: { entity_id: input_boolean.script_ran } }
+climate:
+  - platform: generic_thermostat
+    name: Thermostat
+    unique_id: thermostat
+    heater: input_boolean.heater_power
+    target_sensor: sensor.room_temperature
+    min_temp: 10
+    max_temp: 30
+    target_temp: 21
+    target_temp_step: 0.5
+    initial_hvac_mode: "off"
+media_player:
+  - platform: test_player
+  - platform: universal
+    name: Radio
+    unique_id: radio
+    state_template: "{{ 'playing' if is_state('input_boolean.radio_power', 'on') else 'paused' }}"
+    attributes:
+      volume_level: input_number.radio_volume
+      source_list: input_select.mood|options
+      source: input_select.mood
+    commands:
+      media_play: { action: input_boolean.turn_on, target: { entity_id: input_boolean.radio_power } }
+      media_pause: { action: input_boolean.turn_off, target: { entity_id: input_boolean.radio_power } }
+      volume_set: { action: input_number.set_value, target: { entity_id: input_number.radio_volume }, data: { value: "{{ volume_level }}" } }
+      select_source: { action: input_select.select_option, target: { entity_id: input_select.mood }, data: { option: "{{ source }}" } }
 input_text:
   desk_hs: { initial: "30,60" }
 template:
@@ -55,3 +105,42 @@ template:
         state: "{{ false }}"
         turn_on: { action: nothing.here }
         turn_off: { action: nothing.here }
+    fan:
+      - name: Ceiling Fan
+        unique_id: ceiling_fan
+        state: "{{ is_state('input_boolean.fan_power', 'on') }}"
+        percentage: "{{ states('input_number.fan_speed') | int }}"
+        speed_count: 3
+        turn_on: { action: input_boolean.turn_on, target: { entity_id: input_boolean.fan_power } }
+        turn_off: { action: input_boolean.turn_off, target: { entity_id: input_boolean.fan_power } }
+        set_percentage:
+          - { action: "input_boolean.turn_{{ 'on' if percentage else 'off' }}", target: { entity_id: input_boolean.fan_power } }
+          - { action: input_number.set_value, target: { entity_id: input_number.fan_speed }, data: { value: "{{ percentage }}" } }
+    cover:
+      - name: Curtain
+        unique_id: curtain
+        device_class: curtain
+        position: "{{ states('input_number.curtain_position') | int }}"
+        set_cover_position: { action: input_number.set_value, target: { entity_id: input_number.curtain_position }, data: { value: "{{ position }}" } }
+    lock:
+      - name: Front Door
+        unique_id: front_door
+        state: "{{ 'locked' if is_state('input_boolean.front_locked', 'on') else 'unlocked' }}"
+        lock: { action: input_boolean.turn_on, target: { entity_id: input_boolean.front_locked } }
+        unlock: { action: input_boolean.turn_off, target: { entity_id: input_boolean.front_locked } }
+    sensor:
+      - name: Room Temperature
+        unique_id: room_temperature
+        device_class: temperature
+        unit_of_measurement: "°C"
+        state: "20.46"
+      - name: Room Humidity
+        unique_id: room_humidity
+        device_class: humidity
+        unit_of_measurement: "%"
+        state: "49"
+    binary_sensor:
+      - name: Office Window
+        unique_id: office_window
+        device_class: window
+        state: "{{ true }}"

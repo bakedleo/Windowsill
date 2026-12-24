@@ -62,8 +62,8 @@ fn main() {
     let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let assets = manifest_dir.join("assets");
     std::fs::create_dir_all(&assets).unwrap();
-    let png_of = |s: u32| png(s, &icon::render_icon(&icon::ICON, s, None));
-    write_if_changed(&assets.join("windowsill.svg"), icon::svg_file(&icon::ICON).as_bytes());
+    let png_of = |s: u32| png(s, &icon::render_icon(&icon::ICONS[0], s, None));
+    write_if_changed(&assets.join("windowsill.svg"), icon::svg_file(&icon::ICONS[0]).as_bytes());
     // Home Assistant shows these beside the integration
     let brand = manifest_dir.join("custom_components/windowsill/brand");
     if brand.exists() {
@@ -76,7 +76,7 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
         let ico = out.join("windowsill.ico");
-        let file = icon::ico_file(&icon::ICON, &icon::ICO_SIZES, &png_of(256));
+        let file = icon::ico_file(&icon::ICONS[0], &icon::ICO_SIZES, &png_of(256));
         std::fs::write(&ico, &file).unwrap();
         write_if_changed(&assets.join("windowsill.ico"), &file);
         let manifest = out.join("windowsill.manifest");

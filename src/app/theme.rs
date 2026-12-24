@@ -1,4 +1,4 @@
-//! The look in use: theme (light, dark or following Windows), colours, from the
+//! The look in use: theme (light, dark or following Windows), colour scheme and icon, from the
 //! Appearance settings. Everything drawn natively asks here; `refresh` works it out again after
 //! a settings change or when Windows says its theme changed.
 
@@ -6,6 +6,7 @@ use crate::app::sys::{reg_dword, wide};
 use windowsill::core::appearance::{self, Appearance};
 pub use windowsill::core::appearance::Palette;
 use std::cell::RefCell;
+use windowsill::core::icon::{icon_style, IconStyle};
 use windows::core::{PCSTR, PCWSTR};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
@@ -52,6 +53,11 @@ fn windows_accent(dark: bool) -> u32 {
 pub fn set_appearance(a: &Appearance) {
     APPEARANCE.with(|x| *x.borrow_mut() = a.clone());
     refresh();
+}
+
+/// The icon in use.
+pub fn icon() -> &'static IconStyle {
+    APPEARANCE.with(|a| icon_style(&a.borrow().icon))
 }
 
 /// Works the colours out again. True when they changed.

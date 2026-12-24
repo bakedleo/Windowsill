@@ -1,17 +1,19 @@
 //! The app itself: what is shared, what is pinned, and what every command does.
 
 use crate::app::net::{self, Link, NetMsg, Target};
-use crate::app::panel::{self, Act, Light, RoomRow, State, View};
-use crate::app::tray::{self, item, Look, MenuItem, Spec};
+use crate::app::panel::{self, Act, Light, RoomRow, State, View, Which};
+use crate::app::pictures::Art;
+use crate::app::tray::{self, Look, MenuItem, Spec};
 use crate::app::ui::{PAGE_CONNECTION, PAGE_UPDATES};
 use crate::app::ui_queue::{push, Cmd};
 use crate::app::updater::{self, UpdateMsg};
 use crate::app::{sys, theme};
 use crate::SettingsWindow;
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::sync::Arc;
 use windowsill::core::glyph;
-use windowsill::core::home::Home;
+use windowsill::core::home::{from_level, stepped, Home};
 use windowsill::core::protocol::{self, Action, FromHome, Room};
 use windowsill::core::settings::Settings;
 
@@ -38,16 +40,13 @@ enum Online {
     No(String),
 }
 
-const M_OPEN: u32 = 1;
-const M_SETTINGS: u32 = 2;
-const M_UPDATE: u32 = 3;
-const M_ALL_OFF: u32 = 4;
-const M_UNPIN: u32 = 5;
-const M_QUIT: u32 = 9;
-
 /// Between two messages while a slider moves.
 const SLIDE_MS: u64 = 150;
 const NOTE_MS: u64 = 6000;
+/// After the last press on plus or minus, until the number is sent.
+const STEP_MS: u64 = 600;
+/// How long a scene looks pressed.
+const RAN_MS: u64 = 1500;
 
 pub struct App {
     pub rt: Arc<tokio::runtime::Runtime>,
@@ -71,6 +70,12 @@ pub struct App {
     note: Option<(String, u64)>,
     slid_at: u64,
     slide: Option<(String, u8)>,
+    /// Numbers that are still being changed with plus and minus: what to send, and when.
+    steps: HashMap<String, (Action, u64)>,
+    ask: Option<String>,
+    ran: Option<(String, u64)>,
+    /// Covers by device: the mark of the one asked for, and the picture once it came.
+    art: HashMap<String, (String, Option<Arc<Art>>)>,
 }
 
 impl App {
@@ -99,8 +104,11 @@ impl App {
             note: None,
             slid_at: 0,
             slide: None,
+            steps: HashMap::new(),
+            ask: None,
+            ran: None,
+            art: HashMap::new(),
         };
-        a.connect();
         a.refresh();
         a
     }
@@ -117,7 +125,7 @@ impl App {
     pub fn connect(&mut self) {
         self.link = None;
         self.runs += 1;
-        self.home.forget_wishes();
+        self.forget_plans();
         self.online = Online::Connecting;
         if !self.settings.paired() {
             return;
@@ -138,6 +146,14 @@ impl App {
                 self.online = Online::No("The saved key cannot be read here. Disconnect and pair again".into());
             }
         }
+    }
+
+    /// What was asked for, or about to be, through a connection that is gone.
+    fn forget_plans(&mut self) {
+        self.home.forget_wishes();
+        self.steps.clear();
+        self.art.clear();
+        (self.slide, self.ask) = (None, None);
     }
 
     pub fn try_now(&mut self) {
@@ -177,8 +193,7 @@ impl App {
             }
             NetMsg::Offline(why) => {
                 self.online = Online::No(why);
-                self.home.forget_wishes();
-                self.slide = None;
+                self.forget_plans();
             }
             NetMsg::Unpaired => {
                 log::info!("Home Assistant does not know this PC any more");
@@ -208,6 +223,11 @@ impl App {
                     let text = if message.is_empty() { "Home Assistant could not do that".into() } else { message };
                     log::info!("refused: {text}");
                     self.note = Some((text, sys::mono_ms() + NOTE_MS));
+                }
+            }
+            NetMsg::Picture { id, picture, art } => {
+                if let Some(a) = self.art.get_mut(&id).filter(|a| a.0 == picture) {
+                    a.1 = art;
                 }
             }
             NetMsg::Message(_) => {}
@@ -265,18 +285,49 @@ impl App {
                 None => View::Rooms(self.room_rows()),
             },
         };
-        State { view, online: self.is_online(), light, status, note: self.note.as_ref().map(|n| n.0.clone()) }
+        let art = match &view {
+            View::Room { devices, .. } => {
+                let shown = |id: &String, d: &protocol::Device| self.art.get(id).filter(|a| d.picture.as_ref() == Some(&a.0)).and_then(|a| a.1.clone());
+                devices.iter().filter_map(|(id, d)| Some((id.clone(), shown(id, d)?))).collect()
+            }
+            _ => vec![],
+        };
+        State {
+            // (what a menu on Windowsill's own icon would offer)
+            update: self.update.available.clone().filter(|_| !matches!(view, View::Room { .. })),
+            view,
+            online: self.is_online(),
+            light,
+            status,
+            note: self.note.as_ref().map(|n| n.0.clone()),
+            ask: self.ask.clone(),
+            ran: self.ran.as_ref().map(|r| r.0.clone()),
+            art,
+        }
+    }
+
+    /// Asks for the covers the open room has not got yet.
+    fn want_covers(&mut self) {
+        let Some(l) = self.link.as_ref().filter(|_| matches!(self.online, Online::Yes)) else { return };
+        let Some(room) = self.open_room.as_ref().and_then(|(id, _)| self.home.room(id)) else { return };
+        for id in &room.devices {
+            let Some(mark) = self.home.device(id).and_then(|d| d.picture) else { continue };
+            if self.art.get(id).map_or(true, |a| a.0 != mark) {
+                l.say(protocol::picture(id));
+                self.art.insert(id.clone(), (mark, None));
+            }
+        }
     }
 
     /// Brings icons, panel and Settings up to date.
     pub fn refresh(&mut self) {
         let (light, status) = self.status();
         let dot = match light {
-            Light::Ok => None,
+            Light::Ok => Some(tray::DOT_OK),
             Light::Busy => Some(0xe0a030),
             Light::Bad => Some(0xe05040),
         };
-        let mut icons = vec![Spec { id: tray::MAIN, look: Look::Main { dot }, tip: format!("Windowsill\n{status}") }];
+        let mut icons = vec![Spec { id: tray::MAIN, look: Look::Main { icon: theme::icon().id, dot }, tip: format!("Windowsill\n{status}") }];
         if self.settings.paired() {
             let known = !self.home.rooms.is_empty() || self.is_online();
             for p in &self.settings.pins {
@@ -293,6 +344,7 @@ impl App {
         }
         tray::show(icons);
         if panel::is_open() {
+            self.want_covers();
             panel::update(self.panel_state());
         }
         if self.settings_open() {
@@ -312,7 +364,8 @@ impl App {
 
     fn open_panel(&mut self, icon: u32) {
         self.open_room = self.room_of_icon(icon).map(|r| (r, false));
-        self.note = None;
+        (self.note, self.ask) = (None, None);
+        self.want_covers();
         panel::show(self.panel_state(), icon);
     }
 
@@ -334,8 +387,8 @@ impl App {
     fn act(&mut self, device: &str, action: Action) {
         let seq = self.next_seq();
         let Some(l) = self.link.as_ref().filter(|_| matches!(self.online, Online::Yes)) else { return };
-        l.say(protocol::command(seq, device, action));
-        self.home.wish(device, action, seq, sys::mono_ms());
+        l.say(protocol::command(seq, device, &action));
+        self.home.wish(device, &action, seq, sys::mono_ms());
     }
 
     fn all_off(&mut self, room: &str) {
@@ -344,36 +397,90 @@ impl App {
         let Some(on) = self.home.room(room).map(|r| self.home.on_ids(r)) else { return };
         l.say(protocol::all_off(seq, room));
         let now = sys::mono_ms();
-        on.iter().for_each(|id| self.home.wish(id, Action::Off, seq, now));
+        on.iter().for_each(|id| self.home.wish(id, &Action::Off, seq, now));
+    }
+
+    /// What a slider at `level` means for a device, and whether it may follow the slider all the way.
+    fn level(&self, device: &str, level: u8) -> Option<(Action, bool)> {
+        let d = self.home.device(device)?;
+        Some(match d.kind.as_str() {
+            "light" => (Action::Brightness(level), true),
+            "media_player" => (Action::Level(level), true),
+            "number" | "input_number" => (Action::Target(from_level(&d, level)?), false),
+            // (a motor should not start and stop on the way)
+            _ => (Action::Level(level), false),
+        })
     }
 
     /// While a slider moves, only some of its steps are sent, and always the last one.
     fn slide(&mut self, device: String, level: u8, done: bool) {
         let now = sys::mono_ms();
-        if done || now >= self.slid_at + SLIDE_MS {
+        let Some((action, follow)) = self.level(&device, level) else { return };
+        if done || (follow && now >= self.slid_at + SLIDE_MS) {
             self.slide = None;
             self.slid_at = now;
-            self.act(&device, Action::Brightness(level));
-        } else {
+            self.act(&device, action);
+            return;
+        }
+        // (the number of a request that is not sent: only shown for now)
+        let seq = self.next_seq();
+        self.home.wish(&device, &action, seq, now);
+        if follow {
             if self.slide.is_none() {
                 let wait = self.slid_at + SLIDE_MS - now;
                 slint::Timer::single_shot(std::time::Duration::from_millis(wait), || push(Cmd::Tick));
             }
-            // (the number of a request that is not sent: only shown for now)
-            let seq = self.next_seq();
-            self.home.wish(&device, Action::Brightness(level), seq, now);
             self.slide = Some((device, level));
         }
     }
 
+    /// Plus or minus. Several presses in a row become one request.
+    fn step(&mut self, device: String, which: Which, up: bool) {
+        let Some(d) = self.home.device(&device).filter(|_| self.is_online()) else { return };
+        let action = match (which, d.target, d.low, d.high) {
+            (Which::Target, Some(t), ..) => Action::Target(stepped(&d, t, up)),
+            (Which::Low, _, Some(low), Some(high)) => Action::Range(stepped(&d, low, up).min(high), high),
+            (Which::High, _, Some(low), Some(high)) => Action::Range(low, stepped(&d, high, up).max(low)),
+            _ => return,
+        };
+        let (seq, now) = (self.next_seq(), sys::mono_ms());
+        self.home.wish(&device, &action, seq, now);
+        self.steps.insert(device, (action, now + STEP_MS));
+    }
+
+    /// The list of a device's modes, under its button.
+    fn choose(&mut self, device: String) {
+        let Some(d) = self.home.device(&device) else { return };
+        let items = d.modes.iter().enumerate().map(|(i, m)| MenuItem { id: i as u32 + 1, text: m.name.clone(), checked: d.mode.as_ref() == Some(&m.id) }).collect();
+        let modes: Vec<String> = d.modes.into_iter().map(|m| m.id).collect();
+        let at = panel::below(&Act::Choose { device: device.clone() });
+        tray::show_menu(items, at, move |id| Cmd::Mode { device, mode: modes.get(id as usize - 1).cloned().unwrap_or_default() });
+    }
+
     fn on_panel(&mut self, a: Act) {
         self.note = None;
+        // (a question is answered by its own two buttons; anything else takes it back)
+        self.ask = None;
         match a {
             Act::OpenRoom(id) => self.open_room = Some((id, true)),
             Act::Back => self.open_room = None,
             Act::PinRoom(id) => self.pin(&id, !self.settings.is_pinned(&id)),
             Act::AllOff(id) => self.all_off(&id),
-            Act::Do { device, action } => self.act(&device, action),
+            Act::Do { device, action } => {
+                if action == Action::Press("run") {
+                    self.ran = Some((device.clone(), sys::mono_ms() + RAN_MS));
+                }
+                self.act(&device, action);
+            }
+            Act::Step { device, which, up } => self.step(device, which, up),
+            Act::Choose { device } => self.choose(device),
+            Act::Ask { device } => self.ask = Some(device),
+            Act::NotNow => {}
+            Act::Update => {
+                panel::hide();
+                self.open_settings(Some(PAGE_UPDATES));
+                self.update_now();
+            }
             Act::Slide { device, level, done } => self.slide(device, level, done),
             Act::TryAgain => self.try_now(),
             Act::Close => panel::hide(),
@@ -390,54 +497,6 @@ impl App {
         self.refresh();
     }
 
-    fn show_menu(&mut self, icon: u32) {
-        panel::hide();
-        let mut items = vec![];
-        let room = self.room_of_icon(icon);
-        if let Some(r) = room.as_deref().and_then(|r| self.home.room(r)) {
-            let on = self.is_online() && !self.home.on_ids(r).is_empty();
-            items.push(item(M_OPEN, &format!("Open {}", r.name)));
-            items.push(MenuItem::Item { id: M_ALL_OFF, text: "All off".into(), enabled: on });
-        } else {
-            items.push(item(M_OPEN, "Open"));
-        }
-        if room.is_some() {
-            items.push(item(M_UNPIN, "Unpin"));
-        }
-        items.push(MenuItem::Sep);
-        if let Some(v) = self.update.available.as_ref().filter(|_| icon == tray::MAIN) {
-            items.push(item(M_UPDATE, &format!("Update to {v}")));
-        }
-        items.push(item(M_SETTINGS, "Settings"));
-        if icon == tray::MAIN {
-            items.push(item(M_QUIT, "Quit Windowsill"));
-        }
-        tray::show_menu(items, move |id| Cmd::Menu { icon, id });
-    }
-
-    fn on_menu(&mut self, icon: u32, id: u32) {
-        let room = self.room_of_icon(icon);
-        match (id, room) {
-            (M_OPEN, _) => self.open_panel(icon),
-            (M_ALL_OFF, Some(r)) => {
-                self.all_off(&r);
-                self.refresh();
-            }
-            (M_UNPIN, Some(r)) => {
-                self.settings.pins.retain(|p| p.room != r);
-                self.save();
-                self.refresh();
-            }
-            (M_SETTINGS, _) => self.open_settings(None),
-            (M_UPDATE, _) => {
-                self.open_settings(Some(PAGE_UPDATES));
-                self.update_now();
-            }
-            (M_QUIT, _) => self.quit(),
-            _ => {}
-        }
-    }
-
     pub fn handle(&mut self, c: Cmd) {
         match c {
             Cmd::TrayClick(icon) => {
@@ -448,9 +507,15 @@ impl App {
                     self.open_panel(icon);
                 }
             }
-            Cmd::TrayMenu(icon) => self.show_menu(icon),
-            Cmd::Menu { icon, id } => self.on_menu(icon, id),
-            Cmd::MenuClosed => {}
+            Cmd::Mode { device, mode } => {
+                self.act(&device, Action::Mode(mode));
+                self.refresh();
+            }
+            Cmd::Connect => {
+                self.connect();
+                self.refresh();
+            }
+            Cmd::MenuClosed => panel::after_menu(),
             Cmd::BalloonClick => self.open_settings(self.update.available.is_some().then_some(PAGE_UPDATES)),
             Cmd::ShowSettings => self.open_settings(None),
             Cmd::ThemeChanged => {
@@ -568,7 +633,17 @@ impl App {
                 self.slide(device, level, true);
             }
         }
-        let late = self.home.tidy(now);
+        let due: Vec<String> = self.steps.iter().filter(|(_, (_, at))| now >= *at).map(|(d, _)| d.clone()).collect();
+        for device in due {
+            if let Some((action, _)) = self.steps.remove(&device) {
+                self.act(&device, action);
+            }
+        }
+        let ran = self.ran.as_ref().is_some_and(|r| now >= r.1);
+        if ran {
+            self.ran = None;
+        }
+        let late = self.home.tidy(now) || ran;
         let read = self.note.as_ref().is_some_and(|n| now >= n.1);
         if read {
             self.note = None;

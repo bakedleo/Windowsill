@@ -13,7 +13,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windowsill::core::glyph;
-use windowsill::core::icon::{render_icon, ICON};
+use windowsill::core::icon::{icon_style, render_icon};
 use windowsill::core::place::Rect;
 
 const WM_TRAY: u32 = WM_APP + 10;
@@ -23,20 +23,17 @@ pub const WM_SHOW_SETTINGS: u32 = WM_APP + 11;
 pub const MAIN: u32 = 1;
 
 /// One item of a menu.
-pub enum MenuItem {
-    Item { id: u32, text: String, enabled: bool },
-    Sep,
-}
-
-pub fn item(id: u32, text: &str) -> MenuItem {
-    MenuItem::Item { id, text: text.into(), enabled: true }
+pub struct MenuItem {
+    pub id: u32,
+    pub text: String,
+    pub checked: bool,
 }
 
 /// How an icon looks.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Look {
     /// The window, with a dot in this colour.
-    Main { dot: Option<u32> },
+    Main { icon: &'static str, dot: Option<u32> },
     /// A room's own icon. Grey while Home Assistant cannot be reached.
     Room { icon: String, lit: bool, reachable: bool },
 }
@@ -62,19 +59,20 @@ struct Tray {
 thread_local! {
     static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
     static TASKBAR_CREATED: RefCell<u32> = const { RefCell::new(0) };
-    /// The app icon by size. Kept: drawing one makes a Windows object, and those run out.
-    static APP_ICONS: RefCell<Vec<(u32, HICON)>> = const { RefCell::new(Vec::new()) };
+    /// The app icons by id and size. Kept: drawing one makes a Windows object, and those run out.
+    static APP_ICONS: RefCell<Vec<(&'static str, u32, HICON)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// The app icon at `size` pixels. Shared: do not destroy it.
 pub fn app_icon(size: u32) -> HICON {
+    let style = theme::icon();
     APP_ICONS.with(|c| {
         let mut c = c.borrow_mut();
-        if let Some((_, h)) = c.iter().find(|(s, _)| *s == size) {
+        if let Some((.., h)) = c.iter().find(|(id, s, _)| (*id, *s) == (style.id, size)) {
             return *h;
         }
-        let h = make_icon(size, &render_icon(&ICON, size, None));
-        c.push((size, h));
+        let h = make_icon(size, &render_icon(style, size, None));
+        c.push((style.id, size, h));
         h
     })
 }
@@ -93,7 +91,7 @@ pub fn set_window_icon(hwnd: HWND) {
 /// The pixels of a tray icon.
 pub fn pixels(look: &Look, size: u32, dark_taskbar: bool) -> Vec<u32> {
     match look {
-        Look::Main { dot } => render_icon(&ICON, size, *dot),
+        Look::Main { icon, dot } => render_icon(icon_style(icon), size, *dot),
         Look::Room { icon, lit, reachable } => {
             let color = match (reachable, lit, dark_taskbar) {
                 (false, _, true) => 0x7a7a7a,
@@ -107,6 +105,9 @@ pub fn pixels(look: &Look, size: u32, dark_taskbar: bool) -> Vec<u32> {
         }
     }
 }
+
+/// The dot on Windowsill's own icon while all is well.
+pub const DOT_OK: u32 = 0x35c759;
 
 /// For a room without an icon of its own.
 pub const DEFAULT_ROOM: &str = "door";
@@ -243,11 +244,10 @@ pub fn notify(title: &str, body: &str) {
 
 fn build(menu: HMENU, items: &[MenuItem]) {
     for it in items {
+        // (an & would underline the next letter)
+        let text = wide(&it.text.replace('&', "&&"));
         unsafe {
-            let _ = match it {
-                MenuItem::Item { id, text, enabled } => AppendMenuW(menu, if *enabled { MF_STRING } else { MF_STRING | MF_GRAYED }, *id as usize, PCWSTR(wide(text).as_ptr())),
-                MenuItem::Sep => AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()),
-            };
+            let _ = AppendMenuW(menu, if it.checked { MF_STRING | MF_CHECKED } else { MF_STRING }, it.id as usize, PCWSTR(text.as_ptr()));
         }
     }
 }
@@ -261,15 +261,18 @@ pub fn menu_open() -> bool {
     MENUS_OPEN.load(SeqCst) > 0
 }
 
-/// Shows a menu at the cursor; `then` makes a command of the chosen id. Cmd::MenuClosed follows.
+/// Shows a menu with its upper left corner at `at`; `then` makes a command of the chosen id. Cmd::MenuClosed follows.
 ///
 /// Windows runs a menu in a loop of its own until something is chosen. That is on a thread of its
 /// own here, so that everything else goes on meanwhile.
-pub fn show_menu(items: Vec<MenuItem>, then: impl FnOnce(u32) -> Cmd + Send + 'static) {
+pub fn show_menu(items: Vec<MenuItem>, at: Option<POINT>, then: impl FnOnce(u32) -> Cmd + Send + 'static) {
     theme::menu_theme();
     let mut pt = POINT::default();
     unsafe {
-        let _ = GetCursorPos(&mut pt);
+        match at {
+            Some(at) => pt = at,
+            None => drop(GetCursorPos(&mut pt)),
+        }
         // one at a time
         let old = MENU.load(SeqCst);
         if old != 0 {
@@ -299,7 +302,7 @@ unsafe fn choose(items: &[MenuItem], pt: POINT) -> Option<u32> {
     build(menu, items);
     // (in front: only then does a click elsewhere close the menu)
     let _ = SetForegroundWindow(h);
-    let id = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN).0, pt.x, pt.y, h, None);
+    let id = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0, pt.x, pt.y, h, None);
     let _ = DestroyMenu(menu);
     let _ = MENU.compare_exchange(h.0 as isize, 0, SeqCst, SeqCst);
     // the keyboard goes back to where it was, unless the user went elsewhere
@@ -325,10 +328,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_TRAY => {
             let (ev, id) = ((lp.0 & 0xffff) as u32, (lp.0 >> 16 & 0xffff) as u32);
             match ev {
-                // Version 4 icons send WM_RBUTTONUP and then WM_CONTEXTMENU (and WM_LBUTTONUP, then
-                // NIN_SELECT) for one click: act on one of each, or the menu opens twice.
-                WM_CONTEXTMENU => push(Cmd::TrayMenu(id)),
-                0x400 | 0x401 => push(Cmd::TrayClick(id)),
+                // Either mouse button opens the panel. Version 4 icons send WM_RBUTTONUP and then WM_CONTEXTMENU
+                // (and WM_LBUTTONUP, then NIN_SELECT) for one click: act on one of each, or it closes again.
+                WM_CONTEXTMENU | 0x400 | 0x401 => push(Cmd::TrayClick(id)),
                 0x405 => push(Cmd::BalloonClick),
                 _ => {}
             }

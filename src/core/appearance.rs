@@ -1,8 +1,8 @@
-//! Theme and colours: every colour the app draws with, computed from one seed colour.
-//! "Windowsill" uses the icon's blue, "Windows" the Windows accent colour on neutral greys.
-//! Text keeps a contrast of at least 4.5:1.
+//! Theme and colour schemes: every colour the app draws with, computed from one seed colour.
+//! Each icon of the pack has a scheme built on a colour of its own; "default" uses the Windows
+//! accent colour on neutral greys. Text keeps a contrast of at least 4.5:1.
 
-use crate::core::icon::ICON;
+use crate::core::icon::{icon_style, ICONS};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -16,21 +16,49 @@ pub enum ThemeMode {
     Windows,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub enum Colors {
-    /// The Windows accent colour.
-    Windows,
-    #[default]
-    #[serde(other)]
-    Windowsill,
-}
+/// The scheme with the Windows accent colour.
+pub const DEFAULT_SCHEME: &str = "default";
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", from = "Stored")]
 pub struct Appearance {
     pub theme: ThemeMode,
-    pub colors: Colors,
+    /// Id of an icon of the pack.
+    pub icon: String,
+    /// "default" or the id of the icon whose colours to use; only when `match_icon` is off.
+    pub scheme: String,
+    pub match_icon: bool,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Appearance { theme: ThemeMode::Windows, icon: ICONS[0].id.into(), scheme: ICONS[0].id.into(), match_icon: true }
+    }
+}
+
+/// What a settings file may have.
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Stored {
+    theme: ThemeMode,
+    icon: Option<String>,
+    scheme: Option<String>,
+    match_icon: Option<bool>,
+    /// 0.1.0 had only this: "windows" or "windowsill".
+    colors: Option<String>,
+}
+
+impl From<Stored> for Appearance {
+    fn from(s: Stored) -> Self {
+        let usual = Appearance::default();
+        let windows = s.colors.as_deref() == Some("windows");
+        Appearance {
+            theme: s.theme,
+            icon: s.icon.unwrap_or(usual.icon),
+            scheme: s.scheme.unwrap_or(if windows { DEFAULT_SCHEME.into() } else { usual.scheme }),
+            match_icon: s.match_icon.unwrap_or(!windows),
+        }
+    }
 }
 
 impl Appearance {
@@ -42,9 +70,10 @@ impl Appearance {
         }
     }
 
-    /// The seed colour; None for the Windows accent colour.
+    /// The seed colour of the scheme in use; None for the Windows accent colour.
     pub fn seed(&self) -> Option<u32> {
-        (self.colors == Colors::Windowsill).then_some(ICON.back)
+        let id = if self.match_icon { icon_style(&self.icon).id } else { self.scheme.as_str() };
+        ICONS.iter().find(|i| i.id == id).map(|i| i.seed)
     }
 }
 
@@ -200,7 +229,7 @@ mod tests {
 
     #[test]
     fn text_reads_in_every_scheme_and_theme() {
-        let seeds = [("windows", None), ("windowsill", Some(ICON.back))];
+        let seeds = std::iter::once((DEFAULT_SCHEME, None)).chain(ICONS.iter().map(|i| (i.id, Some(i.seed))));
         for (id, seed) in seeds {
             for dark in [false, true] {
                 let p = palette(seed, dark, 0x0078d4);
@@ -220,6 +249,21 @@ mod tests {
             let (l, ch, h) = to_oklch(c);
             assert!(contrast(from_oklch(l, ch, h), c) < 1.02, "{c:06x}");
         }
+    }
+
+    #[test]
+    fn schemes_and_settings_of_0_1_0() {
+        let read = |t: &str| serde_json::from_str::<Appearance>(t).unwrap();
+        assert_eq!(read("{}"), Appearance::default());
+        assert_eq!(read(r#"{"theme":"dark","colors":"windowsill"}"#).seed(), Some(ICONS[0].seed));
+        let old = read(r#"{"theme":"dark","colors":"windows"}"#);
+        assert_eq!((old.theme, old.seed()), (ThemeMode::Dark, None));
+        let mut a = Appearance { icon: "honey".into(), ..Default::default() };
+        assert_eq!(a.seed(), Some(icon_style("honey").seed));
+        a.match_icon = false;
+        a.scheme = "ice".into();
+        assert_eq!(a.seed(), Some(icon_style("ice").seed));
+        assert_eq!(read(&serde_json::to_string(&a).unwrap()), a);
     }
 
     #[test]

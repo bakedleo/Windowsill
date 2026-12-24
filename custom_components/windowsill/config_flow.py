@@ -42,7 +42,7 @@ from .const import (
 )
 from .kinds import KINDS
 from .pairing import PairingCode, PairResult
-from .sharing import SharedDevice, device_name, device_ref, resolve, suggested_devices
+from .sharing import SharedDevice, device_label, device_ref, resolve, suggested_devices, ticked
 
 CONF_MORE = "more_devices"
 
@@ -207,7 +207,7 @@ class RoomFlow(ConfigSubentryFlow):
             CONF_NAME: area.name if area else "",
             CONF_ICON: area.icon if area else None,
             CONF_POSITION: max((s.data[CONF_POSITION] for s in rooms), default=0) + 1,
-            CONF_DEVICES: [d.ref for d in suggested if KINDS[d.kind].suggested],
+            CONF_DEVICES: [d.ref for d in suggested if ticked(self.hass, d)],
             CONF_MORE: [],
             CONF_PCS: list(pcs) if len(pcs) == 1 else [],
         }
@@ -223,7 +223,7 @@ class RoomFlow(ConfigSubentryFlow):
                     options=[
                         SelectOptionDict(
                             value=d.ref,
-                            label=f"{device_name(self.hass, d.entity_id)} ({KINDS[d.kind].label})",
+                            label=device_label(self.hass, d),
                         )
                         for d in suggested
                     ],

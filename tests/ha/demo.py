@@ -12,6 +12,13 @@ import tempfile
 
 from home import HERE, REPO, Home
 
+HOUSE = [
+    *("fan.ceiling_fan", "climate.thermostat", "media_player.hi_fi", "media_player.radio"),
+    *("cover.curtain", "lock.front_door", "input_select.mood", "input_number.dimness"),
+    *("scene.lake_placid", "script.good_night", "sensor.room_temperature", "sensor.room_humidity"),
+    "binary_sensor.office_window",
+]
+
 
 async def add_pc(home: Home, entry: str) -> None:
     before = set(await home.subentries(entry))
@@ -39,6 +46,7 @@ async def main(folder: Path) -> None:
     home = Home(folder)
     config = (HERE / "configuration.yaml").read_text()
     shutil.copytree(REPO / "custom_components", folder / "custom_components")
+    shutil.copytree(HERE / "test_player", folder / "custom_components" / "test_player")
     (folder / "configuration.yaml").write_text(
         config.replace("server_host: 127.0.0.1", "server_host: 0.0.0.0")
     )
@@ -56,6 +64,7 @@ async def main(folder: Path) -> None:
     entry = await home.add_windowsill()
     await add_pc(home, entry)
     await share(home, entry, "Office", office["area_id"], "mdi:desk", ["input_boolean.guest_mode"])
+    await share(home, entry, "House", reading["area_id"], "mdi:home", HOUSE)
     await share(home, entry, "Reading room", reading["area_id"], "mdi:bookshelf", [])
     print("READY", flush=True)
     orders = folder / "do"
