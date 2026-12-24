@@ -64,6 +64,10 @@ Name: "{userdesktop}\Windowsill"; Filename: "{app}\windowsill.exe"; Tasks: deskt
 ; Same value the app writes from Settings > This PC > Start with Windows.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Windowsill"; ValueData: """{app}\windowsill.exe"" --autostart"; Tasks: startup; Flags: uninsdeletevalue
 
+; What the app registers for its Windows notifications (src/app/toast.rs) goes with it.
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Windowsill.App"; Flags: dontcreatekey uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\CLSID\{{7C0E6F0B-53A4-4D0E-9A5E-2F6B1A7D94C3}"; Flags: dontcreatekey uninsdeletekey
+
 [Run]
 Filename: "{app}\windowsill.exe"; Description: "Start Windowsill now"; Flags: nowait postinstall skipifsilent
 
@@ -78,6 +82,7 @@ Type: dirifempty; Name: "{app}"
 [UninstallDelete]
 ; the icon the shortcuts showed (src/app/shortcuts.rs)
 Type: filesandordirs; Name: "{localappdata}\Windowsill\icons"
+Type: filesandordirs; Name: "{localappdata}\Windowsill\notification-pictures"
 
 [Code]
 procedure CurStepChanged(CurStep: TSetupStep);

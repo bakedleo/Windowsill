@@ -22,7 +22,9 @@ from .const import CONF_PC_ID, DOMAIN
 from .hub import Hub, WindowsillConfigEntry
 
 # What a PC can let Home Assistant do
-ACTIONS = frozenset({"lock", "sleep", "shut_down", "restart", "hibernate", "sign_out", "monitors", "volume"})
+ACTIONS = frozenset(
+    {"lock", "sleep", "shut_down", "restart", "hibernate", "sign_out", "monitors", "volume", "notify"}
+)
 
 
 @dataclass(frozen=True)

@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 
 import aiohttp
+from aiohttp import web
 import pytest
 import pytest_asyncio
 
@@ -274,6 +275,40 @@ async def test_every_kind_is_controlled(s, house):
     await s.home.wait_state("media_player.radio", "paused")
     assert (await s.home.state("lock.front_door"))["state"] == "locked"
     assert (await s.home.state("cover.curtain"))["state"] == "open"
+
+
+async def test_thermostat_that_heats_and_cools(s, pc):
+    room = await share(s, "Hallway", [s.pc_sub], more_devices=["climate.hallway"])
+    await pc.read_until(lambda: len(pc.rooms) == 2)
+    ref = pc.device("Hallway")
+
+    async def turn(mode: str) -> dict:
+        assert (await pc.command(id=ref, action="set_mode", data={"mode": mode}))["ok"]
+        await pc.read_until(lambda: pc.devices[ref]["mode"] == mode)
+        return pc.devices[ref]
+
+    try:
+        now = pc.devices[ref]
+        assert [m["name"] for m in now["modes"]] == ["Heat/Cool", "Heat", "Cool", "Off"]
+        assert (now["mode"], now["action"], now["target"]) == ("heat", "heating", 21) and not {
+            "low",
+            "high",
+        } & set(now)
+        # one temperature or two, as the mode has it
+        now = await turn("heat_cool")
+        assert (now["low"], now["high"]) == (20, 24) and "target" not in now
+        assert (await pc.command(id=ref, action="set_target", data={"low": 19.5, "high": 25}))["ok"]
+        await pc.read_until(lambda: pc.devices[ref]["low"] == 19.5)
+        assert pc.devices[ref]["high"] == 25
+        assert not (await pc.command(id=ref, action="set_target", data={"low": 26, "high": 25}))["ok"]
+        now = await turn("cool")
+        assert now["target"] == 24 and not {"low", "high"} & set(now)
+        assert (await pc.command(id=ref, action="set_target", data={"target": 23}))["ok"]
+        await pc.read_until(lambda: pc.devices[ref]["target"] == 23)
+        assert not {"target", "low", "high"} & set(await turn("off"))
+        assert (await turn("heat"))["target"] == 21
+    finally:
+        await s.home.remove_subentry(s.entry, room["subentry_id"])
 
 
 async def test_bad_requests_on_every_kind(house):
@@ -702,6 +737,165 @@ async def test_pc_gone_while_asked(s, den):
     with pytest.raises(AssertionError):
         await asyncio.wait_for(pressed, 5)
     assert (await den_states(s))["button.lock"] == "unavailable"
+
+
+NOTIFY = "notify.den_notifications"
+EVENT = "windowsill_notification_action"
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+)
+
+
+async def notified(s, den, action: str, ok: bool = True, **data) -> dict:
+    """What the PC gets when an automation runs the action."""
+    sending = asyncio.create_task(s.home.call(action, NOTIFY, **data))
+    asked = await den.read("pc_command")
+    answer = {"ok": True} if ok else {"ok": False, "message": "No room"}
+    await den.ws.send_json({"type": "pc_result", "seq": asked["seq"], **answer})
+    if ok:
+        await sending
+    else:
+        with pytest.raises(AssertionError):
+            await sending
+    return asked
+
+
+async def answered(den, **message) -> bool:
+    den.seq += 1
+    await den.ws.send_json({"type": "notification_answer", "seq": den.seq, **message})
+    while (result := await den.read("result"))["seq"] != den.seq:
+        pass
+    return result["ok"]
+
+
+async def test_plain_notification(s, den):
+    await den.connect()
+    assert "notify.notifications" not in await tell(s, den, [])
+    assert (await tell(s, den, ["notify"]))["notify.notifications"] == "unknown"
+    asked = await notified(s, den, "notify.send_message", message="Coming down?", title="Dinner is ready")
+    assert asked["action"] == "notify"
+    assert len(asked["data"].pop("id")) == 32
+    assert asked["data"] == {
+        "message": "Coming down?",
+        "title": "Dinner is ready",
+        "buttons": [],
+        "sound": "default",
+        "critical": False,
+    }
+    assert (await den_states(s))["notify.notifications"] != "unknown"
+    await notified(s, den, "notify.send_message", ok=False, message="Hello")
+    # switched off at the PC
+    assert "notify.notifications" not in await tell(s, den, [])
+    await den.close()
+
+
+async def test_notification_with_everything(s, den):
+    async def picture(request: web.Request) -> web.Response:
+        if "doorstep" not in request.path:
+            raise web.HTTPNotFound
+        return web.Response(body=PNG, content_type="image/png")
+
+    app = web.Application()
+    app.router.add_get("/{name}", picture)
+    pictures = web.AppRunner(app)
+    await pictures.setup()
+    await web.TCPSite(pictures, "127.0.0.1", 18199).start()
+    den_sub = (await s.home.subentries(s.entry))["DEN"]["subentry_id"]
+    room = await share(s, "Garage", [den_sub], more_devices=["input_boolean.guest_mode"])
+    await den.connect()
+    await tell(s, den, ["notify"])
+    send = "windowsill.send_notification"
+    buttons = [{"action": "close", "title": "Close it"}, {"action": "later", "title": "Ask again in 30 min"}]
+    try:
+        asked = await notified(
+            s,
+            den,
+            send,
+            title="Garage door is still open",
+            message="It has been open for 20 minutes.",
+            picture="image.doorstep",
+            buttons=buttons,
+            reply="Type a reply",
+            url="/lovelace/garage",
+            room="garage",
+            tag="garage",
+            sound="reminder",
+            critical=True,
+        )
+        first = asked["data"]
+        assert base64.b64decode(first.pop("picture")) == PNG
+        one = first.pop("id")
+        assert first == {
+            "title": "Garage door is still open",
+            "message": "It has been open for 20 minutes.",
+            "buttons": buttons,
+            "reply": "Type a reply",
+            "url": "/lovelace/garage",
+            "room": den.rooms[0]["id"],
+            "tag": "garage",
+            "sound": "reminder",
+            "critical": True,
+        }
+        address = "http://127.0.0.1:18199/doorstep.png"
+        two = (await notified(s, den, send, message="x", picture=address, buttons=buttons))["data"]
+        assert base64.b64decode(two["picture"]) == PNG
+        # without its picture or its room rather than not at all
+        for missing in ("image.nowhere", "image.not_there", "camera.not_there", address.replace("door", "")):
+            asked = await notified(s, den, send, message="x", picture=missing, room="Attic")
+            assert not {"picture", "room"} & set(asked["data"])
+
+        async with s.home.events(EVENT) as events:
+            # only what was offered, and once
+            assert not await answered(den, id=one, action="open_the_safe")
+            assert not await answered(den, id="other", action="close")
+            assert not await answered(den, id=["x"], action={"a": 1})
+            assert not await answered(den, id=two["id"], action="reply", reply="hello")
+            assert not await answered(den, id=one, action="close", reply="hello")
+            assert await answered(den, id=one, action="reply", reply="On my way")
+            assert not await answered(den, id=one, action="close")
+            assert await answered(den, id=two["id"], action="later")
+            await asyncio.sleep(0.2)
+            assert [(e["action"], e["reply"], e["tag"], e["pc"]) for e in events] == [
+                ("reply", "On my way", "garage", "DEN"),
+                ("later", None, None, "DEN"),
+            ]
+            assert events[0]["device_id"]
+        asked = await notified(s, den, "windowsill.clear_notification", tag="garage")
+        assert (asked["action"], asked["data"]) == ("clear_notification", {"tag": "garage"})
+    finally:
+        await pictures.cleanup()
+        await s.home.remove_subentry(s.entry, room["subentry_id"])
+        await den.close()
+
+
+async def test_bad_notifications(s, den):
+    await den.connect()
+    await tell(s, den, ["notify"])
+    den.seen.clear()
+    button = {"action": "a", "title": "A"}
+    for data in (
+        {},
+        {"message": "x", "url": "file:///C:/Windows/System32/calc.exe"},
+        {"message": "x", "url": "//elsewhere"},
+        {"message": "x", "picture": "light.desk_light"},
+        {"message": "x", "picture": "/config/secrets.yaml"},
+        {"message": "x", "sound": "loud"},
+        {"message": "x", "buttons": [{"title": "No action"}]},
+        {"message": "x", "buttons": [button] * 6},
+        {"message": "x", "buttons": [button] * 5, "reply": "Reply"},
+        {"message": "x", "tag": ""},
+    ):
+        with pytest.raises(AssertionError):
+            await s.home.call("windowsill.send_notification", NOTIFY, **data)
+    # a PC that is not connected does not hold anything up, and does not get it later
+    await den.close()
+    await s.home.wait_state("binary_sensor.den_connected", "off")
+    await s.home.call("windowsill.send_notification", NOTIFY, message="x")
+    await den.connect()
+    await tell(s, den, ["notify"])
+    assert not [m for m in den.seen if m["type"] == "pc_command"]
+    await tell(s, den, [])
+    await den.close()
 
 
 async def test_removed_pc_is_out_at_once(s):

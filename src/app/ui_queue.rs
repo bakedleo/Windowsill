@@ -18,6 +18,16 @@ pub enum Cmd {
     /// The keyboard shortcut of the popup.
     Shortcut,
     BalloonClick,
+    /// A notification that Windows did not take.
+    Balloon {
+        title: String,
+        text: String,
+    },
+    /// Something was done with a notification; `typed`: into its field.
+    Toast {
+        used: windowsill::core::notice::Used,
+        typed: String,
+    },
     /// Another start of the program asks this one to show itself.
     ShowSettings,
     /// Windows changed its theme or accent colour.

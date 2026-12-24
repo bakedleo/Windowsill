@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use windows::core::{HSTRING, PCWSTR};
-use windows::Win32::Foundation::{HLOCAL, LocalFree};
+use windows::Win32::Foundation::{LocalFree, HLOCAL};
 use windows::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPT_INTEGER_BLOB};
 use windows::Win32::System::Registry::*;
 use windows::Win32::UI::Shell::ShellExecuteW;
@@ -206,17 +206,12 @@ pub fn monitors() -> Vec<Monitor> {
 /// The monitor named `device`, else the primary one.
 pub fn monitor_for(device: &str) -> Monitor {
     let all = monitors();
-    all.iter()
-        .find(|m| !device.is_empty() && m.device == device)
-        .or_else(|| all.iter().find(|m| m.primary))
-        .or(all.first())
-        .cloned()
-        .unwrap_or(Monitor {
-            device: String::new(),
-            work: windowsill::core::place::Rect::new(0, 0, 1920, 1040),
-            full: windowsill::core::place::Rect::new(0, 0, 1920, 1080),
-            primary: true,
-        })
+    all.iter().find(|m| !device.is_empty() && m.device == device).or_else(|| all.iter().find(|m| m.primary)).or(all.first()).cloned().unwrap_or(Monitor {
+        device: String::new(),
+        work: windowsill::core::place::Rect::new(0, 0, 1920, 1040),
+        full: windowsill::core::place::Rect::new(0, 0, 1920, 1080),
+        primary: true,
+    })
 }
 
 /// DPI scale of the monitor holding `r`.
@@ -310,6 +305,19 @@ pub fn reg_string(root: HKEY, path: &str, name: &str) -> Option<String> {
     }
 }
 
+/// Writes a string value of this user, with the keys on the way to it.
+pub fn reg_set(path: &str, name: &str, value: &str) -> Result<()> {
+    let v = wide(value);
+    unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(path), &HSTRING::from(name), REG_SZ.0, Some(v.as_ptr() as *const _), v.len() as u32 * 2) }.ok()?;
+    Ok(())
+}
+
+/// 22631, for example.
+pub fn windows_build() -> u32 {
+    let n = reg_string(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber");
+    n.and_then(|n| n.parse().ok()).unwrap_or(0)
+}
+
 /// Reads a DWORD value under `root\path` (None if missing).
 pub fn reg_dword(root: HKEY, path: &str, name: &str) -> Option<u32> {
     unsafe {
@@ -367,4 +375,12 @@ pub fn end_process() -> ! {
 pub fn new_id() -> String {
     let g = unsafe { windows::Win32::System::Com::CoCreateGuid() }.expect("a GUID");
     format!("{:032x}", g.to_u128())
+}
+
+/// True when the user's clock says 3:15 PM, not 15:15.
+pub fn twelve_hours() -> bool {
+    use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_SSHORTTIME};
+    let mut b = [0u16; 80];
+    let n = unsafe { GetLocaleInfoEx(windows::core::PCWSTR::null(), LOCALE_SSHORTTIME, Some(&mut b)) };
+    String::from_utf16_lossy(&b[..n.max(0) as usize]).contains('h')
 }

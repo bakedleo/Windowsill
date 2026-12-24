@@ -9,11 +9,13 @@ from homeassistant.loader import async_get_integration
 from .const import DOMAIN
 from .http import PairView, SocketView
 from .hub import Hub, WindowsillConfigEntry
+from .notifications import register
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = [
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
+    Platform.NOTIFY,
     Platform.NUMBER,
     Platform.SENSOR,
     Platform.SWITCH,
@@ -21,7 +23,8 @@ PLATFORMS = [
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Open the addresses for the app. They answer once the integration is added."""
+    """Open the addresses for the app, and add the actions. Both work once the integration is added."""
+    register(hass)
     hass.http.register_view(PairView())
     hass.http.register_view(SocketView())
     return True

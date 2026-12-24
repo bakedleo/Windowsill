@@ -1,10 +1,12 @@
 """A throwaway Home Assistant to try the app with: `python demo.py [folder]`.
 
 Prints a code for the app. Once a PC has used it, shares two rooms with it. After that every line in
-`<folder>/do` ("light.turn_on light.desk_light", or "code" for another code) is carried out.
+`<folder>/do` ("light.turn_on light.desk_light", or "code" for another code) is carried out. Data may
+follow as name=value, or as JSON.
 """
 
 import asyncio
+import json
 from pathlib import Path
 import shutil
 import sys
@@ -13,7 +15,7 @@ import tempfile
 from home import HERE, REPO, Home, add_test_player
 
 HOUSE = [
-    *("fan.ceiling_fan", "climate.thermostat", "media_player.hi_fi", "media_player.radio"),
+    *("fan.ceiling_fan", "climate.thermostat", "climate.hallway", "media_player.hi_fi", "media_player.radio"),
     *("cover.curtain", "lock.front_door", "input_select.mood", "input_number.dimness"),
     *("scene.lake_placid", "script.good_night", "sensor.room_temperature", "sensor.room_humidity"),
     "binary_sensor.office_window",
@@ -40,6 +42,14 @@ async def share(home: Home, entry: str, name: str, area: str, icon: str, more: l
     room = {"name": name, "pcs": pcs, "position": 1, "icon": icon, "devices": ids, "more_devices": more}
     done = await home.step(flow, room)
     assert done["type"] == "create_entry", done
+
+
+async def show_answers(home: Home) -> None:
+    async with home.events("windowsill_notification_action") as events:
+        while True:
+            await asyncio.sleep(0.3)
+            while events:
+                print("ANSWER", events.pop(0), flush=True)
 
 
 async def main(folder: Path) -> None:
@@ -69,6 +79,7 @@ async def main(folder: Path) -> None:
     await share(home, entry, "House", reading["area_id"], "mdi:home", HOUSE)
     await share(home, entry, "Reading room", reading["area_id"], "mdi:bookshelf", [])
     print("READY", flush=True)
+    answers = asyncio.create_task(show_answers(home))
     orders = folder / "do"
     try:
         while True:
@@ -87,10 +98,16 @@ async def main(folder: Path) -> None:
                 elif line.startswith("remove "):
                     await home.remove_subentry(entry, (await home.subentries(entry))[line[7:]]["subentry_id"])
                 elif line:
-                    action, entity, *data = line.split()
-                    await home.call(action, entity, **dict(d.split("=") for d in data))
+                    action, entity, *data = line.split(maxsplit=2)
+                    text = data[0] if data else ""
+                    given = json.loads(text) if text[:1] == "{" else dict(d.split("=") for d in text.split())
+                    try:
+                        await home.call(action, entity, **given)
+                    except AssertionError as err:
+                        print("REFUSED", err, flush=True)
                 print("DONE", line, flush=True)
     finally:
+        answers.cancel()
         await home.stop()
 
 

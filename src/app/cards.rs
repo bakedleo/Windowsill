@@ -1,11 +1,12 @@
 //! What a room's panel shows for each kind of device.
 
-use crate::app::panel::{Act, Draw, Maker, Which, AMBER};
+use crate::app::look;
+use crate::app::panel::{Act, Draw, Maker};
 use crate::app::pictures::Art;
 use crate::app::text::{font, measure, Align};
 use crate::app::theme::Palette;
 use std::sync::Arc;
-use windowsill::core::appearance::mix;
+use windowsill::core::appearance::{clear, mix};
 use windowsill::core::glyph;
 use windowsill::core::home::{number, reading, short_name, to_level, with_unit, word};
 use windowsill::core::protocol::{Action, Device};
@@ -31,8 +32,7 @@ pub struct Room<'a> {
 pub fn device_icon(d: &Device) -> &str {
     let on = d.on == Some(true);
     let usual = match (d.kind.as_str(), on) {
-        ("light", true) => "lightbulb",
-        ("light", false) => "lightbulb-outline",
+        ("light", _) => "lightbulb",
         ("switch", _) => "power-socket-us",
         ("fan", _) => "fan",
         ("climate", _) => "thermostat",
@@ -160,27 +160,26 @@ impl Maker {
     pub fn button(&mut self, p: &Palette, x: f32, y: f32, w: f32, h: f32, label: &str, face: Face, radius: f32, act: Act) {
         let (back, text, hot) = match face {
             Face::Chosen => (p.accent, p.on_accent, mix(p.accent, p.text, 0.12)),
-            Face::Usual => (mix(p.card, p.accent, 0.05), p.text, p.hover),
-            Face::Off => (p.card, p.text_faint, p.card),
+            Face::Usual => (look::key(p), p.text, clear(p.text, 0.2)),
+            Face::Off => (clear(p.text, 0.04), p.text_faint, clear(p.text, 0.04)),
         };
-        let border = if face == Face::Chosen { p.accent } else { mix(p.line, p.text, 0.08) };
-        self.put(x, y, w, h, Draw::Box { color: back, border: Some(border), radius, hot: Some(hot) }, (face != Face::Off).then_some(act));
+        self.put(x, y, w, h, Draw::Box { color: back, border: None, radius, hot: Some(hot) }, (face != Face::Off).then_some(act));
         let f = font(13.0, 600, self.s);
         self.put(x + 4.0, y, w - 8.0, h, Draw::Text { text: label.into(), font: f, color: text, align: Align::Center }, None);
     }
 
     fn icon_button(&mut self, p: &Palette, x: f32, y: f32, w: f32, h: f32, icon: &str, main: bool, act: Option<Act>) {
-        let (back, color, hot) = if main { (p.accent, p.on_accent, mix(p.accent, p.text, 0.12)) } else { (p.card, p.text, p.hover) };
+        let (back, color, hot) = if main { (p.accent, p.on_accent, mix(p.accent, p.text, 0.12)) } else { (p.bg, p.text, p.hover) };
         let color = if act.is_some() { color } else { p.text_faint };
         self.put(x, y, w, h, Draw::Box { color: back, border: None, radius: 6.0, hot: Some(hot) }, act);
         self.icon(x, y, w, h, icon, 20.0, color);
     }
 
     /// Minus, the value, plus. 128 wide.
-    fn stepper(&mut self, p: &Palette, x: f32, y: f32, id: &str, which: Which, value: &str, usable: bool) {
+    fn stepper(&mut self, p: &Palette, x: f32, y: f32, id: &str, value: &str, usable: bool) {
         for (dx, icon, up) in [(0.0, "minus", false), (92.0, "plus", true)] {
-            let act = usable.then(|| Act::Step { device: id.into(), which, up });
-            let look = Draw::Box { color: mix(p.card, p.accent, 0.05), border: Some(mix(p.line, p.text, 0.08)), radius: 6.0, hot: Some(p.hover) };
+            let act = usable.then(|| Act::Step { device: id.into(), up });
+            let look = Draw::Box { color: look::key(p), border: None, radius: 9.0, hot: Some(clear(p.text, 0.2)) };
             self.put(x + dx, y, 36.0, 36.0, look, act);
             self.icon(x + dx, y, 36.0, 36.0, icon, 18.0, if usable { p.text } else { p.text_faint });
         }
@@ -188,9 +187,24 @@ impl Maker {
         self.put(x + 37.0, y, 54.0, 36.0, Draw::Text { text: value.into(), font: f, color: p.text, align: Align::Center }, None);
     }
 
+    /// All modes side by side, or in pairs where that is too narrow. Returns where they end.
+    fn mode_buttons(&mut self, p: &Palette, id: &str, d: &Device, y: f32) -> f32 {
+        let (left, wide) = self.at;
+        let f = font(13.0, 600, self.s);
+        let most = d.modes.iter().map(|m| measure(&m.name, f)).max().unwrap_or(0) as f32 / self.s + 12.0;
+        let width = |n: usize| (wide - 6.0 * (n - 1) as f32) / n as f32;
+        let n = if width(d.modes.len()) >= most { d.modes.len() } else { 2 };
+        for (i, m) in d.modes.iter().enumerate() {
+            let face = if d.mode.as_ref() == Some(&m.id) { Face::Chosen } else { Face::Usual };
+            let (x, y) = (left + (i % n) as f32 * (width(n) + 6.0), y + (i / n) as f32 * 44.0);
+            self.button(p, x, y, width(n), 38.0, &m.name, face, 10.0, Act::Do { device: id.into(), action: Action::Mode(m.id.clone()) });
+        }
+        y + d.modes.len().div_ceil(n) as f32 * 44.0
+    }
+
     /// A button that opens the list of modes.
     fn dropdown(&mut self, p: &Palette, x: f32, y: f32, w: f32, id: &str, label: &str) {
-        let look = Draw::Box { color: mix(p.card, p.accent, 0.05), border: Some(mix(p.line, p.text, 0.08)), radius: 6.0, hot: Some(p.hover) };
+        let look = Draw::Box { color: look::key(p), border: None, radius: 9.0, hot: Some(clear(p.text, 0.2)) };
         self.put(x, y, w, 34.0, look, Some(Act::Choose { device: id.into() }));
         self.text(x + 12.0, y, w - 40.0, 34.0, label, 13.0, 400, p.text);
         self.icon(x + w - 30.0, y, 24.0, 34.0, "chevron-down", 17.0, p.text_dim);
@@ -198,7 +212,7 @@ impl Maker {
 
     fn slider(&mut self, p: &Palette, x: f32, y: f32, w: f32, id: &str, level: u8, low: u8, label: Option<String>) {
         let room = if label.is_some() { 48.0 } else { 0.0 };
-        self.put(x, y, w - room, 28.0, Draw::Slider { level, low }, Some(Act::Slide { device: id.into(), level, done: true }));
+        self.put(x, y, w - room, 28.0, Draw::Slider { level, low, track: clear(p.text, 0.18), fill: p.accent }, Some(Act::Slide { device: id.into(), level, done: true }));
         if let Some(text) = label {
             let f = font(12.0, 400, self.s);
             self.put(x + w - 46.0, y, 46.0, 28.0, Draw::Text { text, font: f, color: p.text_dim, align: Align::Right }, None);
@@ -258,7 +272,7 @@ impl Maker {
         let can = |what: &str| usable && d.can.iter().any(|c| c == what);
         // the card itself comes first, and is as high as what is on it turns out to be
         let back = self.els.len();
-        self.put(12.0, y, self.w - 24.0, 52.0, Draw::Box { color: p.card, border: Some(p.line), radius: 7.0, hot: None }, None);
+        self.put(12.0, y, self.w - 24.0, 52.0, Draw::Box { color: p.card, border: Some(p.line), radius: 12.0, hot: None }, None);
         self.device_icon(p, room, id, d, usable, y);
 
         let toggle = switch(d);
@@ -270,11 +284,11 @@ impl Maker {
             "climate" if d.target.is_some() => {
                 right -= 128.0;
                 let value = with_unit(&number(d.target.unwrap()), d.unit.as_deref());
-                self.stepper(p, right, y + 8.0, id, Which::Target, &value, usable);
+                self.stepper(p, right, y + 8.0, id, &value, usable);
             }
             "number" | "input_number" if d.target.is_some() && !by_slider(d) => {
                 right -= 128.0;
-                self.stepper(p, right, y + 8.0, id, Which::Target, &number(d.target.unwrap()), usable);
+                self.stepper(p, right, y + 8.0, id, &number(d.target.unwrap()), usable);
             }
             "lock" => {
                 let locked = matches!(state, "locked" | "locking");
@@ -326,8 +340,6 @@ impl Maker {
             return;
         }
         let on = d.on == Some(true);
-        let lit = on && d.kind == "light";
-        let own = d.color.as_deref().and_then(rgb).filter(|_| d.can_color && d.kelvin.is_none());
         let active = on
             || match (d.kind.as_str(), d.state.as_deref().unwrap_or("")) {
                 ("binary_sensor", s) => s == "on",
@@ -339,17 +351,10 @@ impl Maker {
         let color = match (d.kind.as_str(), d.state.as_deref()) {
             _ if !usable => p.text_faint,
             ("lock", Some("unlocked" | "open" | "jammed")) => p.warn,
-            _ if lit => own.unwrap_or(AMBER),
-            _ if active => p.accent,
+            _ if active => look::look(p, look::hues(p, id, d), false, true).icon,
             _ => p.text_dim,
         };
-        // a light's own colour may be as pale as the card: a darker copy behind it is its outline
-        if lit && usable && !p.dark {
-            self.icon(24.0, y + 14.0, 24.0, 24.0, "lightbulb-outline", 24.0, mix(color, 0x3a2a00, 0.55));
-            self.icon(24.0, y + 14.0, 24.0, 24.0, device_icon(d), 21.0, color);
-        } else {
-            self.icon(24.0, y + 14.0, 24.0, 24.0, device_icon(d), 23.0, color);
-        }
+        self.icon(24.0, y + 14.0, 24.0, 24.0, device_icon(d), 23.0, color);
     }
 
     /// The rows under a device's name. `page`: its level and target stand above them already.
@@ -401,21 +406,16 @@ impl Maker {
                 }
             }
             "climate" => {
-                if let (None, Some(low), Some(high)) = (d.target, d.low, d.high) {
-                    for (label, which, v) in [("Heat to", Which::Low, low), ("Cool to", Which::High, high)] {
-                        self.text(left_edge, at, 100.0, 36.0, label, 13.0, 400, p.text);
-                        self.stepper(p, right_edge - 128.0, at, id, which, &with_unit(&number(v), d.unit.as_deref()), true);
-                        at += 42.0;
-                    }
-                }
-                if d.modes.len() > 1 {
+                if page && (2..=6).contains(&d.modes.len()) {
+                    at = self.mode_buttons(p, id, d, at + 6.0) + 4.0;
+                } else if d.modes.len() > 1 {
                     at = choice(self, at, "Mode");
                 }
             }
             "humidifier" if on => {
                 if let Some(t) = d.target.filter(|_| !page) {
                     self.text(left_edge, at, 100.0, 36.0, "Humidity", 13.0, 400, p.text);
-                    self.stepper(p, right_edge - 128.0, at, id, Which::Target, &with_unit(&number(t), Some("%")), true);
+                    self.stepper(p, right_edge - 128.0, at, id, &with_unit(&number(t), Some("%")), true);
                     at += 42.0;
                 }
                 if !d.modes.is_empty() {

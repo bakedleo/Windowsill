@@ -34,7 +34,10 @@ pub fn parse(typed: &str) -> Option<Address> {
     if host.is_empty() || !(host.starts_with('[') || host.chars().all(good)) || port == Some(0) {
         return None;
     }
-    let home = !host.contains('.') || host.starts_with('[') || host.parse::<std::net::Ipv4Addr>().is_ok() || [".local", ".lan", ".home", ".internal", ".home.arpa"].iter().any(|s| host.ends_with(s));
+    let home = !host.contains('.')
+        || host.starts_with('[')
+        || host.parse::<std::net::Ipv4Addr>().is_ok()
+        || [".local", ".lan", ".home", ".internal", ".home.arpa"].iter().any(|s| host.ends_with(s));
     let (tls, usual) = match scheme.as_deref() {
         Some("https" | "wss") => (true, 443),
         Some("http" | "ws") => (false, 80),
@@ -47,7 +50,11 @@ pub fn parse(typed: &str) -> Option<Address> {
 
 impl Address {
     fn place(&self) -> String {
-        if self.port == if self.tls { 443 } else { 80 } { self.host.clone() } else { format!("{}:{}", self.host, self.port) }
+        if self.port == if self.tls { 443 } else { 80 } {
+            self.host.clone()
+        } else {
+            format!("{}:{}", self.host, self.port)
+        }
     }
 
     /// For people, and to store.

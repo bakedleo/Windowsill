@@ -25,7 +25,7 @@ fn sort(a: &Action) -> u8 {
         Action::Color(_) | Action::Kelvin(_) => 2,
         Action::Level(_) => 3,
         Action::Mode(_) => 4,
-        Action::Target(_) | Action::Range(..) => 5,
+        Action::Target(_) => 5,
         Action::Mute(_) => 6,
         Action::Press(_) => 7,
     }
@@ -60,12 +60,11 @@ fn apply(a: &Action, d: &mut Device) {
         Action::Mode(m) => {
             if d.kind == "climate" {
                 let name = d.modes.iter().find(|x| x.id == *m).map(|x| x.name.clone());
-                (d.state, d.text) = (Some(m.clone()), name);
+                (d.state, d.text, d.action) = (Some(m.clone()), name, d.action.as_ref().map(|_| "idle".into()));
             }
             d.mode = Some(m.clone());
         }
         Action::Target(t) => d.target = Some(*t),
-        Action::Range(low, high) => (d.low, d.high) = (Some(*low), Some(*high)),
         Action::Mute(on) => d.muted = Some(*on),
         Action::Press("play") => {
             state("playing");
@@ -93,12 +92,28 @@ fn met(a: &Action, d: &Device) -> bool {
         Action::Level(p) => d.level.is_some_and(|l| l.abs_diff(*p) <= 1),
         Action::Mode(m) => d.mode.as_ref() == Some(m),
         Action::Target(t) => near(d.target, *t),
-        Action::Range(low, high) => near(d.low, *low) && near(d.high, *high),
         Action::Mute(on) => d.muted == Some(*on),
         Action::Press("play") => d.on == Some(true),
         Action::Press("pause") => d.on != Some(true),
         Action::Press(_) => true,
     }
+}
+
+/// The modes of a thermostat in the order of its buttons: Cool, Heat, others, Off. One that heats and cools
+/// by two temperatures is not offered beside the plain ones: there is one temperature to set.
+fn tidy(d: &mut Device) {
+    if d.kind != "climate" {
+        return;
+    }
+    if d.modes.iter().any(|m| matches!(m.id.as_str(), "heat" | "cool")) {
+        d.modes.retain(|m| m.id != "heat_cool");
+    }
+    d.modes.sort_by_key(|m| match m.id.as_str() {
+        "cool" => 0,
+        "heat" => 1,
+        "off" => 3,
+        _ => 2,
+    });
 }
 
 #[derive(Debug, Default)]
@@ -109,13 +124,15 @@ pub struct Home {
 }
 
 impl Home {
-    pub fn set_rooms(&mut self, rooms: Vec<Room>, devices: HashMap<String, Device>) {
+    pub fn set_rooms(&mut self, rooms: Vec<Room>, mut devices: HashMap<String, Device>) {
+        devices.values_mut().for_each(tidy);
         self.wishes.retain(|id, _| devices.contains_key(id));
         self.rooms = rooms;
         self.devices = devices;
     }
 
-    pub fn set_device(&mut self, id: String, device: Device) {
+    pub fn set_device(&mut self, id: String, mut device: Device) {
+        tidy(&mut device);
         if let Some(w) = self.wishes.get(&id) {
             if !device.available || w.asked.iter().all(|a| met(a, &device)) {
                 self.wishes.remove(&id);
@@ -301,6 +318,18 @@ mod tests {
         let mut d = h.devices["a"].clone();
         (d.on, d.brightness) = (Some(on), level);
         h.set_device("a".into(), d);
+    }
+
+    #[test]
+    fn a_thermostat_offers_one_temperature_at_a_time() {
+        let mode = |id: &str| crate::core::protocol::Mode { id: id.into(), name: id.into() };
+        let offered = |ids: &[&str]| {
+            let mut d = Device { kind: "climate".into(), modes: ids.iter().map(|i| mode(i)).collect(), ..Default::default() };
+            tidy(&mut d);
+            d.modes.into_iter().map(|m| m.id).collect::<Vec<_>>()
+        };
+        assert_eq!(offered(&["heat_cool", "heat", "cool", "off"]), ["cool", "heat", "off"]);
+        assert_eq!(offered(&["off", "heat_cool"]), ["heat_cool", "off"]);
     }
 
     #[test]

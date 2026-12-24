@@ -114,7 +114,11 @@ fn sample(i: &IconStyle, x: f32, y: f32, dot: Option<u32>) -> u32 {
     }
     let inside = |s: &Shape| in_round_rect(x * 34.0, y * 34.0, s.0, s.1, s.2, s.3, s.4);
     let color = if let Some(n) = PANES.iter().position(inside) {
-        if n == LIT { i.lit } else { i.pane }
+        if n == LIT {
+            i.lit
+        } else {
+            i.pane
+        }
     } else if inside(&FRAME) || inside(&SILL) {
         i.frame
     } else if inside(&BACK) {
@@ -138,7 +142,13 @@ pub fn svg_file(i: &IconStyle) -> String {
     let rect = |s: &Shape, c: u32| shape(s, &format!("#{c:06x}"));
     let back = format!("  <defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\".35\" y2=\"1\"><stop offset=\"0\" stop-color=\"#{:06x}\"/><stop offset=\"1\" stop-color=\"#{:06x}\"/></linearGradient></defs>\n{}", i.bg1, i.bg2, shape(&BACK, "url(#g)"));
     let panes: String = PANES.iter().enumerate().map(|(n, s)| rect(s, if n == LIT { i.lit } else { i.pane })).collect();
-    format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1024\" height=\"1024\" viewBox=\"0 0 34 34\">\n  <title>{}</title>\n{}{}{}{panes}</svg>\n", i.name, back, rect(&FRAME, i.frame), rect(&SILL, i.frame))
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1024\" height=\"1024\" viewBox=\"0 0 34 34\">\n  <title>{}</title>\n{}{}{}{panes}</svg>\n",
+        i.name,
+        back,
+        rect(&FRAME, i.frame),
+        rect(&SILL, i.frame)
+    )
 }
 
 /// Builds a .ico file: 32-bit BMP entries, and for 256 px the given PNG.

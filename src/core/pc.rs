@@ -26,6 +26,8 @@ pub struct Shared {
     pub do_sign_out: bool,
     pub do_monitors: bool,
     pub do_volume: bool,
+    /// Shows what Home Assistant sends.
+    pub notify: bool,
     /// Shutting down closes programs that object, and what was not saved in them is lost.
     pub force: bool,
 }
@@ -46,6 +48,7 @@ impl Default for Shared {
             do_sign_out: false,
             do_monitors: true,
             do_volume: true,
+            notify: true,
             force: false,
         }
     }
@@ -208,7 +211,10 @@ impl Shared {
             ("monitors", PcAction::Monitors(true)),
             ("volume", PcAction::Muted(true)),
         ];
-        let can: Vec<&str> = can.into_iter().filter(|(_, a)| self.allows(*a)).map(|(n, _)| n).collect();
+        let mut can: Vec<&str> = can.into_iter().filter(|(_, a)| self.allows(*a)).map(|(n, _)| n).collect();
+        if self.notify {
+            can.push("notify");
+        }
         json!({"type": "pc", "facts": facts, "can": can}).to_string()
     }
 }
@@ -248,7 +254,7 @@ mod tests {
         let f = Facts { locked: Some(false), user: Some("alex".into()), cpu: Some(12), disks: [('C', 412.0)].into(), ..Default::default() };
         let all = told(&Shared::default(), &f);
         assert_eq!((&all["facts"]["user"], &all["facts"]["disks"]["C"], &all["facts"]["idle"]), (&json!("alex"), &json!(412.0), &Value::Null));
-        assert_eq!(all["can"], json!(["lock", "sleep", "shut_down", "monitors", "volume"]));
+        assert_eq!(all["can"], json!(["lock", "sleep", "shut_down", "monitors", "volume", "notify"]));
         let none = Shared {
             see_locked: false,
             see_idle: false,
@@ -261,6 +267,7 @@ mod tests {
             do_power: false,
             do_monitors: false,
             do_volume: false,
+            notify: false,
             ..Default::default()
         };
         assert_eq!(told(&none, &f), json!({"type": "pc", "facts": {}, "can": []}));

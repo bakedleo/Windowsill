@@ -5,6 +5,7 @@
 
 use crate::app::cards;
 use crate::app::gdi::{fill, Buffer};
+use crate::app::look;
 use crate::app::paint::G;
 use crate::app::pictures::{Art, SIDE};
 use crate::app::sys::{mono_ms, wide};
@@ -21,7 +22,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windowsill::core::appearance::mix;
+use windowsill::core::appearance::{clear, mix};
 use windowsill::core::glyph;
 use windowsill::core::place::{flyout_rect, Rect};
 use windowsill::core::protocol::{Action, Device};
@@ -36,6 +37,10 @@ pub enum Act {
     Back,
     /// Another page of the popup.
     Flip(usize),
+    /// The notifications that came, one of them, and forgetting them all.
+    Notices,
+    Notice(String),
+    ClearNotices,
     /// Settings, where the popup is designed.
     Design,
     /// The popup was dragged to here, and stays.
@@ -54,7 +59,6 @@ pub enum Act {
     /// Minus or plus beside a temperature or a number.
     Step {
         device: String,
-        which: Which,
         up: bool,
     },
     /// Opens the list of modes.
@@ -74,14 +78,6 @@ pub enum Act {
     Close,
 }
 
-/// Which of a thermostat's temperatures.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Which {
-    Target,
-    Low,
-    High,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct RoomRow {
     pub id: String,
@@ -90,6 +86,17 @@ pub struct RoomRow {
     pub sub: String,
     pub lit: bool,
     pub pinned: bool,
+}
+
+/// A notification from Home Assistant.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NoticeRow {
+    pub id: String,
+    pub title: String,
+    pub text: String,
+    pub when: String,
+    /// A click opens something.
+    pub opens: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -112,6 +119,7 @@ pub enum View {
         name: String,
         device: Device,
     },
+    Notices(Vec<NoticeRow>),
     /// A room with an icon of its own.
     Room {
         row: RoomRow,
@@ -147,6 +155,8 @@ pub struct State {
     /// A newer version to change to.
     pub update: Option<String>,
     pub ask: Option<Question>,
+    /// Whether there are new notifications. None: there are none at all.
+    pub bell: Option<bool>,
     /// The scene or button that was just pressed.
     pub ran: Option<String>,
     /// Covers of what the media players play.
@@ -194,6 +204,16 @@ pub enum Draw {
     Slider {
         level: u8,
         low: u8,
+        track: u32,
+        fill: u32,
+    },
+    /// Gets a little lighter or darker under the mouse, whatever color it is.
+    Tile {
+        color: u32,
+        radius: f32,
+        /// Stands out from what is behind it.
+        raised: bool,
+        glow: Option<u32>,
     },
     /// A slider from bottom to top.
     Tall {
@@ -231,6 +251,8 @@ struct Plan {
     fixed: Option<i32>,
     /// Height of the question at the bottom.
     over: i32,
+    /// Behind it all.
+    lights: Vec<look::Light>,
 }
 
 fn rect(x: i32, y: i32, w: i32, h: i32) -> RECT {
@@ -305,7 +327,7 @@ impl Maker {
 }
 
 fn plan(state: &State, s: f32, p: &Palette, floats: bool) -> Plan {
-    let popup = matches!(state.view, View::Grid { .. } | View::Page { .. });
+    let popup = matches!(state.view, View::Grid { .. } | View::Page { .. } | View::Notices(_));
     let (width, height) = if popup { popup_size(state.grid.0, state.grid.1) } else { (W, 0.0) };
     let mut m = Maker::new(s, Zone::Head, width);
     let border = mix(p.line, p.text, 0.04);
@@ -377,6 +399,20 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool) -> Plan {
             m.text(50.0, 29.0, right - 58.0, 18.0, &cards::sub(device), 12.0, 400, p.text_dim);
             head = 56.0;
         }
+        View::Notices(rows) => {
+            m.tool(p, 8.0, "arrow-left", Act::Back);
+            let mut right = width - 8.0;
+            if floats {
+                right -= 36.0;
+                m.tool(p, right, "close", Act::Close);
+            }
+            if !rows.is_empty() {
+                right -= 38.0;
+                m.tool(p, right, "delete-outline", Act::ClearNotices);
+            }
+            m.text(50.0, 10.0, right - 56.0, 36.0, "Notifications", 15.0, 600, p.text);
+            head = HEAD;
+        }
         view => {
             m.put(17.0, 24.0, 9.0, 9.0, Draw::Dot { color: status_color }, None);
             let mut tools = vec![("cog-outline", Act::Settings), if floats { ("close", Act::Close) } else { ("power", Act::Quit) }];
@@ -387,6 +423,9 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool) -> Plan {
                 } else {
                     tools.insert(0, ("refresh", Act::TryAgain));
                 }
+            }
+            if let Some(new) = state.bell {
+                tools.insert(0, (if new { "bell-badge-outline" } else { "bell-outline" }, Act::Notices));
             }
             if state.update.is_some() {
                 tools.insert(0, ("arrow-up-circle-outline", Act::Update));
@@ -431,6 +470,30 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool) -> Plan {
             m.dx = (width - m.w) / 2.0;
             y = m.page(p, &now, id, device);
             (m.w, m.dx) = (width, 0.0);
+        }
+        View::Notices(rows) => {
+            let w = width - 28.0;
+            for r in rows {
+                let (bold, plain) = (font(13.0, 600, s), font(13.0, 400, s));
+                let inner = m.px(w - 28.0);
+                let title = text::wrap(&r.title, bold, inner, 2);
+                let body = text::wrap(&r.text, plain, inner, 8);
+                let h = 34.0 + 19.0 * (title.len() + body.len()) as f32 + 8.0;
+                let (hot, act) = if r.opens { (Some(p.card_hover), Some(Act::Notice(r.id.clone()))) } else { (None, None) };
+                m.put(14.0, y, w, h, Draw::Box { color: p.card, border: Some(p.line), radius: 12.0, hot }, act);
+                m.text(28.0, y + 8.0, w - 28.0, 18.0, &r.when, 11.0, 400, p.text_dim);
+                let mut at = y + 28.0;
+                for (lines, weight, color) in [(&title, 600, p.text), (&body, 400, if title.is_empty() { p.text } else { p.text_dim })] {
+                    for l in lines {
+                        m.text(28.0, at, w - 28.0, 19.0, l, 13.0, weight, color);
+                        at += 19.0;
+                    }
+                }
+                y += h + 8.0;
+            }
+            if rows.is_empty() {
+                m.text(28.0, y + 6.0, w - 28.0, 22.0, "There are no notifications.", 13.0, 400, p.text_dim);
+            }
         }
         View::Room { row, devices, .. } => {
             let room = cards::Room { name: &row.name, online: state.online, ran: state.ran.as_deref(), art: &state.art };
@@ -513,7 +576,12 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool) -> Plan {
     }
     let fixed = popup.then(|| m.px(height));
     let (w, head, body, foot, over) = (m.px(width), m.px(head), m.px(body), m.px(foot), m.px(over));
-    Plan { els: m.els, w, head, body, foot, fixed, over }
+    let lights = match &state.view {
+        View::Grid { tiles, .. } => crate::app::tiles::lights(p, state.online, tiles, head as f32 / s),
+        View::Page { id, device, .. } => look::light(p, id, device, width / 2.0, head as f32 / s + 90.0, false).into_iter().collect(),
+        _ => vec![],
+    };
+    Plan { els: m.els, w, head, body, foot, fixed, over, lights }
 }
 
 struct Panel {
@@ -604,10 +672,25 @@ impl Panel {
         Some((low + (x - l) as f32 / w as f32 * (100.0 - low)).round().clamp(low, 100.0) as u8)
     }
 
+    /// The background, from `y` on, as wide as the window.
+    fn behind(&self, dc: HDC, y: i32, h: i32) {
+        let (w, s) = (self.plan.w, self.s);
+        fill(dc, rect(0, y, w, h), colorref(self.pal.bg));
+        if self.plan.lights.is_empty() {
+            return;
+        }
+        let g = G::new(dc);
+        g.only(Some((0, y, w, h)));
+        for l in &self.plan.lights {
+            g.light(l.x * s, l.y * s, l.r * s, l.color, l.k);
+        }
+        g.only(None);
+    }
+
     fn paint(&self, dc: HDC) {
         let p = &self.pal;
         let s = self.s;
-        fill(dc, rect(0, 0, self.plan.w, self.h), colorref(p.bg));
+        self.behind(dc, 0, self.h);
         let is = |x: &Option<Act>, e: &El| matches!((x, &e.act), (Some(a), Some(b)) if same(a, b));
         for zone in [Zone::Body, Zone::Head, Zone::Foot, Zone::Over] {
             // GDI+ and GDI do not agree on the clip region: text of the body may have gone past it
@@ -615,8 +698,8 @@ impl Panel {
                 unsafe {
                     SelectClipRgn(dc, None);
                 }
-                fill(dc, rect(0, 0, self.plan.w, self.plan.head), colorref(p.bg));
-                fill(dc, rect(0, self.h - self.plan.foot, self.plan.w, self.plan.foot), colorref(p.bg));
+                self.behind(dc, 0, self.plan.head);
+                self.behind(dc, self.h - self.plan.foot, self.plan.foot);
             }
             unsafe {
                 let clip = match zone {
@@ -649,9 +732,31 @@ impl Panel {
                             Some(c) if hot => *c,
                             _ => *color,
                         };
-                        g.round_rect(r.left, r.top, w, h.max(1), radius * s, c, 255);
+                        // (what has the color of the background is not seen: there may be light behind it)
+                        if c != p.bg || border.is_some() {
+                            g.round_rect(r.left, r.top, w, h.max(1), radius * s, c, 255);
+                        }
                         if let Some(b) = border {
                             g.round_outline(r.left, r.top, w, h, radius * s, *b, s.max(1.0).floor());
+                        }
+                    }
+                    Draw::Tile { color, radius, raised, glow } => {
+                        let rs = radius * s;
+                        if *raised {
+                            let e = look::relief(p, *color);
+                            if let Some(c) = glow {
+                                g.round_soft(r.left, r.top, w, h, rs, *c, look::HALO.0 * s, look::HALO.1);
+                            }
+                            let (down, blur, dark) = e.shadow;
+                            g.round_soft(r.left, r.top + (down * s).round() as i32, w, h, rs, 0x000000, blur * s, dark);
+                            let line = s.max(1.0).floor() as i32;
+                            g.round_blend(r.left, r.top, w, h, rs, mix(e.top, e.edge & 0xffffff, 1.0 - (e.edge >> 24) as f32 / 255.0), e.bottom);
+                            g.round_blend(r.left, r.top + line, w, h - line, rs, e.top, e.bottom);
+                        } else {
+                            g.round_rect(r.left, r.top, w, h, rs, *color, 255);
+                        }
+                        if hot {
+                            g.round_rect(r.left, r.top, w, h, radius * s, if p.dark { 0xffffff } else { 0x000000 }, if is(&self.pressed, e) { 34 } else { 16 });
                         }
                     }
                     Draw::Icon { name, color, size } => {
@@ -681,17 +786,16 @@ impl Panel {
                         }
                     }
                     Draw::Picture(art) => g.image_in(&art.px, SIDE as i32, r.left, r.top, w, h),
-                    Draw::Slider { level, low } => {
+                    Draw::Slider { level, low, track, fill } => {
                         let k = 8.0 * s;
                         let (l, len) = (r.left as f32 + k, w as f32 - 2.0 * k);
                         let x = l + len * (*level as f32 - *low as f32).max(0.0) / (100 - *low) as f32;
-                        let th = (4.0 * s).round() as i32;
+                        let th = (6.0 * s).round() as i32;
                         let y = cy as i32 - th / 2;
-                        g.round_rect(l as i32, y, len as i32, th, th as f32 / 2.0, mix(p.card, p.text_faint, 0.6), 255);
-                        g.round_rect(l as i32, y, (x - l) as i32, th, th as f32 / 2.0, p.accent, 255);
-                        g.circle(x, cy, if hot { 9.0 * s } else { k }, p.card);
-                        g.ring(x, cy, if hot { 8.5 * s } else { 7.5 * s }, p.line, s);
-                        g.circle(x, cy, if hot { 6.5 * s } else { 5.0 * s }, p.accent);
+                        g.round_rect(l as i32, y, len as i32, th, th as f32 / 2.0, *track, 255);
+                        g.round_rect(l as i32, y, (x - l) as i32, th, th as f32 / 2.0, *fill, 255);
+                        g.circle(x, cy, if hot { 9.0 * s } else { k }, 0xffffff);
+                        g.ring(x, cy, if hot { 9.0 * s } else { k }, clear(0x000000, 0.25), s);
                     }
                     Draw::Tall { level, back, fill, radius, .. } => {
                         g.round_level(r.left, r.top, w, h, radius * s, *back, *fill, *level as f32 / 100.0);
@@ -700,11 +804,11 @@ impl Panel {
                         }
                     }
                     Draw::Swatch { color, chosen } => {
-                        g.circle(cx, cy, 11.0 * s, *color);
+                        g.circle(cx, cy, 11.0 * s, look::tone(*color));
                         if *chosen {
-                            g.ring(cx, cy, 14.0 * s, p.accent, 2.0 * s);
+                            g.ring(cx, cy, 14.0 * s, p.text, 2.0 * s);
                         } else {
-                            g.ring(cx, cy, 11.0 * s, if hot { p.text } else { p.text_faint }, s);
+                            g.ring(cx, cy, 11.0 * s, if hot { p.text } else { clear(p.text, 0.25) }, s);
                         }
                     }
                 }
@@ -808,9 +912,20 @@ pub fn picture(t: &TileView, now: &Now, pal: &Palette, s: f32) -> (i32, i32, Vec
     let (left, top) = (crate::app::tiles::LEFT, crate::app::tiles::TOP);
     m.one(pal, now, t, (0.0, 0.0));
     let (w, h) = (m.px(w - 2.0 * left), m.px(h - top));
-    let plan = Plan { els: m.els, w, head: h, body: 0, foot: 0, fixed: None, over: 0 };
-    let state =
-        State { grid: (0, 0), view: View::Welcome, online: now.online, light: Light::Ok, status: String::new(), note: None, update: None, ask: None, ran: None, art: vec![] };
+    let plan = Plan { els: m.els, w, head: h, body: 0, foot: 0, fixed: None, over: 0, lights: vec![] };
+    let state = State {
+        grid: (0, 0),
+        view: View::Welcome,
+        online: now.online,
+        light: Light::Ok,
+        status: String::new(),
+        note: None,
+        bell: None,
+        update: None,
+        ask: None,
+        ran: None,
+        art: vec![],
+    };
     let mut p = Panel {
         hwnd: HWND::default(),
         state,
@@ -882,9 +997,9 @@ pub fn show(state: State, icon: u32, at: Option<(i32, i32)>) {
         let m = crate::app::sys::monitor_for("").work;
         Rect::new(m.right() - 40, m.bottom() + 4, 24, 24)
     });
-    let pal = theme::palette();
+    let pal = look::popup(&theme::palette());
     theme_frame(hwnd, &pal);
-    let plan = Plan { els: vec![], w: 0, head: 0, body: 0, foot: 0, fixed: None, over: 0 };
+    let plan = Plan { els: vec![], w: 0, head: 0, body: 0, foot: 0, fixed: None, over: 0, lights: vec![] };
     let mut p =
         Panel { hwnd, state, pal, s: 1.0, icon, anchor, plan, h: 0, scroll: 0, hover: None, pressed: None, focus: None, hidden_at: 0, at, moving: None, flip: None, wheel: (0, 0) };
     let r = p.place();
@@ -905,10 +1020,11 @@ pub fn update(state: State) {
     let place = PANEL.with(|x| {
         let mut x = x.borrow_mut();
         let p = x.as_mut()?;
-        if !unsafe { IsWindowVisible(p.hwnd) }.as_bool() || (p.state == state && p.pal == theme::palette()) {
+        if !unsafe { IsWindowVisible(p.hwnd) }.as_bool() || (p.state == state && p.pal == look::popup(&theme::palette())) {
             return None;
         }
         let which = |s: &State| match &s.view {
+            View::Notices(_) => (5, String::new()),
             View::Welcome => (0, String::new()),
             View::Grid { .. } => (1, String::new()),
             View::Empty { .. } => (3, String::new()),
@@ -930,7 +1046,7 @@ pub fn update(state: State) {
             _ => None,
         };
         p.state = state;
-        p.pal = theme::palette();
+        p.pal = look::popup(&theme::palette());
         let old = std::mem::take(&mut p.plan.els);
         let r = p.place();
         if let Some(side) = turned {

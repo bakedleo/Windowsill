@@ -29,7 +29,22 @@ fn handle(f: Font) -> HFONT {
         *m.borrow_mut().entry(f).or_insert_with(|| {
             let face = wide("Segoe UI");
             unsafe {
-                CreateFontW(f.px, 0, 0, 0, f.weight as i32, 0, 0, 0, DEFAULT_CHARSET.0 as u32, OUT_DEFAULT_PRECIS.0 as u32, CLIP_DEFAULT_PRECIS.0 as u32, CLEARTYPE_QUALITY.0 as u32, (DEFAULT_PITCH.0 | FF_DONTCARE.0) as u32, PCWSTR(face.as_ptr()))
+                CreateFontW(
+                    f.px,
+                    0,
+                    0,
+                    0,
+                    f.weight as i32,
+                    0,
+                    0,
+                    0,
+                    DEFAULT_CHARSET.0 as u32,
+                    OUT_DEFAULT_PRECIS.0 as u32,
+                    CLIP_DEFAULT_PRECIS.0 as u32,
+                    CLEARTYPE_QUALITY.0 as u32,
+                    (DEFAULT_PITCH.0 | FF_DONTCARE.0) as u32,
+                    PCWSTR(face.as_ptr()),
+                )
             }
         })
     })
@@ -50,6 +65,33 @@ pub fn measure(text: &str, f: Font) -> i32 {
         ReleaseDC(None, dc);
         sz.cx
     }
+}
+
+/// The lines a text takes at this width, `most` at most; the last one may be too long, and is cut off
+/// when it is drawn.
+pub fn wrap(text: &str, f: Font, width: i32, most: usize) -> Vec<String> {
+    let mut lines: Vec<String> = vec![];
+    for part in text.lines() {
+        let mut line = String::new();
+        for word in part.split_whitespace() {
+            let longer = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+            if line.is_empty() || measure(&longer, f) <= width {
+                line = longer;
+            } else {
+                lines.push(std::mem::replace(&mut line, word.to_string()));
+            }
+        }
+        if !line.is_empty() {
+            lines.push(line);
+        }
+    }
+    if lines.len() > most {
+        let rest = lines.split_off(most).join(" ");
+        if let Some(l) = lines.last_mut() {
+            *l = format!("{l} {rest}");
+        }
+    }
+    lines
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

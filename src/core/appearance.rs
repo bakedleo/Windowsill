@@ -171,7 +171,14 @@ pub fn mix(a: u32, b: u32, t: f32) -> u32 {
         let y = ((b >> s) & 0xff) as f32;
         ((x + (y - x) * t).round() as u32) << s
     };
-    ch(16) | ch(8) | ch(0)
+    // (as see-through as `a`)
+    ch(16) | ch(8) | ch(0) | (a & 0xff00_0000)
+}
+
+/// `c`, see-through: `opacity` 1 is all of it. How much shows through is kept in the highest byte, so that
+/// a plain 0xRRGGBB is a solid color.
+pub fn clear(c: u32, opacity: f32) -> u32 {
+    (c & 0xffffff) | (((1.0 - opacity.clamp(0.0, 1.0)) * 255.0).round() as u32) << 24
 }
 
 fn linear(c: u32) -> [f32; 3] {
@@ -211,11 +218,7 @@ fn from_oklch(l: f32, c: f32, h: f32) -> u32 {
     let l_ = (l + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
     let m = (l - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);
     let s = (l - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
-    let rgb = [
-        4.076_741_7 * l_ - 3.307_711_6 * m + 0.230_969_94 * s,
-        -1.268_438 * l_ + 2.609_757_4 * m - 0.341_319_4 * s,
-        -0.004_196_086 * l_ - 0.703_418_6 * m + 1.707_614_7 * s,
-    ];
+    let rgb = [4.076_741_7 * l_ - 3.307_711_6 * m + 0.230_969_94 * s, -1.268_438 * l_ + 2.609_757_4 * m - 0.341_319_4 * s, -0.004_196_086 * l_ - 0.703_418_6 * m + 1.707_614_7 * s];
     rgb.iter().fold(0, |acc, v| {
         let v = v.clamp(0.0, 1.0);
         let v = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };

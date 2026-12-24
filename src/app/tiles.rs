@@ -1,12 +1,13 @@
 //! The tiles of the popup, and the page of one device.
 
 use crate::app::cards::{self, device_icon, Face};
-use crate::app::panel::{Act, Draw, Maker, Which, AMBER};
+use crate::app::look::{hues, in_its_color, look, Light, Look, ICON};
+use crate::app::panel::{Act, Draw, Maker};
 use crate::app::pictures::Art;
 use crate::app::text::{font, measure, Align};
 use crate::app::theme::Palette;
 use std::sync::Arc;
-use windowsill::core::appearance::mix;
+use windowsill::core::appearance::{clear, mix};
 use windowsill::core::glyph;
 use windowsill::core::home::{number, reading, with_unit, word};
 use windowsill::core::pc::is_own;
@@ -19,7 +20,6 @@ pub const CELL: f32 = 76.0;
 const ROUND: f32 = 18.0;
 /// Above the first row.
 pub const TOP: f32 = 4.0;
-const DARK: u32 = 0x1a1a1a;
 
 /// Width of the popup, and height of its tiles.
 pub fn grid_size(columns: usize, rows: usize) -> (f32, f32) {
@@ -111,6 +111,10 @@ fn brief(d: &Device) -> String {
             "script" => "Script".into(),
             _ => "Button".into(),
         },
+        "climate" => match d.current {
+            Some(c) => format!("{}, {}", word(d), with_unit(&number(c), d.unit.as_deref())),
+            None => word(d),
+        },
         _ => cards::sub(d),
     }
 }
@@ -139,45 +143,35 @@ pub fn kind_name(d: &Device) -> &'static str {
     }
 }
 
-fn is_active(d: &Device) -> bool {
+/// True for what is on, open, at work, or needs a look.
+pub fn is_active(d: &Device) -> bool {
     match (d.kind.as_str(), d.state.as_deref().unwrap_or("")) {
         _ if d.on == Some(true) => true,
         ("binary_sensor", s) => s == "on",
         ("cover" | "valve", s) => matches!(s, "open" | "opening"),
-        ("climate", s) => !matches!(s, "off" | ""),
+        // (one that says what it does is only lit while it heats or cools)
+        ("climate", s) => match d.action.as_deref() {
+            Some(a) => !matches!(a, "idle" | "off"),
+            None => !matches!(s, "off" | ""),
+        },
         ("vacuum", s) => s == "cleaning",
         ("lock", s) => matches!(s, "unlocked" | "open" | "jammed"),
         _ => false,
     }
 }
 
-/// The colour of a device that is on.
-fn glow(p: &Palette, d: &Device) -> u32 {
-    match d.kind.as_str() {
-        "light" => d.color.as_deref().and_then(cards::rgb).filter(|_| d.can_color && d.kelvin.is_none()).unwrap_or(AMBER),
-        "lock" => 0xf0a030,
-        "climate" => match d.mode.as_deref().or(d.state.as_deref()) {
-            Some("cool" | "dry" | "fan_only") => 0x5cb4ff,
-            _ => 0xf09040,
-        },
-        // (the accent may be dark: what stands on it is `on_accent`)
-        _ => p.accent,
-    }
-}
-
-fn on_glow(p: &Palette, d: &Device) -> u32 {
-    if matches!(d.kind.as_str(), "light" | "lock" | "climate") {
-        DARK
-    } else {
-        p.on_accent
-    }
+/// The faint light behind the tiles that are on. `top`: where the page begins.
+pub fn lights(p: &Palette, online: bool, all: &[TileView], top: f32) -> Vec<Light> {
+    let lit = all.iter().filter_map(|t| {
+        let d = t.device.as_ref().filter(|_| online || is_own(&t.id))?;
+        let (w, h) = t.size.cells();
+        let at = |cell: usize, n: usize| cell as f32 * (CELL + GAP) + side(n) / 2.0;
+        crate::app::look::light(p, &t.id, d, LEFT + at(t.at.0, w), top + TOP + at(t.at.1, h), w * h == 1)
+    });
+    lit.take(12).collect()
 }
 
 impl Maker {
-    fn quiet(p: &Palette) -> u32 {
-        mix(p.card, p.text, if p.dark { 0.13 } else { 0.10 })
-    }
-
     fn centered(&mut self, x: f32, y: f32, w: f32, h: f32, text: &str, size: f32, weight: u16, color: u32) {
         let f = font(size, weight, self.s);
         self.put(x, y, w, h, Draw::Text { text: text.into(), font: f, color, align: Align::Center }, None);
@@ -198,9 +192,21 @@ impl Maker {
 
     /// A round button with an icon.
     fn round(&mut self, x: f32, y: f32, side: f32, icon: &str, size: f32, back: u32, color: u32, act: Option<Act>) {
-        let hot = act.as_ref().map(|_| mix(back, color, 0.14));
-        self.put(x, y, side, side, Draw::Box { color: back, border: None, radius: side / 2.0, hot }, act);
+        self.disc(x, y, side, back, icon, size, color, act);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn disc(&mut self, x: f32, y: f32, side: f32, back: u32, icon: &str, size: f32, color: u32, act: Option<Act>) {
+        self.put(x, y, side, side, Draw::Tile { color: back, radius: side / 2.0, raised: false, glow: None }, act);
         self.icon(x, y, side, side, icon, size, color);
+    }
+
+    /// A button on a tile.
+    #[allow(clippy::too_many_arguments)]
+    fn key(&mut self, l: &Look, x: f32, y: f32, w: f32, h: f32, label: &str, size: f32, chosen: bool, act: Act) {
+        let (back, text) = if chosen { l.chosen } else { (l.key, l.text) };
+        self.put(x, y, w, h, Draw::Tile { color: back, radius: 10.0, raised: true, glow: None }, Some(act));
+        self.centered(x + 1.0, y, w - 2.0, h, label, size, 600, text);
     }
 
     /// The tiles of a page, from the top of the body on.
@@ -218,71 +224,55 @@ impl Maker {
         let (w, h) = t.size.cells();
         let (w, h) = (side(w), side(h));
         let id = t.id.as_str();
-        let plain = Draw::Box { color: p.card, border: Some(p.line), radius: ROUND, hot: Some(p.card_hover) };
+        let plain = |l: &Look| Draw::Tile { color: l.back, radius: ROUND, raised: true, glow: l.glow };
         let Some(d) = &t.device else {
-            self.put(x, y, w, h, plain, None);
+            let l = look(p, (0, 0), false, false);
+            self.put(x, y, w, h, plain(&l), None);
             let icon = glyph::known(Some(&t.icon), "help-circle-outline").to_string();
             if t.size == Size::Small || t.size == Size::Tall {
                 self.icon(x, y + h - CELL + 9.0, w, 28.0, &icon, 25.0, p.text_faint);
                 self.label(x, y + h - 36.0, w, &t.short, p.text_faint);
             } else {
-                self.round(x + 10.0, y + 18.0, 40.0, &icon, 22.0, Self::quiet(p), p.text_faint, None);
-                self.named(p, x + 58.0, y, w - 66.0, &t.name, if now.online { "Not shared" } else { "Waiting" }, p.text_faint);
+                self.round(x + 10.0, y + 18.0, 40.0, &icon, 40.0 * ICON, l.disc, p.text_faint, None);
+                self.named(x + 58.0, y, w - 66.0, &t.name, if now.online { "Not shared" } else { "Waiting" }, (p.text_faint, p.text_faint));
             }
             return;
         };
         let usable = d.available && now.reaches(id);
         let ran = now.ran == Some(id);
         let active = usable && (is_active(d) || ran);
+        let hue = hues(p, id, d);
+        let l = look(p, hue, active, usable);
         let tap = tap(id, d).filter(|_| usable);
         let open = Act::Open { device: id.into() };
         let level = tiles::level(d);
         let icon = t.icon.clone();
         match t.size {
             Size::Small => {
-                let (back, front) = match (active, p.dark) {
-                    (false, _) => (p.card, if usable { p.text } else { p.text_faint }),
-                    (true, true) => (0xffffff, mix(glow(p, d), 0x000000, if d.kind == "light" { 0.25 } else { 0.45 })),
-                    (true, false) => (mix(p.card, glow(p, d), 0.34), mix(glow(p, d), 0x000000, 0.55)),
+                self.put(x, y, w, h, plain(&l), Some(tap.unwrap_or(open)));
+                let state = match d.kind.as_str() {
+                    _ if !usable && !d.available => "Not available".to_string(),
+                    _ if !usable => String::new(),
+                    _ if ran => "Done".into(),
+                    "climate" => d.target.or(d.current).map(|c| with_unit(&number(c), d.unit.as_deref())).unwrap_or_else(|| word(d)),
+                    _ if cards::is_chip(d) && is_own(id) || matches!(d.kind.as_str(), "scene" | "script") => String::new(),
+                    _ => brief(d),
                 };
-                let words = if active {
-                    DARK
-                } else if usable {
-                    p.text
-                } else {
-                    p.text_faint
+                let lines = self.lines(&t.short, 11.0, 600, w - 8.0);
+                // (two lines of name and the state: the icon makes room)
+                let (disc, first, step) = match (lines.len() > 1, state.is_empty()) {
+                    (true, false) => (26.0, 32.0, 12.5),
+                    (true, true) => (34.0, 43.0, 13.0),
+                    (false, false) => (34.0, 42.0, 0.0),
+                    (false, true) => (34.0, 48.0, 0.0),
                 };
-                self.put(
-                    x,
-                    y,
-                    w,
-                    h,
-                    Draw::Box {
-                        color: back,
-                        border: Some(if active { back } else { p.line }),
-                        radius: ROUND,
-                        hot: Some(if active { mix(back, 0x808080, 0.12) } else { p.card_hover }),
-                    },
-                    Some(tap.unwrap_or(open)),
-                );
-                // what is only looked at says it in words
-                let value = match d.kind.as_str() {
-                    "sensor" => reading(d),
-                    "binary_sensor" => Some(word(d)),
-                    "climate" => d.current.map(|c| with_unit(&number(c), d.unit.as_deref())),
-                    _ => None,
-                };
-                match value.filter(|_| usable) {
-                    Some(v) => {
-                        self.icon(x, y + 7.0, w, 18.0, &icon, 17.0, front);
-                        let f = [15.0, 13.0, 11.0].into_iter().find(|s| measure(&v, font(*s, 600, self.s)) as f32 / self.s <= w - 8.0).unwrap_or(10.0);
-                        self.centered(x + 3.0, y + 25.0, w - 6.0, 20.0, &v, f, 600, words);
-                        self.label(x, y + 45.0, w, &t.short, words);
-                    }
-                    None => {
-                        self.icon(x, y + 9.0, w, 28.0, &icon, 25.0, front);
-                        self.label(x, y + 40.0, w, &t.short, words);
-                    }
+                self.disc(x + (w - disc) / 2.0, y + if disc < 30.0 { 5.0 } else { 7.0 }, disc, l.disc, &icon, disc * ICON, l.icon, None);
+                for (i, line) in lines.iter().enumerate() {
+                    let size = if measure(line, font(11.0, 600, self.s)) as f32 / self.s <= w - 6.0 { 11.0 } else { 10.0 };
+                    self.centered(x + 3.0, y + first + i as f32 * step, w - 6.0, 15.0, line, size, 600, l.text);
+                }
+                if !state.is_empty() {
+                    self.centered(x + 3.0, y + if disc < 30.0 { 57.0 } else { 56.0 }, w - 6.0, 15.0, &state, 11.0, 400, l.dim);
                 }
             }
             Size::Tall => {
@@ -290,12 +280,14 @@ impl Maker {
                 let usable = usable && level.is_some();
                 let (level, low) = level.unwrap_or((0, 0));
                 let shown = if usable { level } else { 0 };
-                let fill = if p.dark { 0xffffff } else { mix(p.accent, 0xffffff, 0.45) };
-                self.put(x, y, w, h, Draw::Tall { level: shown, low, back: p.card, fill, radius: ROUND }, usable.then(|| Act::Slide { device: id.into(), level, done: true }));
-                // what the slider has reached is drawn dark
+                let rest = look(p, hue, false, usable);
+                let fill = look(p, hue, true, true).back;
+                self.put(x, y, w, h, plain(&rest), None);
+                self.put(x, y, w, h, Draw::Tall { level: shown, low, back: rest.back, fill, radius: ROUND }, usable.then(|| Act::Slide { device: id.into(), level, done: true }));
+                // what the slider has reached is a deep color
                 let over = |from_bottom: f32| {
                     if shown as f32 / 100.0 * h > from_bottom {
-                        DARK
+                        0xffffff
                     } else if usable {
                         p.text
                     } else {
@@ -318,14 +310,13 @@ impl Maker {
             _ => {
                 let large = t.size == Size::Large;
                 let chip = cards::is_chip(d);
-                self.put(x, y, w, h, plain, Some(if chip { tap.clone().unwrap_or(open.clone()) } else { open.clone() }));
+                self.put(x, y, w, h, plain(&l), Some(if chip { tap.clone().unwrap_or(open.clone()) } else { open.clone() }));
                 let top = if large { y + 12.0 } else { y + (h - 40.0) / 2.0 };
                 let art = now.art.iter().find(|a| a.0 == id && usable).map(|a| a.1.clone());
                 match art {
                     Some(a) => self.put(x + 10.0, top, 40.0, 40.0, Draw::Picture(a), Some(tap.clone().unwrap_or(open))),
                     None => {
-                        let (back, front) = if active { (glow(p, d), on_glow(p, d)) } else { (Self::quiet(p), if usable { p.text } else { p.text_faint }) };
-                        self.round(x + 10.0, top, 40.0, &icon, 22.0, back, front, tap);
+                        self.disc(x + 10.0, top, 40.0, l.disc, &icon, 40.0 * ICON, l.icon, tap);
                     }
                 }
                 let state = if ran {
@@ -335,7 +326,6 @@ impl Maker {
                 } else {
                     brief(d)
                 };
-                let color = if usable { p.text } else { p.text_faint };
                 let (name, state) = match d.kind.as_str() {
                     // what plays comes first
                     "media_player" if d.title.is_some() && usable => (state, t.name.clone()),
@@ -343,13 +333,13 @@ impl Maker {
                 };
                 let (tx, tw) = (x + 58.0, w - 66.0);
                 if d.kind == "sensor" && usable && state.chars().count() <= 10 {
-                    self.text(tx, top - 4.0, tw, 26.0, &state, 17.0, 600, color);
-                    self.text(tx, top + 21.0, tw, 18.0, &t.short, 12.0, 400, p.text_dim);
+                    self.text(tx, top - 4.0, tw, 26.0, &state, 17.0, 600, l.text);
+                    self.text(tx, top + 21.0, tw, 18.0, &t.short, 12.0, 400, l.dim);
                 } else {
-                    self.named(p, tx, top - (CELL - 40.0) / 2.0, tw, &name, &state, color);
+                    self.named(tx, top - (CELL - 40.0) / 2.0, tw, &name, &state, (l.text, l.dim));
                 }
                 if large && usable {
-                    self.large(p, id, d, x, y);
+                    self.large(&l, id, d, x, y);
                 }
             }
         }
@@ -365,25 +355,28 @@ impl Maker {
     }
 
     /// Name and state beside the icon, in a cell from `y` on.
-    fn named(&mut self, p: &Palette, x: f32, y: f32, w: f32, name: &str, state: &str, color: u32) {
+    fn named(&mut self, x: f32, y: f32, w: f32, name: &str, state: &str, (color, dim): (u32, u32)) {
         let lines = self.lines(name, 13.0, 600, w);
         let mut at = y + (CELL - 17.0 * (lines.len() + 1) as f32) / 2.0;
         for l in lines.iter() {
             self.text(x, at, w, 17.0, l, 13.0, 600, color);
             at += 17.0;
         }
-        self.text(x, at, w, 17.0, state, 12.0, 400, p.text_dim);
+        self.text(x, at, w, 17.0, state, 12.0, 400, dim);
     }
 
     /// The lower half of a large tile: the controls of its kind.
-    fn large(&mut self, p: &Palette, id: &str, d: &Device, x: f32, y: f32) {
+    #[allow(clippy::too_many_arguments)]
+    fn large(&mut self, l: &Look, id: &str, d: &Device, x: f32, y: f32) {
         let w = 2.0 * CELL + GAP;
-        let (q, on) = (Self::quiet(p), d.on == Some(true));
+        let on = d.on == Some(true);
+        // (what cannot be pressed now)
+        let ink = |a: &Option<Act>| if a.is_some() { l.text } else { mix(l.text, l.back, 0.45) };
         let act = |ok: bool, name: &'static str| ok.then(|| Act::Do { device: id.into(), action: Action::Press(name) });
         let state = d.state.as_deref().unwrap_or("");
         let slider = |m: &mut Maker, y: f32| {
             if let Some((level, low)) = tiles::level(d) {
-                m.put(x + 8.0, y, w - 16.0, 28.0, Draw::Slider { level, low }, Some(Act::Slide { device: id.into(), level, done: true }));
+                m.put(x + 8.0, y, w - 16.0, 28.0, Draw::Slider { level, low, track: l.track, fill: l.fill }, Some(Act::Slide { device: id.into(), level, done: true }));
             }
         };
         match d.kind.as_str() {
@@ -400,8 +393,7 @@ impl Maker {
                     (w / 2.0 - 23.0, 46.0, icon, 34.0, main),
                     (w - 50.0, 36.0, "skip-next", 24.0, act(live && can(d, "next"), "next")),
                 ] {
-                    let color = if a.is_some() { p.text } else { p.text_faint };
-                    self.round(x + dx, y + 85.0 - side / 2.0 + 1.0, side, icon, size, p.card, color, a);
+                    self.round(x + dx, y + 85.0 - side / 2.0 + 1.0, side, icon, size, clear(l.text, 0.0), ink(&a), a);
                 }
                 if live && can(d, "level") {
                     slider(self, y + 120.0);
@@ -422,10 +414,19 @@ impl Maker {
                 } else {
                     let level = if on { d.level.unwrap_or(0) } else { 0 };
                     let bw = (w - 20.0 - 5.0 * (steps.len() as f32 - 1.0)) / steps.len() as f32;
-                    for (i, (label, l)) in steps.into_iter().enumerate() {
-                        let face = if l.abs_diff(level) <= 1 { Face::Chosen } else { Face::Usual };
+                    for (i, (label, speed)) in steps.into_iter().enumerate() {
                         let label = if label == "Medium" { "Med" } else { &label };
-                        self.button(p, x + 10.0 + i as f32 * (bw + 5.0), y + 88.0, bw, 38.0, label, face, 10.0, Act::Do { device: id.into(), action: Action::Level(l) });
+                        self.key(
+                            l,
+                            x + 10.0 + i as f32 * (bw + 5.0),
+                            y + 90.0,
+                            bw,
+                            38.0,
+                            label,
+                            12.0,
+                            speed.abs_diff(level) <= 1,
+                            Act::Do { device: id.into(), action: Action::Level(speed) },
+                        );
                     }
                 }
             }
@@ -433,8 +434,8 @@ impl Maker {
                 let bw = (w - 20.0 - 10.0) / 3.0;
                 for (i, (icon, name)) in [("arrow-up", "open"), ("stop", "stop"), ("arrow-down", "close")].into_iter().enumerate() {
                     let (xx, a) = (x + 10.0 + i as f32 * (bw + 5.0), act(can(d, name), name));
-                    let color = if a.is_some() { p.text } else { p.text_faint };
-                    self.put(xx, y + 72.0, bw, 38.0, Draw::Box { color: q, border: None, radius: 10.0, hot: a.as_ref().map(|_| mix(q, p.text, 0.12)) }, a);
+                    let color = ink(&a);
+                    self.put(xx, y + 72.0, bw, 38.0, Draw::Tile { color: l.key, radius: 10.0, raised: true, glow: None }, a);
                     self.icon(xx, y + 72.0, bw, 38.0, icon, 20.0, color);
                 }
                 if can(d, "level") {
@@ -445,30 +446,53 @@ impl Maker {
                 let run = if state == "cleaning" { act(can(d, "pause"), "pause").or(act(can(d, "stop"), "stop")) } else { act(can(d, "start"), "start") };
                 let icon = if state == "cleaning" { "pause" } else { "play" };
                 for (dx, icon, a) in [(w / 2.0 - 56.0, icon, run), (w / 2.0 + 10.0, "home-import-outline", act(can(d, "dock") && state != "docked", "dock"))] {
-                    let color = if a.is_some() { p.text } else { p.text_faint };
-                    self.round(x + dx, y + 84.0, 46.0, icon, 24.0, q, color, a);
+                    self.round(x + dx, y + 84.0, 46.0, icon, 24.0, l.key, ink(&a), a);
+                }
+            }
+            "climate" => {
+                self.set_point(l, id, d, x + 10.0, y + 71.0, w - 20.0, 38.0, 27.0);
+                let known: Vec<_> = d.modes.iter().filter(|m| matches!(m.id.as_str(), "cool" | "heat" | "off" | "auto")).take(4).collect();
+                let bw = (w - 16.0 - 5.0 * (known.len().max(1) - 1) as f32) / known.len().max(1) as f32;
+                for (i, m) in known.into_iter().enumerate() {
+                    let at = x + 8.0 + i as f32 * (bw + 5.0);
+                    self.key(l, at, y + 124.0, bw, 29.0, &m.name, 11.5, d.mode.as_ref() == Some(&m.id), Act::Do { device: id.into(), action: Action::Mode(m.id.clone()) });
                 }
             }
             _ => {
                 if let Some(t) = d.target {
                     let unit = if d.kind == "humidifier" { Some("%") } else { d.unit.as_deref() };
-                    let value = with_unit(&number(t), unit);
-                    self.big_stepper(p, id, x + 10.0, y + 86.0, w - 20.0, 38.0, 25.0, &value);
-                } else if let (Some(low), Some(high)) = (d.low, d.high) {
-                    let t = |v: f64| with_unit(&number(v), d.unit.as_deref());
-                    self.centered(x + 8.0, y + 86.0, w - 16.0, 38.0, &format!("{} to {}", t(low), t(high)), 18.0, 600, p.text);
+                    self.big_stepper(l, id, x + 10.0, y + 86.0, w - 20.0, 38.0, 25.0, &with_unit(&number(t), unit));
                 }
             }
         }
     }
 
-    fn big_stepper(&mut self, p: &Palette, id: &str, x: f32, y: f32, w: f32, side: f32, size: f32, value: &str) {
-        let q = Self::quiet(p);
-        for (xx, icon, up) in [(x, "minus", false), (x + w - side, "plus", true)] {
-            self.round(xx, y, side, icon, side * 0.53, q, p.text, Some(Act::Step { device: id.into(), which: Which::Target, up }));
+    /// What a thermostat is set to, between minus and plus. While it heats and cools by two temperatures it
+    /// only shows them, and when it is off, that.
+    #[allow(clippy::too_many_arguments)]
+    fn set_point(&mut self, l: &Look, id: &str, d: &Device, x: f32, y: f32, w: f32, side: f32, size: f32) {
+        let unit = d.unit.as_deref();
+        match (d.target, d.low, d.high) {
+            (Some(t), ..) => self.big_stepper(l, id, x, y, w, side, size, &with_unit(&number(t), unit)),
+            (None, Some(low), Some(high)) => {
+                let both = format!("{}–{}", number(low), with_unit(&number(high), unit));
+                self.centered(x, y - 4.0, w, side + 8.0, &both, size * 0.85, 600, l.text);
+            }
+            _ => self.centered(x, y - 4.0, w, side + 8.0, &word(d), size * 0.75, 600, l.dim),
         }
-        let size = if value.chars().count() > 5 { size * 0.62 } else { size };
-        self.centered(x + side + 2.0, y - 4.0, w - 2.0 * side - 4.0, side + 8.0, value, size, 600, p.text);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn big_stepper(&mut self, l: &Look, id: &str, x: f32, y: f32, w: f32, side: f32, size: f32, value: &str) {
+        for (xx, icon, up) in [(x, "minus", false), (x + w - side, "plus", true)] {
+            self.put(xx, y, side, side, Draw::Tile { color: l.key, radius: side / 2.0, raised: true, glow: None }, Some(Act::Step { device: id.into(), up }));
+            self.icon(xx, y, side, side, icon, side * 0.53, l.text);
+        }
+        // as large as it fits between them
+        let room = w - 2.0 * side - 6.0;
+        let fits = |size: f32| measure(value, font(size, 600, self.s)) as f32 / self.s <= room - 2.0;
+        let size = [1.0, 0.92, 0.84, 0.76, 0.68].into_iter().map(|k| size * k).find(|s| fits(*s)).unwrap_or(size * 0.6);
+        self.centered(x + side + 3.0, y - 4.0, room, side + 8.0, value, size, 600, l.text);
     }
 
     /// Everything one device can do. Returns where it ends.
@@ -481,6 +505,10 @@ impl Maker {
             return y + 70.0;
         }
         let run = |name: &'static str| Act::Do { device: id.into(), action: Action::Press(name) };
+        let hue = hues(p, id, d);
+        let l = look(p, hue, false, true);
+        // what is chosen has the color of the device here
+        let p = &in_its_color(p, l.fill);
         let on = d.on == Some(true);
         let has = |what: &str| can(d, what);
         let level = tiles::level(d).filter(|_| d.kind != "media_player" && !(d.kind == "fan" && !cards::speeds(d).is_empty()));
@@ -490,9 +518,9 @@ impl Maker {
         }
         if let Some((level, low)) = level {
             let (w, h) = (112.0, 250.0);
-            let fill = if d.kind == "light" { glow(p, d) } else { mix(p.accent, 0xffffff, if p.dark { 0.0 } else { 0.35 }) };
+            let fill = look(p, hue, true, true).back;
             self.put(mid - w / 2.0, y, w, h, Draw::Tall { level, low, back: p.card, fill, radius: 30.0 }, Some(Act::Slide { device: id.into(), level, done: true }));
-            let over = if level as f32 / 100.0 * h > 42.0 { DARK } else { p.text };
+            let over = if level as f32 / 100.0 * h > 42.0 { 0xffffff } else { p.text };
             self.icon(mid - w / 2.0, y + h - 60.0, w, 36.0, device_icon(d), 32.0, over);
             y += h + 6.0;
             let text = match d.kind.as_str() {
@@ -502,10 +530,14 @@ impl Maker {
             };
             self.centered(16.0, y, self.w - 32.0, 30.0, &text, 19.0, 600, p.text);
             y += 40.0;
+        } else if d.kind == "climate" {
+            let edge = if self.w < 340.0 { 28.0 } else { 60.0 };
+            self.set_point(&l, id, d, edge, y + 12.0, self.w - 2.0 * edge, 48.0, 36.0);
+            y += 80.0;
         } else if let Some(t) = d.target.filter(|_| d.kind != "humidifier" || on) {
             let unit = if d.kind == "humidifier" { Some("%") } else { d.unit.as_deref() };
             let edge = if self.w < 340.0 { 28.0 } else { 60.0 };
-            self.big_stepper(p, id, edge, y + 12.0, self.w - 2.0 * edge, 48.0, 36.0, &with_unit(&number(t), unit));
+            self.big_stepper(&l, id, edge, y + 12.0, self.w - 2.0 * edge, 48.0, 36.0, &with_unit(&number(t), unit));
             y += 80.0;
         }
         match d.kind.as_str() {
@@ -532,14 +564,14 @@ impl Maker {
             }
             "lock" => {
                 let locked = matches!(d.state.as_deref(), Some("locked" | "locking"));
-                self.icon(16.0, y, self.w - 32.0, 70.0, if locked { "lock" } else { "lock-open-variant" }, 56.0, if locked { p.text } else { p.warn });
+                self.icon(16.0, y, self.w - 32.0, 70.0, if locked { "lock" } else { "lock-open-variant" }, 56.0, l.icon);
                 y += 84.0;
                 let (label, act) = if locked { ("Unlock", run("unlock")) } else { ("Lock", run("lock")) };
                 self.button(p, 28.0, y, self.w - 56.0, 40.0, label, if d.state.is_some() { Face::Usual } else { Face::Off }, 10.0, act);
                 y += 50.0;
             }
             "switch" | "input_boolean" => {
-                self.icon(16.0, y, self.w - 32.0, 80.0, device_icon(d), 60.0, if on { p.accent } else { p.text_faint });
+                self.icon(16.0, y, self.w - 32.0, 80.0, device_icon(d), 60.0, if on { l.icon } else { p.text_faint });
                 y += 90.0;
             }
             _ => {

@@ -71,6 +71,47 @@
       }
     }
   },
+  "selector": {
+    "sound": {
+      "options": {
+        "default": "Windows default",
+        "message": "Message",
+        "mail": "Mail",
+        "reminder": "Reminder",
+        "none": "No sound"
+      }
+    }
+  },
+  "services": {
+    "send_notification": {
+      "name": "Send notification",
+      "description": "Shows a notification on one or more PCs. A PC that is off or not connected does not get it later. Pressed buttons and replies come back as the event windowsill_notification_action.",
+      "fields": {
+        "message": { "name": "Text", "description": "What the notification says." },
+        "title": { "name": "Title", "description": "The bold first line." },
+        "picture": { "name": "Picture", "description": "A camera or image entity, or a web address of a picture." },
+        "buttons": { "name": "Buttons", "description": "Up to five, or four together with a reply. Each has a title, and an action that the event carries when it is pressed." },
+        "reply": { "name": "Reply", "description": "Adds a field to type a reply in. This text is shown while the field is empty. The event carries the action reply and the text." },
+        "url": { "name": "Open a page", "description": "What a click on the notification opens: a web address, or a page of Home Assistant that starts with a slash, such as /lovelace/cameras." },
+        "room": { "name": "Open a room", "description": "The name of a room shared with the PC. A click on the notification opens its panel." },
+        "tag": { "name": "Tag", "description": "A name of your own. A later notification with the same tag takes the place of this one, and Clear notification takes it away." },
+        "sound": { "name": "Sound", "description": "What Windows plays." },
+        "critical": { "name": "Critical", "description": "Asks Windows 11 to show it even while Do not disturb is on. Windows lets the person at the PC decide about that." }
+      },
+      "sections": {
+        "answers": { "name": "Buttons and reply" },
+        "click": { "name": "When it is clicked" },
+        "more": { "name": "More" }
+      }
+    },
+    "clear_notification": {
+      "name": "Clear notification",
+      "description": "Takes a notification away again, on the PCs you choose.",
+      "fields": {
+        "tag": { "name": "Tag", "description": "The tag it was sent with." }
+      }
+    }
+  },
   "entity": {
     "binary_sensor": {
       "connected": { "name": "Connected" },
@@ -87,6 +128,9 @@
       "restart": { "name": "Restart" },
       "hibernate": { "name": "Hibernate" },
       "sign_out": { "name": "Sign out" }
+    },
+    "notify": {
+      "notify": { "name": "Notifications" }
     },
     "number": {
       "volume": { "name": "Volume" }

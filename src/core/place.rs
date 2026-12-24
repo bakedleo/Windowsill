@@ -34,7 +34,6 @@ impl Rect {
     }
 }
 
-
 /// Where a tray flyout of w x h goes, next to the tray icon `icon`, inside `work` (the work
 /// area of the icon's monitor), `margin` from the taskbar and screen edges.
 pub fn flyout_rect(icon: Rect, work: Rect, w: i32, h: i32, margin: i32) -> Rect {
@@ -42,13 +41,12 @@ pub fn flyout_rect(icon: Rect, work: Rect, w: i32, h: i32, margin: i32) -> Rect 
     let h = h.min(work.h - 2 * margin);
     let cx = icon.x + icon.w / 2;
     let cy = icon.y + icon.h / 2;
-    let clamp_x = |x: i32| x.clamp(work.x + margin, work.right() - margin - w);
     let clamp_y = |y: i32| y.clamp(work.y + margin, work.bottom() - margin - h);
     if icon.y >= work.bottom() - 2 || cy > work.bottom() {
         // taskbar at the bottom
-        Rect::new(clamp_x(work.right() - margin - w).min(clamp_x(cx - w / 2).max(clamp_x(cx - w + 40))), work.bottom() - margin - h, w, h)
+        Rect::new(work.right() - margin - w, work.bottom() - margin - h, w, h)
     } else if icon.bottom() <= work.y + 2 || cy < work.y {
-        Rect::new(clamp_x(cx - w / 2), work.y + margin, w, h)
+        Rect::new(work.right() - margin - w, work.y + margin, w, h)
     } else if icon.x >= work.right() - 2 || cx > work.right() {
         Rect::new(work.right() - margin - w, clamp_y(cy - h / 2), w, h)
     } else if icon.right() <= work.x + 2 || cx < work.x {
@@ -64,10 +62,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn panel_stays_beside_its_icon_and_on_the_screen() {
+    fn panel_stays_at_the_edge_and_on_the_screen() {
         let work = Rect::new(0, 0, 1920, 1032);
-        // taskbar at the bottom: centred on the icon, within the screen
-        assert_eq!(flyout_rect(Rect::new(1500, 1040, 24, 24), work, 360, 400, 12), Rect::new(1332, 620, 360, 400));
+        // taskbar at the bottom: always as far from the right edge, wherever the icon is
+        assert_eq!(flyout_rect(Rect::new(1500, 1040, 24, 24), work, 360, 400, 12), Rect::new(1548, 620, 360, 400));
         assert_eq!(flyout_rect(Rect::new(1890, 1040, 24, 24), work, 360, 400, 12).right(), 1908);
         // on the left
         assert_eq!(flyout_rect(Rect::new(10, 500, 24, 24), Rect::new(60, 0, 1860, 1080), 360, 400, 12).x, 72);

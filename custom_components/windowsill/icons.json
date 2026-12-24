@@ -1,4 +1,8 @@
 {
+  "services": {
+    "send_notification": { "service": "mdi:message-badge" },
+    "clear_notification": { "service": "mdi:message-off" }
+  },
   "entity": {
     "binary_sensor": {
       "locked": { "default": "mdi:monitor-account", "state": { "on": "mdi:monitor-lock" } },
@@ -13,6 +17,9 @@
       "restart": { "default": "mdi:restart" },
       "hibernate": { "default": "mdi:snowflake" },
       "sign_out": { "default": "mdi:logout" }
+    },
+    "notify": {
+      "notify": { "default": "mdi:message-badge" }
     },
     "number": {
       "volume": { "default": "mdi:volume-high" }

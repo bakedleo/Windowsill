@@ -14,6 +14,7 @@ mod app {
     pub mod cards;
     pub mod designer;
     pub mod gdi;
+    pub mod look;
     pub mod net;
     pub mod paint;
     pub mod panel;
@@ -26,6 +27,7 @@ mod app {
     pub mod theme;
     pub mod tiles;
     pub mod tls;
+    pub mod toast;
     pub mod tray;
     pub mod ui;
     pub mod ui_queue;
@@ -71,6 +73,8 @@ fn main() {
         match a.as_str() {
             "--after-update" => args.after_update = argv.next().and_then(|p| p.parse().ok()),
             "--autostart" => {}
+            // (Windows started it for a click on a notification)
+            "-Embedding" => {}
             "--settings" => open_settings = true,
             "--script" => script = argv.next().unwrap_or_default(),
             other => log::warn!("unknown argument {other}"),
@@ -177,6 +181,11 @@ fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::A
                     let (what, data) = arg.split_once('|').unwrap_or((&arg, "{}"));
                     let data = serde_json::from_str(data).unwrap_or_default();
                     push(Cmd::PcAsked { seq: 0, action: what.into(), data });
+                }
+                // what Windows hands back from a notification: arguments|reply
+                "toast" => {
+                    let (what, typed) = arg.split_once('|').unwrap_or((&arg, ""));
+                    push(Cmd::Toast { used: windowsill::core::notice::Used::read(what), typed: typed.into() });
                 }
                 // the buttons of the countdown: 0 cancel, 1 now
                 "countdown" => push(Cmd::Countdown(number == 1)),

@@ -15,7 +15,9 @@ pub fn startup() {
 }
 
 fn argb(c: u32, alpha: u8) -> u32 {
-    ((alpha as u32) << 24) | (c & 0xffffff)
+    // (see `appearance::clear`)
+    let alpha = alpha as u32 * (255 - (c >> 24)) / 255;
+    (alpha << 24) | (c & 0xffffff)
 }
 
 pub struct G {
@@ -60,6 +62,70 @@ impl G {
             let _ = GdipFillPath(self.g, b as *mut GpBrush, p);
             let _ = GdipDeleteBrush(b as *mut GpBrush);
             let _ = GdipDeletePath(p);
+        }
+    }
+
+    /// A rectangle with round corners, from one color at the top to another at the bottom.
+    #[allow(clippy::too_many_arguments)]
+    pub fn round_blend(&self, x: i32, y: i32, w: i32, h: i32, r: f32, top: u32, bottom: u32) {
+        unsafe {
+            let (a, b) = (PointF { X: x as f32, Y: y as f32 - 1.0 }, PointF { X: x as f32, Y: (y + h) as f32 + 1.0 });
+            let mut brush = std::ptr::null_mut();
+            let _ = GdipCreateLineBrush(&a, &b, argb(top, 255), argb(bottom, 255), WrapModeTileFlipXY, &mut brush);
+            if brush.is_null() {
+                return;
+            }
+            let p = Self::path(x as f32, y as f32, w as f32, h as f32, r);
+            let _ = GdipFillPath(self.g, brush as *mut GpBrush, p);
+            let _ = GdipDeleteBrush(brush as *mut GpBrush);
+            let _ = GdipDeletePath(p);
+        }
+    }
+
+    /// A soft edge around a rectangle with round corners: a shadow, or a glow. `blur`: how far it reaches.
+    #[allow(clippy::too_many_arguments)]
+    pub fn round_soft(&self, x: i32, y: i32, w: i32, h: i32, r: f32, color: u32, blur: f32, strength: f32) {
+        // rectangles on top of each other, the largest first: each adds what is still missing there
+        let reach = blur.ceil() as i32;
+        let mut so_far = 0.0f32;
+        for out in (0..=reach).rev() {
+            // (close to the edge of a blurred rectangle: half at the edge, nothing at `blur`)
+            let near = 1.0 - out as f32 / blur.max(1.0);
+            let want = strength * 0.5 * (near.max(0.0)).powi(2) * (3.0 - 2.0 * near.max(0.0)).min(2.0);
+            let add = ((want.min(strength * 0.5) - so_far) / (1.0 - so_far) * 255.0).round().max(0.0);
+            if add >= 1.0 {
+                self.round_rect(x - out, y - out, w + 2 * out, h + 2 * out, r + out as f32, color, add as u8);
+                so_far += (1.0 - so_far) * add / 255.0;
+            }
+        }
+    }
+
+    /// Light that is `strength` strong in the middle and gone at `r`.
+    pub fn light(&self, cx: f32, cy: f32, r: f32, color: u32, strength: f32) {
+        unsafe {
+            let mut p = std::ptr::null_mut();
+            let _ = GdipCreatePath(FillModeAlternate, &mut p);
+            let _ = GdipAddPathEllipse(p, cx - r, cy - r, 2.0 * r, 2.0 * r);
+            let mut brush = std::ptr::null_mut();
+            let _ = GdipCreatePathGradientFromPath(p, &mut brush);
+            if !brush.is_null() {
+                let _ = GdipSetPathGradientCenterColor(brush, argb(color, (strength * 255.0).round() as u8));
+                let (edge, mut n) = ([argb(color, 0)], 1);
+                let _ = GdipSetPathGradientSurroundColorsWithCount(brush, edge.as_ptr(), &mut n);
+                let _ = GdipFillPath(self.g, brush as *mut GpBrush, p);
+                let _ = GdipDeleteBrush(brush as *mut GpBrush);
+            }
+            let _ = GdipDeletePath(p);
+        }
+    }
+
+    /// Only draws inside of this, or everywhere again.
+    pub fn only(&self, part: Option<(i32, i32, i32, i32)>) {
+        unsafe {
+            let _ = match part {
+                Some((x, y, w, h)) => GdipSetClipRectI(self.g, x, y, w, h, CombineModeReplace),
+                None => GdipResetClip(self.g),
+            };
         }
     }
 

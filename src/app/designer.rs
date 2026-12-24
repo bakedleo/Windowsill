@@ -363,7 +363,7 @@ impl App {
     fn picture(&self, w: &SettingsWindow, t: &TileView) -> Image {
         use slint::ComponentHandle;
         let scale = (w.get_d_zoom() * w.window().scale_factor()).clamp(0.2, 4.0);
-        let (pal, online) = (theme::palette(), self.is_online());
+        let (pal, online) = (crate::app::look::popup(&theme::palette()), self.is_online());
         let mut drawn = self.design.drawn.borrow_mut();
         // (where it stands does not change how it looks)
         let t = TileView { at: (0, 0), ..t.clone() };

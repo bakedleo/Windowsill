@@ -32,6 +32,8 @@ pub enum UiAct {
     /// Another page of Settings, or a search: what is on it has to be made.
     Refill,
     Design(crate::app::designer::Do),
+    /// Whether Home Assistant may send notifications.
+    SetNotify(bool),
     /// Which device, and the place in its list of choices.
     Watch(String, i32),
 }
@@ -215,6 +217,7 @@ impl App {
         self.fill_appearance();
         self.restyle();
         shortcuts::sync(theme::icon());
+        crate::app::toast::sync_icon();
     }
 
     /// The parts that change by themselves: the connection and the rooms.
@@ -242,7 +245,10 @@ impl App {
         }
         match w.get_page() {
             PAGE_POPUP => self.fill_designer(w),
-            PAGE_NOTIFICATIONS => self.fill_watched(w),
+            PAGE_NOTIFICATIONS => {
+                w.set_notify(self.settings.pc.notify);
+                self.fill_watched(w)
+            }
             _ => {}
         }
     }
@@ -364,6 +370,11 @@ impl App {
             UiAct::OpenLogFolder => sys::open_url(&sys::data_dir().to_string_lossy()),
             UiAct::Refill => self.refresh_settings(),
             UiAct::Design(d) => self.on_design(&w, d),
+            UiAct::SetNotify(on) => {
+                self.settings.pc.notify = on;
+                self.save();
+                self.tell_pc();
+            }
             UiAct::Watch(id, i) => self.set_watched(&id, i),
         }
     }
@@ -509,6 +520,7 @@ fn wire(w: &SettingsWindow) {
     w.on_install_update(|| q(UiAct::InstallUpdate));
     w.on_page_changed(|| q(UiAct::Refill));
     w.on_watch_filtered(|| q(UiAct::Refill));
+    w.on_set_notify(|on| q(UiAct::SetNotify(on)));
     w.on_set_watch(|id, i| q(UiAct::Watch(id.into(), i)));
     w.on_open_log_folder(|| q(UiAct::OpenLogFolder));
     w.window().on_close_requested(|| slint::CloseRequestResponse::HideWindow);

@@ -190,6 +190,8 @@ export component SettingsWindow inherits Window {
     in property <string> watch-nothing;
     callback watch-filtered();
     callback set-watch(string, int);
+    in-out property <bool> notify;
+    callback set-notify(bool);
 
     // this PC
     in-out property <bool> autostart;
@@ -429,6 +431,15 @@ export component SettingsWindow inherits Window {
                     alignment: start;
                     PageTitle { text: "Notifications"; }
                     Rectangle { height: 8px; }
+                    SettingCard {
+                        icon: "\u{E8BD}";
+                        title: "Notifications from Home Assistant";
+                        description: "Shows what your automations send to this PC. The last 30 stay in the popup, under the bell";
+                        control-width: 120px;
+                        Switch { checked <=> root.notify; accessible-label: "Notifications from Home Assistant"; toggled => { root.set-notify(self.checked); } }
+                    }
+                    Rectangle { height: 10px; }
+                    SectionTitle { text: "When a device changes"; }
                     Hint { text: "Windows tells you when a device you choose here changes, while this PC is connected. What you change from this PC yourself is not reported. Click a notification to open the device."; }
                     Rectangle { height: 4px; }
                     if root.watch-nothing == "" || root.watch-filter != "": LineEdit { text <=> root.watch-filter; placeholder-text: "Search"; edited => { root.watch-filtered(); } }

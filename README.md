@@ -30,7 +30,8 @@ the devices under *Settings > Notifications*; none is chosen to begin with.
 
 It does lights, fans, switches, thermostats, humidifiers, media players, covers, valves, locks, vacuums,
 scenes, scripts, buttons, lists, numbers, on/off helpers and sensors. Fifteen icons, each with a color
-scheme of its own, are under *Settings > Appearance*.
+scheme of its own, are under *Settings > Appearance*. A thermostat has one set temperature between − and +, with
+Cool, Heat and Off below it.
 
 The PC is a device in Home Assistant too, for automations: whether it is locked, idle or full screen, who is
 signed in, whether the monitors are on, its load, free space, battery and volume. Home Assistant can lock it, shut it
@@ -38,7 +39,7 @@ down or put it to sleep, turn the monitors on and off, and set the volume. Befor
 hibernation or sign-out the PC counts down a minute, and whoever sits there can cancel. Each of these can be
 turned off under *Settings > This PC*; hibernating, restarting and signing out are off to begin with.
 
-This is an early version. Notifications that Home Assistant itself sends come next.
+Automations can send notifications to a PC: see [below](#notifications).
 
 ## Set up
 
@@ -50,6 +51,49 @@ This is an early version. Notifications that Home Assistant itself sends come ne
    It installs for your Windows account and needs no administrator.
 3. On the Windowsill page in Home Assistant, choose **Add PC**. Enter the code it shows in the app.
 4. Choose **Share a room**: an area, the devices to share from it, and which PCs get it.
+
+## Notifications
+
+The action **Windowsill: Send notification** shows a Windows notification on one or more PCs, with a picture, buttons
+and a field for a reply if you like:
+
+```yaml
+action: windowsill.send_notification
+target:
+  entity_id: notify.study_notifications
+data:
+  title: Garage door is still open
+  message: It has been open for 20 minutes.
+  picture: camera.driveway          # or an image entity, or a web address
+  buttons:
+    - { action: close_garage, title: Close it }
+    - { action: ask_later, title: Ask again in 30 min }
+  reply: Type a reply               # adds a field to type in, with this text while it is empty
+  room: Garage                      # what a click opens: a room, or a page with url:
+  tag: garage                       # a later one with this tag takes the place of this one
+  sound: reminder                   # default, message, mail, reminder or none
+  critical: true                    # asks Windows 11 to show it during Do not disturb, too
+```
+
+Only `message` is needed. A pressed button or a reply comes back as an event:
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: windowsill_notification_action
+    event_data: { action: close_garage }
+actions:
+  - action: cover.close_cover
+    target: { entity_id: cover.garage }
+```
+
+For a reply, `action` is `reply` and `reply` the text. The event also has the `tag`, the name of the PC as `pc`, and its
+`device_id`. Each notification can be answered once, and not any more after Home Assistant has restarted.
+
+**Windowsill: Clear notification** takes the one with a `tag` away again. For plain text, `notify.send_message` works too.
+
+A PC that is off or not connected does not get a notification later. The last 30 are in the popup, under the bell.
+*Settings > Notifications* in the app turns all of it off.
 
 ## What a PC can and cannot do
 

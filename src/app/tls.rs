@@ -104,9 +104,5 @@ pub fn pinned_config(state: Arc<Mutex<PinState>>) -> Arc<ClientConfig> {
 
 /// Normal web TLS (for the update server).
 pub fn web_config() -> ClientConfig {
-    ClientConfig::builder_with_provider(provider())
-        .with_safe_default_protocol_versions()
-        .expect("tls versions")
-        .with_root_certificates(roots())
-        .with_no_client_auth()
+    ClientConfig::builder_with_provider(provider()).with_safe_default_protocol_versions().expect("tls versions").with_root_certificates(roots()).with_no_client_auth()
 }

@@ -5,20 +5,26 @@
 use crate::app::sys::{data_dir, exe_dir, wide};
 use crate::app::ui_queue::{post, Cmd};
 use anyhow::{anyhow, bail, Context, Result};
-use windowsill::core::update::{self, parse_version, Release, RELEASES_API, RELEASE_PUBLIC_KEY, ZIP_NAME};
 use semver::Version;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::*;
+use windowsill::core::update::{self, parse_version, Release, RELEASES_API, RELEASE_PUBLIC_KEY, ZIP_NAME};
 
 #[derive(Debug, Clone)]
 pub enum UpdateMsg {
     UpToDate,
-    Available { version: String, notes: String },
+    Available {
+        version: String,
+        notes: String,
+    },
     /// Downloaded, verified and staged; can be installed.
-    Ready { version: String, notes: String },
+    Ready {
+        version: String,
+        notes: String,
+    },
     Failed(String),
 }
 
@@ -158,7 +164,13 @@ pub fn cleanup_old() {
 /// `staged`: the one just downloaded, which stays, and only it.
 pub fn tidy(bad: Vec<String>, staged: Option<String>) {
     std::thread::spawn(move || {
-        let kept: Vec<String> = std::fs::read_dir(data_dir().join("update")).into_iter().flatten().flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        let kept: Vec<String> = std::fs::read_dir(data_dir().join("update"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().is_dir())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
         let gone = match &staged {
             Some(s) => kept.into_iter().filter(|k| k != s && parse_version(k).is_some()).collect(),
             None => update::done_with(&current(), &kept, &bad),
@@ -263,4 +275,3 @@ pub fn signal_started(old_pid: u32) {
         }
     }
 }
-

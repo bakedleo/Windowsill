@@ -3,13 +3,13 @@
 //! a settings change or when Windows says its theme changed.
 
 use crate::app::sys::{reg_dword, wide};
-use windowsill::core::appearance::{self, Appearance};
-pub use windowsill::core::appearance::Palette;
 use std::cell::RefCell;
-use windowsill::core::icon::{icon_style, IconStyle};
 use windows::core::{PCSTR, PCWSTR};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+pub use windowsill::core::appearance::Palette;
+use windowsill::core::appearance::{self, Appearance};
+use windowsill::core::icon::{icon_style, IconStyle};
 
 const PERSONALIZE: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 

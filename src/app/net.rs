@@ -16,10 +16,16 @@ use windowsill::core::protocol::{self, FromHome, PairRefused, PairRequest, Paire
 
 #[derive(Debug)]
 pub enum NetMsg {
-    Online { home: String },
+    Online {
+        home: String,
+    },
     Message(FromHome),
     /// The cover asked for; None when it cannot be read.
-    Picture { id: String, picture: String, art: Option<Arc<Art>> },
+    Picture {
+        id: String,
+        picture: String,
+        art: Option<Arc<Art>>,
+    },
     /// Not connected, and why. It is tried again by itself.
     Offline(String),
     /// Home Assistant does not take this PC (any more). Not tried again.
@@ -72,7 +78,10 @@ enum End {
     Dropped,
     Unpaired,
     /// Try again after a while.
-    Failed { why: String, wait: Option<Duration> },
+    Failed {
+        why: String,
+        wait: Option<Duration>,
+    },
 }
 
 fn failed(why: impl Into<String>) -> End {

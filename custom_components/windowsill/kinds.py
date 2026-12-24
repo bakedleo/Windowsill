@@ -265,6 +265,7 @@ def _describe_climate(hass: HomeAssistant, state: State) -> dict[str, Any]:
             min=attrs.get("min_temp"),
             max=attrs.get("max_temp"),
             step=attrs.get("target_temp_step"),
+            action=str(action) if action else None,
         ),
         **_modes(hass, state, "hvac_modes", state.state, None),
     }

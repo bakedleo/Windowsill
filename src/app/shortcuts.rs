@@ -2,12 +2,12 @@
 //! Windows' list of apps on the icon the user picked. The exe's own icon cannot change.
 
 use crate::app::sys;
-use windowsill::core::icon::{ico_file, render_icon, IconStyle, ICO_SIZES};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use windows::core::{Interface, GUID, HSTRING, PCWSTR};
 use windows::Win32::System::Com::*;
 use windows::Win32::UI::Shell::*;
+use windowsill::core::icon::{ico_file, render_icon, IconStyle, ICO_SIZES};
 
 static LATEST: AtomicU32 = AtomicU32::new(0);
 static BUSY: std::sync::Mutex<()> = std::sync::Mutex::new(());

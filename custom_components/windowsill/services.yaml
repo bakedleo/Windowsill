@@ -1,0 +1,89 @@
+send_notification:
+  target:
+    entity:
+      - integration: windowsill
+        domain: notify
+  fields:
+    message:
+      required: true
+      example: It has been open for 20 minutes.
+      selector:
+        text:
+          multiline: true
+    title:
+      example: Garage door is still open
+      selector:
+        text:
+    picture:
+      example: camera.driveway
+      selector:
+        text:
+    answers:
+      collapsed: true
+      fields:
+        buttons:
+          example: '[{"action": "close_garage", "title": "Close it"}]'
+          selector:
+            object:
+              multiple: true
+              label_field: title
+              description_field: action
+              fields:
+                title:
+                  label: Title
+                  required: true
+                  selector:
+                    text:
+                action:
+                  label: Action
+                  required: true
+                  selector:
+                    text:
+        reply:
+          example: Type a reply
+          selector:
+            text:
+    click:
+      collapsed: true
+      fields:
+        url:
+          example: /lovelace/cameras
+          selector:
+            text:
+        room:
+          example: Office
+          selector:
+            text:
+    more:
+      collapsed: true
+      fields:
+        tag:
+          example: garage
+          selector:
+            text:
+        sound:
+          default: default
+          selector:
+            select:
+              translation_key: sound
+              options:
+                - default
+                - message
+                - mail
+                - reminder
+                - none
+        critical:
+          default: false
+          selector:
+            boolean:
+clear_notification:
+  target:
+    entity:
+      - integration: windowsill
+        domain: notify
+  fields:
+    tag:
+      required: true
+      example: garage
+      selector:
+        text:

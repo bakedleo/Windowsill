@@ -1,19 +1,23 @@
 """Keeps the connected PCs in step with Home Assistant."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from types import MappingProxyType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .const import CONF_KEY_HASH, CONF_PC_ID, DOMAIN, SUBENTRY_PC
+from .notifications import EVENT_ACTION, MAX_REPLY, Sent
 from .pairing import Pairing, PairingCode, PairResult, hash_key, key_matches, new_key
 
 if TYPE_CHECKING:
     from .connection import Connection
     from .pc import Report
+
+# Notifications of a PC that may still be answered
+MAX_SENT = 100
 
 type WindowsillConfigEntry = ConfigEntry[Hub]
 
@@ -29,6 +33,7 @@ class Hub:
         self.pairing = Pairing(hass)
         self.connections: dict[str, Connection] = {}
         self._listeners: list[Callable[[], None]] = []
+        self._sent: dict[str, dict[str, Sent]] = {}
 
     @callback
     def start(self) -> None:
@@ -117,6 +122,39 @@ class Hub:
         return lambda: self._listeners.remove(listener)
 
     @callback
+    def remember(self, pc: str, notification: str, sent: Sent) -> None:
+        """Note what a PC may answer to a notification."""
+        if not sent.actions and not sent.reply:
+            return
+        waiting = self._sent.setdefault(pc, {})
+        waiting[notification] = sent
+        while len(waiting) > MAX_SENT:
+            del waiting[next(iter(waiting))]
+
+    @callback
+    def notification_answered(self, pc: str, message: Mapping[str, Any]) -> bool:
+        """Pass on a pressed button or a reply. Only what was offered to this PC counts, and once."""
+        waiting = self._sent.get(pc, {})
+        notification, action, reply = (message.get(key) for key in ("id", "action", "reply"))
+        sent = waiting.get(notification) if isinstance(notification, str) else None
+        subentry = self.entry.subentries.get(pc)
+        if sent is None or subentry is None or not sent.allows(action, reply):
+            return False
+        del waiting[notification]
+        device = dr.async_get(self.hass).async_get_device_by_identifier(
+            (DOMAIN, subentry.data[CONF_PC_ID]), self.entry.entry_id
+        )
+        data = {
+            "action": action,
+            "reply": None if reply is None else reply[:MAX_REPLY],
+            "tag": sent.tag,
+            "pc": subentry.title,
+            "device_id": device.id if device else None,
+        }
+        self.hass.bus.async_fire(EVENT_ACTION, data)
+        return True
+
+    @callback
     def _tell(self) -> None:
         for listener in list(self._listeners):
             listener()
@@ -125,6 +163,7 @@ class Hub:
         for pc, connection in list(self.connections.items()):
             if pc not in self.entry.subentries:
                 connection.close("removed")
+                self._sent.pop(pc, None)
             else:
                 connection.refresh()
         registry = dr.async_get(self.hass)

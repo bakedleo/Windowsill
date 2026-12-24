@@ -135,6 +135,27 @@ class Home:
             assert answer["success"], answer
             return answer["result"]
 
+    @contextlib.asynccontextmanager
+    async def events(self, event_type: str):
+        """A list that fills with the data of these events."""
+        got: list[dict] = []
+        async with self.http.ws_connect(URL + "/api/websocket") as ws:
+            await ws.receive_json()
+            await ws.send_json({"type": "auth", "access_token": self._headers["Authorization"][7:]})
+            await ws.receive_json()
+            await ws.send_json({"id": 1, "type": "subscribe_events", "event_type": event_type})
+            assert (await ws.receive_json())["success"]
+
+            async def listen() -> None:
+                while True:
+                    got.append((await ws.receive_json())["event"]["data"])
+
+            listening = asyncio.create_task(listen())
+            try:
+                yield got
+            finally:
+                listening.cancel()
+
     # ---------------------------------------------------------------- Windowsill's dialogs
 
     async def add_windowsill(self) -> str:

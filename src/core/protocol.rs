@@ -119,6 +119,8 @@ pub struct Device {
     pub step: Option<f64>,
     pub modes: Vec<Mode>,
     pub mode: Option<String>,
+    /// What a thermostat is doing at the moment, such as "heating" or "idle".
+    pub action: Option<String>,
     pub muted: Option<bool>,
     /// What plays.
     pub title: Option<String>,
@@ -167,8 +169,6 @@ pub enum Action {
     Mode(String),
     /// A temperature, a humidity, a number.
     Target(f64),
-    /// Heat to the first, cool to the second.
-    Range(f64, f64),
     Mute(bool),
     /// What needs nothing else said: "open", "lock", "next", "run", ...
     Press(&'static str),
@@ -184,7 +184,6 @@ pub fn command(seq: u64, id: &str, action: &Action) -> String {
         Action::Level(p) => ("set_level", json!({"level": (*p).min(100)})),
         Action::Mode(m) => ("set_mode", json!({"mode": m})),
         Action::Target(t) => ("set_target", json!({"target": t})),
-        Action::Range(low, high) => ("set_target", json!({"low": low, "high": high})),
         Action::Mute(on) => ("mute", json!({"on": on})),
         Action::Press(name) => (*name, json!({})),
     };
@@ -220,8 +219,10 @@ mod tests {
 
     #[test]
     fn messages_are_read() {
-        let m = read(r##"{"type":"rooms","rooms":[{"id":"r","name":"Office","icon":null,"devices":["a"]}],
-            "devices":{"a":{"kind":"light","name":"Desk","available":true,"on":true,"can_dim":true,"brightness":40,"color":"#ffb454","new_thing":[1]}}}"##);
+        let m = read(
+            r##"{"type":"rooms","rooms":[{"id":"r","name":"Office","icon":null,"devices":["a"]}],
+            "devices":{"a":{"kind":"light","name":"Desk","available":true,"on":true,"can_dim":true,"brightness":40,"color":"#ffb454","new_thing":[1]}}}"##,
+        );
         let Some(FromHome::Rooms { rooms, devices }) = m else { panic!("{m:?}") };
         assert_eq!((rooms[0].name.as_str(), devices["a"].brightness, devices["a"].on), ("Office", Some(40), Some(true)));
         assert_eq!(read(r#"{"type":"bye","reason":"removed"}"#), Some(FromHome::Bye { reason: "removed".into() }));
@@ -234,7 +235,6 @@ mod tests {
     fn commands_are_what_the_integration_knows() {
         let say = |a: Action| serde_json::from_str::<Value>(&command(7, "x", &a)).unwrap();
         assert_eq!(say(Action::Press("unlock")), json!({"type": "command", "seq": 7, "id": "x", "action": "unlock", "data": {}}));
-        assert_eq!(say(Action::Range(19.5, 23.0))["data"], json!({"low": 19.5, "high": 23.0}));
         assert_eq!(say(Action::Color(0x00b7d6))["data"], json!({"color": "#00b7d6"}));
     }
 

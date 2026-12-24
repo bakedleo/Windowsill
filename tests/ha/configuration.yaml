@@ -42,6 +42,7 @@ script:
     sequence:
       - { action: input_boolean.turn_on, target: { entity_id: input_boolean.script_ran } }
 climate:
+  - platform: test_player
   - platform: generic_thermostat
     name: Thermostat
     unique_id: thermostat
@@ -128,6 +129,13 @@ template:
         state: "{{ 'locked' if is_state('input_boolean.front_locked', 'on') else 'unlocked' }}"
         lock: { action: input_boolean.turn_on, target: { entity_id: input_boolean.front_locked } }
         unlock: { action: input_boolean.turn_off, target: { entity_id: input_boolean.front_locked } }
+    image:
+      - name: Doorstep
+        unique_id: doorstep
+        url: http://127.0.0.1:18199/doorstep.png
+      - name: Nowhere
+        unique_id: nowhere
+        url: http://127.0.0.1:18199/nowhere.png
     sensor:
       - name: Room Temperature
         unique_id: room_temperature

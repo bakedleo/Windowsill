@@ -233,6 +233,18 @@ class Connection:
                     self._hub.reported(self)
             elif message.get("type") == "pc_result":
                 self._answered(message)
+            elif message.get("type") == "notification_answer":
+                self._notification_answer(message)
+
+    @callback
+    def _notification_answer(self, message: dict[str, Any]) -> None:
+        seq = message.get("seq")
+        if type(seq) is not int or self._closing is not None:
+            return
+        if self._hub.notification_answered(self.pc, message):
+            self._reply(seq)
+        else:
+            self._reply(seq, "refused", "Home Assistant no longer knows this notification")
 
     @callback
     def _start(self, message: dict[str, Any]) -> None:

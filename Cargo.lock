@@ -6081,7 +6081,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
 name = "windowsill"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -6107,6 +6107,7 @@ dependencies = [
  "tokio-tungstenite",
  "webpki-roots 0.26.11",
  "windows 0.58.0",
+ "windows-core 0.58.0",
  "zip",
 ]
 
