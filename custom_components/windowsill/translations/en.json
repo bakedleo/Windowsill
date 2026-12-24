@@ -1,0 +1,79 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add Windowsill",
+        "description": "Windowsill shows rooms from Home Assistant in the notification area of your Windows PCs. After this, add a PC and then share a room with it. A PC only ever sees the rooms and devices you share with it."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Windowsill is already added. Use Add PC and Share a room on its page."
+    }
+  },
+  "config_subentries": {
+    "pc": {
+      "initiate_flow": {
+        "user": "Add PC",
+        "reconfigure": "Rename PC"
+      },
+      "entry_type": "PC",
+      "step": {
+        "reconfigure": {
+          "title": "Rename PC",
+          "data": { "name": "Name" }
+        }
+      },
+      "progress": {
+        "wait_for_pc": "Open Windowsill on the PC and enter this code.\n\n# {code}\n\nIt works once and expires in 10 minutes. Waiting for the PC."
+      },
+      "abort": {
+        "pc_added": "{pc} is connected. Next, use Share a room to choose what it shows.",
+        "code_expired": "The code has expired. Use Add PC again for a new one.",
+        "too_many_attempts": "A wrong code was entered too often, so the code was cancelled. Use Add PC again for a new one.",
+        "code_replaced": "A newer code was made in another window. This one no longer works.",
+        "code_cancelled": "The code was cancelled.",
+        "not_loaded": "Windowsill is not running. Check the Home Assistant log.",
+        "reconfigure_successful": "The PC was renamed."
+      }
+    },
+    "room": {
+      "initiate_flow": {
+        "user": "Share a room",
+        "reconfigure": "Change room"
+      },
+      "entry_type": "Room",
+      "step": {
+        "user": {
+          "title": "Share a room",
+          "description": "Choose the area to start from, or leave it empty and pick every device yourself.",
+          "data": { "area": "Area" }
+        },
+        "room": {
+          "title": "Share a room",
+          "description": "Only what you tick here is shared. Devices you add to the area later are not shared until you tick them too.",
+          "data": {
+            "name": "Name",
+            "icon": "Icon",
+            "devices": "Devices to share",
+            "more_devices": "Devices from other places",
+            "pcs": "Show this room on",
+            "position": "Position in the list"
+          }
+        }
+      },
+      "error": {
+        "no_name": "Give the room a name.",
+        "no_devices": "Choose at least one device."
+      },
+      "abort": {
+        "no_pcs": "Add a PC first. Then you can choose which rooms it shows.",
+        "reconfigure_successful": "The room was changed."
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "connected": { "name": "Connected" }
+    }
+  }
+}

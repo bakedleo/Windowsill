@@ -1,0 +1,242 @@
+"""The private connection between Home Assistant and one PC."""
+
+import asyncio
+from collections.abc import Callable
+import contextlib
+from typing import Any
+
+from aiohttp import WSMsgType, web
+from homeassistant.const import ATTR_ENTITY_ID, STATE_ON
+from homeassistant.core import (
+    Context,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    callback,
+)
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.event import async_track_state_change_event
+
+from .const import LOGGER
+from .hub import Hub
+from .kinds import KINDS, BadCommand, describe, service_call
+from .sharing import SharedDevice, SharedRoom, device_name, rooms_for
+
+SEND_TIMEOUT = 15
+MAX_RUNNING_COMMANDS = 20
+
+
+class Connection:
+    """One connected PC. It sees the devices shared with it and nothing else."""
+
+    def __init__(self, hub: Hub, pc: str, name: str, ws: web.WebSocketResponse) -> None:
+        """Take over a socket whose PC has shown its key."""
+        self._hub = hub
+        self._hass: HomeAssistant = hub.hass
+        self.pc = pc
+        self._name = name
+        self._ws = ws
+        self._rooms: list[SharedRoom] = []
+        self._devices: dict[str, SharedDevice] = {}
+        self._by_entity: dict[str, str] = {}
+        self._untrack: Callable[[], None] | None = None
+        # What still has to be sent. A device that changes ten times before it is sent goes out once.
+        self._rooms_due = True
+        self._devices_due: dict[str, None] = {}
+        self._replies: list[dict[str, Any]] = []
+        self._wake = asyncio.Event()
+        self._closing: str | None = None
+        self._commands: set[asyncio.Task[None]] = set()
+
+    async def run(self) -> None:
+        """Serve the PC until either side ends the connection."""
+        self._share()
+        self._hub.connected(self)
+        LOGGER.debug("%s connected", self._name)
+        reader = self._hass.async_create_background_task(self._read(), f"windowsill read {self._name}")
+        try:
+            await self._write(reader)
+        finally:
+            reader.cancel()
+            for task in list(self._commands):
+                task.cancel()
+            if self._untrack:
+                self._untrack()
+            self._hub.disconnected(self)
+            with contextlib.suppress(TimeoutError, ConnectionError):
+                async with asyncio.timeout(5):
+                    await self._ws.close()
+            LOGGER.debug("%s disconnected", self._name)
+
+    @callback
+    def close(self, reason: str) -> None:
+        """End the connection. From here on, nothing the PC asks for is done."""
+        self._closing = self._closing or reason
+        self._devices = {}
+        self._rooms = []
+        self._wake.set()
+
+    @callback
+    def refresh(self) -> None:
+        """Look again at what is shared with this PC."""
+        if self._closing is None:
+            self._share()
+
+    @callback
+    def _share(self) -> None:
+        rooms = rooms_for(self._hass, self._hub.entry, self.pc)
+        devices = {d.ref: d for room in rooms for d in room.devices}
+        entities = {d.entity_id: ref for ref, d in devices.items()}
+        if entities != self._by_entity:
+            if self._untrack:
+                self._untrack()
+            self._untrack = (
+                async_track_state_change_event(self._hass, list(entities), self._state_changed)
+                if entities
+                else None
+            )
+        if rooms != self._rooms:
+            self._rooms_due = True
+        else:
+            # a name may be new
+            self._devices_due.update(dict.fromkeys(devices))
+        self._rooms, self._devices, self._by_entity = rooms, devices, entities
+        self._wake.set()
+
+    @callback
+    def _state_changed(self, event: Event[EventStateChangedData]) -> None:
+        if ref := self._by_entity.get(event.data["entity_id"]):
+            self._devices_due[ref] = None
+            self._wake.set()
+
+    def _describe(self, device: SharedDevice) -> dict[str, Any]:
+        return describe(
+            device.kind,
+            device_name(self._hass, device.entity_id),
+            self._hass.states.get(device.entity_id),
+        )
+
+    def _next_messages(self, sent: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        """Take what is due. `sent`: what the PC knows already."""
+        out, self._replies = self._replies, []
+        if self._rooms_due:
+            sent.clear()
+            sent.update({ref: self._describe(d) for ref, d in self._devices.items()})
+            out.append(
+                {
+                    "type": "rooms",
+                    "rooms": [
+                        {
+                            "id": r.room_id,
+                            "name": r.name,
+                            "icon": r.icon,
+                            "devices": [d.ref for d in r.devices],
+                        }
+                        for r in self._rooms
+                    ],
+                    "devices": dict(sent),
+                }
+            )
+        else:
+            for ref in self._devices_due:
+                if (device := self._devices.get(ref)) is None:
+                    continue
+                now = self._describe(device)
+                if sent.get(ref) != now:
+                    sent[ref] = now
+                    out.append({"type": "state", "id": ref, "device": now})
+        self._rooms_due = False
+        self._devices_due = {}
+        return out
+
+    async def _write(self, reader: asyncio.Task[None]) -> None:
+        sent: dict[str, dict[str, Any]] = {}
+        reader.add_done_callback(lambda _: self._wake.set())
+        while not reader.done():
+            self._wake.clear()
+            closing = self._closing
+            messages = [{"type": "bye", "reason": closing}] if closing else self._next_messages(sent)
+            try:
+                async with asyncio.timeout(SEND_TIMEOUT):
+                    for message in messages:
+                        await self._ws.send_json(message)
+            except TimeoutError, ConnectionError:
+                return
+            if closing:
+                return
+            await self._wake.wait()
+
+    async def _read(self) -> None:
+        async for msg in self._ws:
+            if msg.type is not WSMsgType.TEXT:
+                return
+            try:
+                message = msg.json()
+            except ValueError:
+                return
+            if not isinstance(message, dict):
+                return
+            # an unknown message is from a newer app: not for us
+            if message.get("type") == "command":
+                self._start(message)
+
+    @callback
+    def _start(self, message: dict[str, Any]) -> None:
+        seq = message.get("seq")
+        if type(seq) is not int:
+            return
+        if len(self._commands) >= MAX_RUNNING_COMMANDS:
+            self._reply(seq, "busy", "Home Assistant is still busy with earlier requests")
+            return
+        task = self._hass.async_create_background_task(
+            self._command(seq, message), f"windowsill command {self._name}"
+        )
+        self._commands.add(task)
+        task.add_done_callback(self._commands.discard)
+
+    @callback
+    def _reply(self, seq: int, error: str | None = None, text: str = "") -> None:
+        reply: dict[str, Any] = {"type": "result", "seq": seq, "ok": error is None}
+        if error:
+            reply |= {"error": error, "message": text}
+        self._replies.append(reply)
+        self._wake.set()
+
+    async def _command(self, seq: int, message: dict[str, Any]) -> None:
+        try:
+            calls = self._calls(message)
+        except BadCommand as err:
+            LOGGER.warning("Refused a request from %s: %s", self._name, err)
+            self._reply(seq, "refused", str(err))
+            return
+        context = Context()
+        try:
+            for domain, service, data in calls:
+                await self._hass.services.async_call(domain, service, data, blocking=True, context=context)
+        except HomeAssistantError as err:
+            self._reply(seq, "failed", str(err) or "the device did not answer")
+        except Exception:  # noqa: BLE001 - any integration's code runs here
+            LOGGER.exception("A request from %s failed", self._name)
+            self._reply(seq, "failed", "the device did not answer")
+        else:
+            self._reply(seq)
+
+    def _calls(self, message: dict[str, Any]) -> list[tuple[str, str, dict[str, Any]]]:
+        """Return the service calls for a request, all of them on shared devices."""
+        action = message.get("action")
+        if action == "all_off":
+            room = next((r for r in self._rooms if r.room_id == message.get("room")), None)
+            if room is None:
+                raise BadCommand("no such room")
+            by_kind: dict[str, list[str]] = {}
+            for d in room.devices:
+                state = self._hass.states.get(d.entity_id)
+                if KINDS[d.kind].turns_off and state and state.state == STATE_ON:
+                    by_kind.setdefault(d.kind, []).append(d.entity_id)
+            return [(kind, "turn_off", {ATTR_ENTITY_ID: ids}) for kind, ids in by_kind.items()]
+        ref = message.get("id")
+        device = self._devices.get(ref) if isinstance(ref, str) else None
+        if device is None:
+            raise BadCommand("no such device")
+        service, data = service_call(device.kind, action, message.get("data", {}))
+        return [(device.kind, service, {**data, ATTR_ENTITY_ID: device.entity_id})]

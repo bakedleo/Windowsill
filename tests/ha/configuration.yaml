@@ -1,0 +1,56 @@
+# A throwaway home for the tests: every device is made of helpers.
+http:
+  server_host: 127.0.0.1
+  server_port: 18123
+logger:
+  default: warning
+  logs:
+    custom_components.windowsill: debug
+input_boolean:
+  desk_power:
+  heater_power:
+  plain_power:
+  guest_mode:
+    name: Guest mode
+  secret:
+    name: Secret switch
+input_number:
+  desk_level: { min: 0, max: 255, initial: 128 }
+  desk_kelvin: { min: 2000, max: 6500, initial: 3000 }
+input_text:
+  desk_hs: { initial: "30,60" }
+template:
+  - light:
+      - name: Desk Light
+        unique_id: desk_light
+        state: "{{ is_state('input_boolean.desk_power', 'on') }}"
+        level: "{{ states('input_number.desk_level') | int }}"
+        temperature_kelvin: "{{ states('input_number.desk_kelvin') | int }}"
+        hs: "{{ states('input_text.desk_hs').split(',') | map('float') | list }}"
+        turn_on: { action: input_boolean.turn_on, target: { entity_id: input_boolean.desk_power } }
+        turn_off: { action: input_boolean.turn_off, target: { entity_id: input_boolean.desk_power } }
+        set_level:
+          - { action: input_boolean.turn_on, target: { entity_id: input_boolean.desk_power } }
+          - { action: input_number.set_value, target: { entity_id: input_number.desk_level }, data: { value: "{{ brightness }}" } }
+        set_hs:
+          - { action: input_boolean.turn_on, target: { entity_id: input_boolean.desk_power } }
+          - { action: input_text.set_value, target: { entity_id: input_text.desk_hs }, data: { value: "{{ h }},{{ s }}" } }
+        set_temperature:
+          - { action: input_boolean.turn_on, target: { entity_id: input_boolean.desk_power } }
+          - { action: input_number.set_value, target: { entity_id: input_number.desk_kelvin }, data: { value: "{{ color_temp_kelvin }}" } }
+      - name: Plain Light
+        unique_id: plain_light
+        state: "{{ is_state('input_boolean.plain_power', 'on') }}"
+        turn_on: { action: input_boolean.turn_on, target: { entity_id: input_boolean.plain_power } }
+        turn_off: { action: input_boolean.turn_off, target: { entity_id: input_boolean.plain_power } }
+    switch:
+      - name: Heater
+        unique_id: heater
+        state: "{{ is_state('input_boolean.heater_power', 'on') }}"
+        turn_on: { action: input_boolean.turn_on, target: { entity_id: input_boolean.heater_power } }
+        turn_off: { action: input_boolean.turn_off, target: { entity_id: input_boolean.heater_power } }
+      - name: Broken
+        unique_id: broken
+        state: "{{ false }}"
+        turn_on: { action: nothing.here }
+        turn_off: { action: nothing.here }
