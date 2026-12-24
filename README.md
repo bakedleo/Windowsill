@@ -1,15 +1,22 @@
 # Windowsill
 
-Rooms from Home Assistant in the Windows notification area.
+Your home's devices beside the Windows clock.
 
 Windowsill is a small Windows tray app and an integration for Home Assistant that belong together.
-In Home Assistant you choose which rooms, and which devices in them, a PC may see. The PC shows them
-in a panel beside the clock. A room you use often can have an icon of its own there.
+In Home Assistant you choose which rooms, and which devices in them, a PC may see. From those you put
+the ones you use on a popup beside the clock, and arrange them as you like. A room you use often can also
+have an icon of its own there.
 
 <p>
-  <img src="docs/rooms.png" alt="The list of rooms, light" width="300">
-  <img src="docs/room.png" alt="A room with a fan, a thermostat, media players and more" width="300">
+  <img src="docs/popup.png" alt="The popup with tiles for lights, music, a thermostat and more" width="300">
+  <img src="docs/page.png" alt="The page of a light: a large slider and colors" width="300">
 </p>
+
+- A tile's icon turns the device on or off. A click on its name, or a right click anywhere on it, opens a page
+  with everything the device can do.
+- The pencil is for adding, moving, resizing and removing tiles.
+- Drag the popup by its top to put it anywhere: it stays there, above other windows, until you close it, also
+  after a restart. Left beside the clock, it closes when you click somewhere else.
 
 It does lights, fans, switches, thermostats, humidifiers, media players, covers, valves, locks, vacuums,
 scenes, scripts, buttons, lists, numbers, on/off helpers and sensors. Fifteen icons, each with a color
@@ -52,6 +59,8 @@ This is an early version. Notifications come next.
 ## Build
 
 The app: Rust on Windows, `cargo build --release`. `cargo test --lib` runs the tests that need no Windows.
+`vendor/softbuffer` is [softbuffer](https://github.com/rust-windowing/softbuffer) 0.4.8 (MIT or Apache 2.0) with one
+fix, so that a window that was moved is still painted in the right place.
 
 The integration: [tests/ha](tests/ha) starts a real, empty Home Assistant and drives it from outside
 (`pip install -r tests/ha/requirements.txt`, then `pytest` in that folder; Linux). `python demo.py` there

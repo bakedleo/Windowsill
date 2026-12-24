@@ -10,6 +10,7 @@ pub mod core {
     pub mod place;
     pub mod protocol;
     pub mod settings;
+    pub mod tiles;
     pub mod update;
 }
 

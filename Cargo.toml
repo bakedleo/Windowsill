@@ -1,6 +1,6 @@
 [package]
 name = "windowsill"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2021"
 description = "Rooms from Home Assistant in the Windows notification area"
 license = "MIT"
@@ -76,3 +76,7 @@ lto = "thin"
 codegen-units = 4
 strip = true
 panic = "unwind"
+
+# (one change: see "Windowsill" in its src/backends/win32.rs)
+[patch.crates-io]
+softbuffer = { path = "vendor/softbuffer" }

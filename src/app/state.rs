@@ -2,6 +2,8 @@
 
 use crate::app::net::{self, Link, NetMsg, Target};
 use crate::app::panel::{self, Act, Light, RoomRow, State, View, Which};
+use crate::app::cards;
+use crate::app::tiles::{Choice, TileView};
 use crate::app::pictures::Art;
 use crate::app::tray::{self, Look, MenuItem, Spec};
 use crate::app::ui::{PAGE_CONNECTION, PAGE_UPDATES};
@@ -13,10 +15,11 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::Arc;
 use windowsill::core::glyph;
-use windowsill::core::home::{from_level, stepped, Home};
+use windowsill::core::home::{from_level, short_name, stepped, Home};
 use windowsill::core::pc::{self as pc_core, Facts, PcAction};
 use windowsill::core::protocol::{self, Action, FromHome, Room};
 use windowsill::core::settings::Settings;
+use windowsill::core::tiles::{self, Tile};
 
 pub struct Args {
     pub after_update: Option<u32>,
@@ -33,6 +36,18 @@ pub struct Update {
     /// The user pressed "Check now": no notification about what they see anyway.
     pub asked: bool,
     next_check: u64,
+}
+
+/// What the popup shows.
+#[derive(Debug, Clone, PartialEq)]
+enum Screen {
+    Grid { edit: bool },
+    /// Everything about one device.
+    Page(String),
+    /// The list to add from, with what was typed.
+    Add(String),
+    /// A pinned room.
+    Room(String),
 }
 
 enum Online {
@@ -68,8 +83,7 @@ pub struct App {
     /// Home Assistant removed this PC.
     thrown_out: bool,
     seq: u64,
-    /// The room the panel shows, and whether "back" leads to the list.
-    open_room: Option<(String, bool)>,
+    screen: Screen,
     note: Option<(String, u64)>,
     slid_at: u64,
     slide: Option<(String, u8)>,
@@ -108,7 +122,7 @@ impl App {
             online: Online::Connecting,
             thrown_out: false,
             seq: 0,
-            open_room: None,
+            screen: Screen::Grid { edit: false },
             note: None,
             slid_at: 0,
             slide: None,
@@ -240,8 +254,9 @@ impl App {
         c.home.clear();
         c.certificates.clear();
         self.settings.pins.clear();
+        self.settings.tiles.clear();
         self.home = Home::default();
-        self.open_room = None;
+        self.screen = Screen::Grid { edit: false };
         self.save();
         self.refresh();
     }
@@ -276,6 +291,13 @@ impl App {
                     if let Some(r) = self.home.room(&p.room) {
                         changed |= p.name != r.name || p.icon != r.icon;
                         (p.name, p.icon) = (r.name.clone(), r.icon.clone());
+                    }
+                }
+                for t in &mut self.settings.tiles {
+                    if let Some(d) = self.home.device(&t.device) {
+                        let icon = Some(cards::device_icon(&d).to_string());
+                        changed |= t.name != d.name || t.icon != icon;
+                        (t.name, t.icon) = (d.name, icon);
                     }
                 }
                 if changed {
@@ -336,7 +358,10 @@ impl App {
 
     /// The room of a pinned icon, before Home Assistant has told about it.
     fn waiting_room(&self) -> Option<RoomRow> {
-        let (id, _) = self.open_room.as_ref().filter(|_| self.home.rooms.is_empty())?;
+        let Screen::Room(id) = &self.screen else { return None };
+        if !self.home.rooms.is_empty() {
+            return None;
+        }
         let p = self.settings.pins.iter().find(|p| p.room == *id)?;
         let icon = glyph::known(p.icon.as_deref(), tray::DEFAULT_ROOM).to_string();
         Some(RoomRow { id: id.clone(), name: p.name.clone(), icon, sub: String::new(), lit: false, pinned: true })
@@ -344,25 +369,27 @@ impl App {
 
     fn panel_state(&self) -> State {
         let (light, status) = self.status();
-        let room = self.open_room.as_ref().and_then(|(id, back)| Some((self.home.room(id)?, *back)));
-        let view = match room {
+        let view = match &self.screen {
             _ if !self.settings.paired() => View::Welcome,
-            Some((r, back)) => View::Room { row: self.row(r), devices: r.devices.iter().filter_map(|id| Some((id.clone(), self.home.device(id)?))).collect(), back },
-            None => match self.waiting_room() {
-                Some(row) => View::Room { row, devices: vec![], back: false },
-                None => View::Rooms(self.room_rows()),
+            Screen::Room(id) => match self.home.room(id) {
+                Some(r) => View::Room { row: self.row(r), devices: r.devices.iter().filter_map(|id| Some((id.clone(), self.home.device(id)?))).collect() },
+                None => match self.waiting_room() {
+                    Some(row) => View::Room { row, devices: vec![] },
+                    None => self.grid(false),
+                },
             },
+            Screen::Page(id) => match self.home.device(id) {
+                Some(device) => View::Page { id: id.clone(), name: device.name.clone(), device },
+                None => self.grid(false),
+            },
+            Screen::Add(filter) => View::Add { groups: self.choices(filter), filter: filter.clone() },
+            Screen::Grid { edit } => self.grid(*edit),
         };
-        let art = match &view {
-            View::Room { devices, .. } => {
-                let shown = |id: &String, d: &protocol::Device| self.art.get(id).filter(|a| d.picture.as_ref() == Some(&a.0)).and_then(|a| a.1.clone());
-                devices.iter().filter_map(|(id, d)| Some((id.clone(), shown(id, d)?))).collect()
-            }
-            _ => vec![],
-        };
+        let shown = |id: &String| self.art.get(id).filter(|a| self.home.device(id).is_some_and(|d| d.picture.as_ref() == Some(&a.0))).and_then(|a| a.1.clone());
+        let art = self.shown_devices().iter().filter_map(|id| Some((id.clone(), shown(id)?))).collect();
         State {
             // (what a menu on Windowsill's own icon would offer)
-            update: self.update.available.clone().filter(|_| !matches!(view, View::Room { .. })),
+            update: self.update.available.clone().filter(|_| matches!(view, View::Grid { edit: false, .. } | View::Welcome)),
             view,
             online: self.is_online(),
             light,
@@ -374,11 +401,70 @@ impl App {
         }
     }
 
-    /// Asks for the covers the open room has not got yet.
+    fn grid(&self, edit: bool) -> View {
+        let known = !self.home.rooms.is_empty() || self.is_online();
+        let tiles = self
+            .settings
+            .tiles
+            .iter()
+            .map(|t| {
+                let device = self.home.device(&t.device);
+                let room = self.home.rooms.iter().find(|r| r.devices.contains(&t.device)).map_or("", |r| r.name.as_str());
+                TileView { id: t.device.clone(), size: t.size, name: t.name.clone(), short: short_name(&t.name, room).into(), icon: t.icon.clone().unwrap_or_default(), device }
+            })
+            // (no longer shared: it waits in case the device comes back, and can be taken away while editing)
+            .filter(|t| t.device.is_some() || edit || !known)
+            .collect();
+        let home = &self.settings.connection.home;
+        View::Grid { tiles, edit, home: if home.is_empty() { "Home Assistant".into() } else { home.clone() } }
+    }
+
+    /// The shared devices by room, as far as they fit what was typed.
+    fn choices(&self, filter: &str) -> Vec<(String, Vec<Choice>)> {
+        let words: Vec<String> = filter.to_lowercase().split_whitespace().map(Into::into).collect();
+        let mut seen = std::collections::HashSet::new();
+        let mut out = vec![];
+        for r in &self.home.rooms {
+            let mut list = vec![];
+            for id in &r.devices {
+                let Some(device) = self.home.device(id) else { continue };
+                let all = format!("{} {}", r.name, device.name).to_lowercase();
+                if words.iter().all(|w| all.contains(w)) && seen.insert(id.clone()) {
+                    list.push(Choice { id: id.clone(), added: self.settings.tiles.iter().any(|t| t.device == *id), device });
+                }
+            }
+            if !list.is_empty() {
+                out.push((r.name.clone(), list));
+            }
+        }
+        out
+    }
+
+    /// The devices on the screen now.
+    fn shown_devices(&self) -> Vec<String> {
+        match &self.screen {
+            Screen::Room(id) => self.home.room(id).map(|r| r.devices.clone()).unwrap_or_default(),
+            Screen::Page(id) => vec![id.clone()],
+            Screen::Grid { .. } => self.settings.tiles.iter().map(|t| t.device.clone()).collect(),
+            Screen::Add(_) => vec![],
+        }
+    }
+
+    fn toggle_tile(&mut self, id: &str) {
+        let before = self.settings.tiles.len();
+        self.settings.tiles.retain(|t| t.device != id);
+        if self.settings.tiles.len() == before {
+            let Some(d) = self.home.device(id) else { return };
+            let icon = Some(cards::device_icon(&d).to_string());
+            self.settings.tiles.push(Tile { device: id.into(), size: tiles::sizes(&d)[0], name: d.name, icon });
+        }
+        self.save();
+    }
+
+    /// Asks for the covers of what is shown, if they are not here yet.
     fn want_covers(&mut self) {
         let Some(l) = self.link.as_ref().filter(|_| matches!(self.online, Online::Yes)) else { return };
-        let Some(room) = self.open_room.as_ref().and_then(|(id, _)| self.home.room(id)) else { return };
-        for id in &room.devices {
+        for id in &self.shown_devices() {
             let Some(mark) = self.home.device(id).and_then(|d| d.picture) else { continue };
             if self.art.get(id).map_or(true, |a| a.0 != mark) {
                 l.say(protocol::picture(id));
@@ -430,11 +516,28 @@ impl App {
         self.settings.pins.iter().find(|p| p.id == icon).map(|p| p.room.clone())
     }
 
+    /// Brings back the popup that was left open somewhere.
+    fn reopen(&mut self) {
+        if let Some(at) = self.settings.popup_at {
+            self.screen = Screen::Grid { edit: false };
+            panel::show(self.panel_state(), tray::MAIN, Some(at));
+        }
+    }
+
+    /// Closes the popup for good, wherever it is.
+    fn close_panel(&mut self) {
+        panel::hide();
+        if self.settings.popup_at.take().is_some() {
+            self.save();
+        }
+    }
+
     fn open_panel(&mut self, icon: u32) {
-        self.open_room = self.room_of_icon(icon).map(|r| (r, false));
+        self.close_panel();
+        self.screen = self.room_of_icon(icon).map_or(Screen::Grid { edit: false }, Screen::Room);
         (self.note, self.ask) = (None, None);
         self.want_covers();
-        panel::show(self.panel_state(), icon);
+        panel::show(self.panel_state(), icon, None);
     }
 
     pub fn pin(&mut self, room: &str, on: bool) {
@@ -530,8 +633,50 @@ impl App {
         // (a question is answered by its own two buttons; anything else takes it back)
         self.ask = None;
         match a {
-            Act::OpenRoom(id) => self.open_room = Some((id, true)),
-            Act::Back => self.open_room = None,
+            Act::Open { device } => self.screen = Screen::Page(device),
+            Act::Back => self.screen = Screen::Grid { edit: matches!(self.screen, Screen::Add(_)) && !self.settings.tiles.is_empty() },
+            Act::Edit => self.screen = Screen::Grid { edit: true },
+            Act::Done => self.screen = Screen::Grid { edit: false },
+            Act::Add => self.screen = Screen::Add(String::new()),
+            Act::Toggle { device } | Act::Remove { device } => {
+                self.toggle_tile(&device);
+                // (nothing left to edit)
+                if self.settings.tiles.is_empty() && matches!(self.screen, Screen::Grid { .. }) {
+                    self.screen = Screen::Grid { edit: false };
+                }
+            }
+            Act::Resize { device } => {
+                let d = self.home.device(&device);
+                if let (Some(d), Some(t)) = (d, self.settings.tiles.iter_mut().find(|t| t.device == device)) {
+                    t.size = tiles::next_size(&d, t.size);
+                    self.save();
+                }
+            }
+            Act::Move { device, to } => {
+                let all = &mut self.settings.tiles;
+                if let Some(i) = all.iter().position(|t| t.device == device).filter(|_| to < all.len()) {
+                    let t = all.remove(i);
+                    all.insert(to, t);
+                }
+            }
+            Act::Dropped => self.save(),
+            Act::Grab { .. } => {}
+            Act::Type(c) => {
+                if let Screen::Add(text) = &mut self.screen {
+                    if c == '\u{8}' {
+                        text.pop();
+                    } else if text.chars().count() < 40 {
+                        text.push(c);
+                    }
+                }
+            }
+            Act::Moved(x, y) => {
+                // (a room's panel stays too, but only the popup itself comes back after a restart)
+                if !matches!(self.screen, Screen::Room(_)) {
+                    self.settings.popup_at = Some((x, y));
+                    self.save();
+                }
+            }
             Act::PinRoom(id) => self.pin(&id, !self.settings.is_pinned(&id)),
             Act::AllOff(id) => self.all_off(&id),
             Act::Do { device, action } => {
@@ -542,22 +687,27 @@ impl App {
             }
             Act::Step { device, which, up } => self.step(device, which, up),
             Act::Choose { device } => self.choose(device),
-            Act::Ask { device } => self.ask = Some(device),
+            Act::Ask { device } => {
+                if matches!(self.screen, Screen::Grid { .. }) {
+                    self.screen = Screen::Page(device.clone());
+                }
+                self.ask = Some(device);
+            }
             Act::NotNow => {}
             Act::Update => {
-                panel::hide();
+                panel::dismiss();
                 self.open_settings(Some(PAGE_UPDATES));
                 self.update_now();
             }
             Act::Slide { device, level, done } => self.slide(device, level, done),
             Act::TryAgain => self.try_now(),
-            Act::Close => panel::hide(),
+            Act::Close => self.close_panel(),
             Act::Settings => {
-                panel::hide();
+                panel::dismiss();
                 self.open_settings(None);
             }
             Act::Connect => {
-                panel::hide();
+                panel::dismiss();
                 self.open_settings(Some(PAGE_CONNECTION));
             }
             Act::Quit => return self.quit(),
@@ -570,7 +720,7 @@ impl App {
             Cmd::TrayClick(icon) => {
                 // a second click on the icon closes its panel
                 if panel::open_for() == Some(icon) {
-                    panel::hide();
+                    self.close_panel();
                 } else {
                     self.open_panel(icon);
                 }
@@ -581,6 +731,7 @@ impl App {
             }
             Cmd::Connect => {
                 self.connect();
+                self.reopen();
                 self.refresh();
             }
             Cmd::MenuClosed => panel::after_menu(),
@@ -702,6 +853,7 @@ impl App {
         tray::create();
         // (the new version may have taken over the connection)
         self.connect();
+        self.reopen();
         self.refresh();
         tray::notify("Windowsill was not updated", &self.update.status);
         self.refresh_update_ui();
@@ -758,7 +910,7 @@ impl App {
             self.update.asked = false;
         }
         if let Some(v) = self.update.ready.clone() {
-            let idle = !self.settings_open() && !panel::is_open() && !tray::menu_open();
+            let idle = !self.settings_open() && (!panel::is_open() || panel::floats()) && !tray::menu_open();
             let by_itself = self.settings.updates.mode == 0 && !self.update.asked && idle && now >= self.started + 30_000;
             // (a few seconds after the start: an update that just ran must finish first)
             if by_itself || (self.update.install_when_ready && now >= self.started + 5_000) {

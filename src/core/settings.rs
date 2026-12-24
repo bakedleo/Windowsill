@@ -2,6 +2,7 @@
 
 use crate::core::appearance::Appearance;
 use crate::core::pc::Shared;
+use crate::core::tiles::Tile;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -11,6 +12,10 @@ use std::path::Path;
 pub struct Settings {
     pub connection: Connection,
     pub pins: Vec<Pin>,
+    /// What is on the popup, in order.
+    pub tiles: Vec<Tile>,
+    /// Where the popup was dragged to, while it stays open there.
+    pub popup_at: Option<(i32, i32)>,
     /// Never given out twice: Windows remembers by it where the user put an icon.
     pub last_pin_id: u32,
     pub appearance: Appearance,

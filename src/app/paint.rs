@@ -63,6 +63,36 @@ impl G {
         }
     }
 
+    /// A rectangle with round corners, filled with `fill` from the bottom up to `level` (0 to 1) and with
+    /// `back` above that.
+    #[allow(clippy::too_many_arguments)]
+    pub fn round_level(&self, x: i32, y: i32, w: i32, h: i32, r: f32, back: u32, fill: u32, level: f32) {
+        self.round_rect(x, y, w, h, r, back, 255);
+        if level <= 0.0 {
+            return;
+        }
+        if level >= 1.0 {
+            return self.round_rect(x, y, w, h, r, fill, 255);
+        }
+        unsafe {
+            // a gradient that changes at one place: so the round corners stay smooth
+            let (a, b) = (PointF { X: x as f32, Y: y as f32 - 1.0 }, PointF { X: x as f32, Y: (y + h) as f32 + 1.0 });
+            let mut brush = std::ptr::null_mut();
+            let _ = GdipCreateLineBrush(&a, &b, argb(back, 255), argb(fill, 255), WrapModeTileFlipXY, &mut brush);
+            if brush.is_null() {
+                return;
+            }
+            let edge = ((y as f32 + h as f32 * (1.0 - level)).round() - a.Y) / (b.Y - a.Y);
+            let colors = [argb(back, 255), argb(back, 255), argb(fill, 255), argb(fill, 255)];
+            let places = [0.0, edge, (edge + 0.0005).min(1.0), 1.0];
+            let _ = GdipSetLinePresetBlend(brush, colors.as_ptr(), places.as_ptr(), 4);
+            let p = Self::path(x as f32, y as f32, w as f32, h as f32, r);
+            let _ = GdipFillPath(self.g, brush as *mut GpBrush, p);
+            let _ = GdipDeleteBrush(brush as *mut GpBrush);
+            let _ = GdipDeletePath(p);
+        }
+    }
+
     pub fn round_outline(&self, x: i32, y: i32, w: i32, h: i32, r: f32, color: u32, width: f32) {
         unsafe {
             let p = Self::path(x as f32 + width / 2.0, y as f32 + width / 2.0, w as f32 - width, h as f32 - width, r);

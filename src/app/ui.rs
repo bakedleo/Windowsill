@@ -18,6 +18,8 @@ pub enum UiAct {
     Forget,
     TryAgain,
     PinRoom(i32, bool),
+    /// The free space at the top was pressed: the window follows the mouse.
+    DragWindow,
     SetAutostart(bool),
     SaveAppearance,
     PickIcon(i32),
@@ -293,6 +295,7 @@ impl App {
                     self.pin(&r, on);
                 }
             }
+            UiAct::DragWindow => drag_window(w.window()),
             UiAct::SetAutostart(on) => {
                 let r = sys::set_autostart(on);
                 w.set_general_status(s(&r.err().map(|e| format!("Windows did not take that: {e:#}")).unwrap_or_default()));
@@ -463,6 +466,7 @@ fn wire(w: &SettingsWindow) {
     w.on_pair(|| q(UiAct::Pair));
     w.on_forget(|| q(UiAct::Forget));
     w.on_try_again(|| q(UiAct::TryAgain));
+    w.on_drag_window(|| q(UiAct::DragWindow));
     w.on_pin_room(|i, on| q(UiAct::PinRoom(i, on)));
     w.on_set_autostart(|on| q(UiAct::SetAutostart(on)));
     w.on_save_appearance(|| q(UiAct::SaveAppearance));
@@ -476,6 +480,30 @@ fn wire(w: &SettingsWindow) {
 }
 
 /// (A window shown for the first time has no native window yet, and comes to the front by itself.)
+/// Lets Windows move the window with the mouse, as it does with the title bar.
+fn drag_window(w: &slint::Window) {
+    use windows::Win32::Foundation::{LPARAM, POINT, WPARAM};
+    use windows::Win32::Graphics::Gdi::ScreenToClient;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, ReleaseCapture, VK_LBUTTON};
+    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, PostMessageW, HTCAPTION, WM_LBUTTONUP, WM_NCLBUTTONDOWN};
+    let Some(h) = hwnd_of(w) else { return };
+    unsafe {
+        // (let go already: it was only a click)
+        if GetAsyncKeyState(VK_LBUTTON.0 as i32) >= 0 {
+            return;
+        }
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let at = |p: POINT| LPARAM(((p.y as u32) << 16 | (p.x as u32 & 0xffff)) as i32 as isize);
+        let mut inside = pt;
+        let _ = ScreenToClient(h, &mut inside);
+        let _ = ReleaseCapture();
+        // (Windows keeps the real release to itself: without this one the window would wait for it)
+        let _ = PostMessageW(h, WM_LBUTTONUP, WPARAM(0), at(inside));
+        let _ = PostMessageW(h, WM_NCLBUTTONDOWN, WPARAM(HTCAPTION as usize), at(pt));
+    }
+}
+
 fn bring_to_front(w: &slint::Window) {
     use windows::Win32::UI::WindowsAndMessaging::{IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE};
     w.set_minimized(false);

@@ -23,6 +23,7 @@ mod app {
     pub mod sys;
     pub mod text;
     pub mod theme;
+    pub mod tiles;
     pub mod tls;
     pub mod tray;
     pub mod ui;

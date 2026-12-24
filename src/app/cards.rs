@@ -15,7 +15,7 @@ const SWATCHES: [(u32, Option<u32>); 5] = [(0xffb454, Some(2700)), (0xfff4e0, So
 const COOL: (u32, Option<u32>) = (0xdcebff, Some(6000));
 
 /// Kinds that are a single button.
-fn is_chip(d: &Device) -> bool {
+pub fn is_chip(d: &Device) -> bool {
     matches!(d.kind.as_str(), "scene" | "script" | "button" | "input_button")
 }
 
@@ -30,7 +30,7 @@ pub struct Room<'a> {
     pub art: &'a [(String, Arc<Art>)],
 }
 
-fn device_icon(d: &Device) -> &str {
+pub fn device_icon(d: &Device) -> &str {
     let on = d.on == Some(true);
     let usual = match (d.kind.as_str(), on) {
         ("light", true) => "lightbulb",
@@ -55,7 +55,7 @@ fn device_icon(d: &Device) -> &str {
     glyph::known(d.icon.as_deref(), usual)
 }
 
-fn rgb(hex: &str) -> Option<u32> {
+pub fn rgb(hex: &str) -> Option<u32> {
     u32::from_str_radix(hex.strip_prefix('#')?, 16).ok()
 }
 
@@ -64,7 +64,7 @@ fn close_color(a: u32, b: u32) -> bool {
 }
 
 /// The swatches of a light, and which one it shows.
-fn swatches(d: &Device) -> Vec<(u32, Action, bool)> {
+pub fn swatches(d: &Device) -> Vec<(u32, Action, bool)> {
     let shown = d.color.as_deref().and_then(rgb);
     let list: Vec<(u32, Option<u32>)> = match (d.can_color, d.can_temp) {
         (true, _) => SWATCHES.to_vec(),
@@ -83,7 +83,7 @@ fn swatches(d: &Device) -> Vec<(u32, Action, bool)> {
 }
 
 /// The switch of a device: on or off. None: it has no switch.
-fn switch(d: &Device) -> Option<bool> {
+pub fn switch(d: &Device) -> Option<bool> {
     match d.kind.as_str() {
         "media_player" => {
             let on = !matches!(d.state.as_deref(), Some("off" | "standby") | None);
@@ -96,7 +96,7 @@ fn switch(d: &Device) -> Option<bool> {
 }
 
 /// The line under the name.
-fn sub(d: &Device) -> String {
+pub fn sub(d: &Device) -> String {
     if !d.available {
         return "Not available".into();
     }
@@ -133,7 +133,7 @@ fn mode_name(d: &Device, id: &str) -> String {
 }
 
 /// Speeds with a button each, for a fan that has only a few.
-fn speeds(d: &Device) -> Vec<(String, u8)> {
+pub fn speeds(d: &Device) -> Vec<(String, u8)> {
     let n = d.steps.unwrap_or(100);
     let names: &[&str] = match n {
         2 => &["Low", "High"],
@@ -207,7 +207,7 @@ impl Maker {
 
     /// Buttons side by side, over the width of a card.
     fn row(&mut self, p: &Palette, y: f32, id: &str, buttons: Vec<(String, Action, Face)>) {
-        let (x, all) = (60.0, W - 84.0);
+        let (x, all) = self.at;
         let w = (all - 6.0 * (buttons.len() as f32 - 1.0)) / buttons.len() as f32;
         for (i, (label, action, face)) in buttons.into_iter().enumerate() {
             self.button(p, x + i as f32 * (w + 6.0), y, w, 34.0, &label, face, 6.0, Act::Do { device: id.into(), action });
@@ -313,7 +313,7 @@ impl Maker {
 
         let mut at = y + 48.0;
         if usable {
-            at = self.controls(p, id, d, on, &can, at);
+            at = self.controls(p, id, d, on, &can, at, false);
         }
         if usable && room.ask == Some(id) {
             self.text(60.0, at - 2.0, W - 84.0, 22.0, &format!("Unlock {name}?"), 13.0, 600, p.text);
@@ -359,15 +359,18 @@ impl Maker {
         }
     }
 
-    /// The rows under a device's name.
-    fn controls(&mut self, p: &Palette, id: &str, d: &Device, on: bool, can: &dyn Fn(&str) -> bool, mut at: f32) -> f32 {
-        let (x, all) = (52.0, W - 76.0);
+    /// The rows under a device's name. `page`: its level and target stand above them already.
+    #[allow(clippy::too_many_arguments)]
+    pub fn controls(&mut self, p: &Palette, id: &str, d: &Device, on: bool, can: &dyn Fn(&str) -> bool, mut at: f32, page: bool) -> f32 {
+        let (left_edge, wide) = self.at;
+        let right_edge = left_edge + wide;
+        let (x, all) = (left_edge - 8.0, wide + 8.0);
         let press = |name: &'static str| Action::Press(name);
         let chosen = |yes: bool| if yes { Face::Chosen } else { Face::Usual };
         let choice = |m: &mut Maker, at: f32, what: &str| {
             let now = d.mode.as_ref().map(|m| mode_name(d, m)).unwrap_or_else(|| "Choose".into());
             let label = if what.is_empty() { now } else { format!("{what}: {now}") };
-            m.dropdown(p, 60.0, at, W - 84.0, id, &label);
+            m.dropdown(p, left_edge, at, wide, id, &label);
             at + 40.0
         };
         let state = d.state.as_deref().unwrap_or("");
@@ -387,14 +390,15 @@ impl Maker {
                     at += 34.0;
                 }
             }
-            "fan" if on => {
+            // (on its page a speed also turns it on)
+            "fan" if on || page => {
                 let steps = speeds(d);
                 if can("level") && !steps.is_empty() {
                     let level = d.level.unwrap_or(0);
-                    let buttons = steps.into_iter().map(|(label, l)| (label, Action::Level(l), chosen(l.abs_diff(level) <= 1))).collect();
+                    let buttons = steps.into_iter().map(|(label, l)| (label, Action::Level(l), chosen(on && l.abs_diff(level) <= 1))).collect();
                     self.row(p, at, id, buttons);
                     at += 40.0;
-                } else if can("level") {
+                } else if can("level") && !page {
                     let level = d.level.unwrap_or(0);
                     self.slider(p, x, at - 2.0, all, id, level, 0, Some(format!("{level}%")));
                     at += 30.0;
@@ -406,8 +410,8 @@ impl Maker {
             "climate" => {
                 if let (None, Some(low), Some(high)) = (d.target, d.low, d.high) {
                     for (label, which, v) in [("Heat to", Which::Low, low), ("Cool to", Which::High, high)] {
-                        self.text(60.0, at, 100.0, 36.0, label, 13.0, 400, p.text);
-                        self.stepper(p, W - 152.0, at, id, which, &with_unit(&number(v), d.unit.as_deref()), true);
+                        self.text(left_edge, at, 100.0, 36.0, label, 13.0, 400, p.text);
+                        self.stepper(p, right_edge - 128.0, at, id, which, &with_unit(&number(v), d.unit.as_deref()), true);
                         at += 42.0;
                     }
                 }
@@ -416,9 +420,9 @@ impl Maker {
                 }
             }
             "humidifier" if on => {
-                if let Some(t) = d.target {
-                    self.text(60.0, at, 100.0, 36.0, "Humidity", 13.0, 400, p.text);
-                    self.stepper(p, W - 152.0, at, id, Which::Target, &with_unit(&number(t), Some("%")), true);
+                if let Some(t) = d.target.filter(|_| !page) {
+                    self.text(left_edge, at, 100.0, 36.0, "Humidity", 13.0, 400, p.text);
+                    self.stepper(p, right_edge - 128.0, at, id, Which::Target, &with_unit(&number(t), Some("%")), true);
                     at += 42.0;
                 }
                 if !d.modes.is_empty() {
@@ -428,7 +432,7 @@ impl Maker {
             "media_player" if !matches!(state, "off" | "standby" | "") => {
                 let playing = matches!(state, "playing" | "buffering");
                 let keys = can("play") || can("pause") || can("stop") || can("next") || can("previous");
-                let mut left = 52.0;
+                let mut left = x;
                 if keys {
                     let act = |ok: bool, name| ok.then(|| Act::Do { device: id.into(), action: press(name) });
                     let (icon, main) = match playing {
@@ -448,7 +452,7 @@ impl Maker {
                     left += 32.0;
                 }
                 if let Some(level) = d.level.filter(|_| can("level")) {
-                    self.slider(p, left, at + 4.0, W - 24.0 - left, id, level, 0, None);
+                    self.slider(p, left, at + 4.0, right_edge - left, id, level, 0, None);
                 }
                 if keys || can("mute") || (d.level.is_some() && can("level")) {
                     at += 40.0;
@@ -472,7 +476,7 @@ impl Maker {
                     self.row(p, at, id, buttons);
                     at += 38.0;
                 }
-                if let Some(level) = d.level.filter(|_| can("level")) {
+                if let Some(level) = d.level.filter(|_| can("level") && !page) {
                     self.slider(p, x, at, all, id, level, 0, Some(format!("{level}%")));
                     at += 30.0;
                 }
@@ -494,7 +498,7 @@ impl Maker {
                 }
             }
             "select" | "input_select" if !d.modes.is_empty() => at = choice(self, at, ""),
-            "number" | "input_number" if by_slider(d) => {
+            "number" | "input_number" if by_slider(d) && !page => {
                 self.slider(p, x, at - 2.0, all + 8.0, id, to_level(d).unwrap_or(0), 0, None);
                 at += 30.0;
             }

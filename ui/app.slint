@@ -207,7 +207,15 @@ export component SettingsWindow inherits Window {
 
     // a click on empty space takes the focus (and the caret) out of a text box
     blur := FocusScope { x: 0; y: 0; width: 1px; height: 1px; }
-    TouchArea { x: 0; y: 0; width: root.width; height: root.height; clicked => { blur.focus(); } }
+    // (and what is free at the top moves the window, as the title bar does)
+    callback drag-window();
+    TouchArea {
+        x: 0; y: 0; width: root.width; height: root.height;
+        clicked => { blur.focus(); }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left && self.mouse-y < 76px { root.drag-window(); }
+        }
+    }
 
     // placed (x, y set) so the nav can follow the window width without a binding loop
     HorizontalLayout {
@@ -289,7 +297,7 @@ export component SettingsWindow inherits Window {
                             }
                         }
                     }
-                    if root.asking-forget: Hint { text: "This PC forgets its key, and the rooms and pinned icons go away. To connect again you need a new code."; }
+                    if root.asking-forget: Hint { text: "This PC forgets its key, and the devices and pinned icons go away. To connect again you need a new code."; }
                     Rectangle { height: 10px; }
                     if !root.paired: SectionTitle { text: "Connect to Home Assistant"; }
                     if !root.paired: Hint { text: "In Home Assistant, open Settings > Devices & services > Windowsill and choose Add PC. It shows a code to enter here."; }
@@ -581,7 +589,7 @@ export component SettingsWindow inherits Window {
                                 alignment: center;
                                 spacing: 2px;
                                 Text { text: "Windowsill " + root.version; color: Look.text; font-size: 16px; font-weight: 600; }
-                                Text { text: "Rooms from Home Assistant beside the clock. Talks only to your Home Assistant and, for updates, to git.szehner.com. No cloud, no telemetry."; wrap: word-wrap; color: Look.text-dim; }
+                                Text { text: "Your home's devices beside the clock. Talks only to your Home Assistant and, for updates, to git.szehner.com. No cloud, no telemetry."; wrap: word-wrap; color: Look.text-dim; }
                             }
                         }
                     }
