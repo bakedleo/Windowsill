@@ -204,7 +204,7 @@ fn redirected(to: Option<&str>) -> String {
 fn explain(raw: &str) -> String {
     log::info!("connection error: {raw}");
     let r = raw.to_ascii_lowercase();
-    if r.contains(tls::UNKNOWN_CERT) || r.contains(tls::CHANGED_CERT) {
+    if raw.contains(tls::UNKNOWN_CERT) || raw.contains(tls::CHANGED_CERT) {
         "The certificate is not the one from when this PC was paired. If you changed it yourself, pair again".into()
     } else if r.contains("corrupt message") || r.contains("invalidcontenttype") {
         "That address does not use https. Try it with http:// in front".into()

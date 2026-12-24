@@ -33,7 +33,7 @@ $stage = Join-Path $dist "stage"
 if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
 New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item target\release\windowsill.exe $stage
-Copy-Item README.md, LICENSE $stage
+Copy-Item README.md, LICENSE, assets\mdi-license.txt $stage
 # The uninstaller program goes into the zip too, so that an in-app update can replace the installed one
 $iscc = Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"
 if (-not (Test-Path $iscc)) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
