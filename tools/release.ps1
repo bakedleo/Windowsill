@@ -69,7 +69,7 @@ $setup = Join-Path $dist "windowsill-setup-x64.exe"
 $shash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
 Set-Content -Path "$setup.sha256" -Value "$shash  windowsill-setup-x64.exe" -NoNewline -Encoding ascii
 & (Join-Path $PSScriptRoot "release-key.ps1") -Sign $setup -Version $version
-if (-not (Test-Path "$setup.minisig", $ha)) { throw "signing the installer failed" }
+if (-not (Test-Path "$setup.minisig")) { throw "signing the installer failed" }
 Write-Host "installer ready: sha256 $shash (not Authenticode-signed: no code-signing certificate on this PC)"
 if ($DryRun) { return }
 
@@ -86,7 +86,7 @@ $body = @{
     draft            = $false
 } | ConvertTo-Json
 $rel = Invoke-RestMethod -Method Post -Uri "$api/releases" -Headers $headers -ContentType "application/json; charset=utf-8" -Body ([Text.Encoding]::UTF8.GetBytes($body))
-foreach ($f in @($zip, "$zip.sha256", "$zip.minisig", $setup, "$setup.sha256", "$setup.minisig")) {
+foreach ($f in @($zip, "$zip.sha256", "$zip.minisig", $setup, "$setup.sha256", "$setup.minisig", $ha)) {
     $name = Split-Path $f -Leaf
     $form = @{ attachment = Get-Item $f }
     Invoke-RestMethod -Method Post -Uri "$api/releases/$($rel.id)/assets?name=$name" -Headers $headers -Form $form | Out-Null
