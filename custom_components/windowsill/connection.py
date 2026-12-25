@@ -31,6 +31,8 @@ from .words import load_icons
 
 SEND_TIMEOUT = 15
 MAX_RUNNING_COMMANDS = 20
+# (a media player or a sensor is in none of these)
+LASTING = {"open", "unlocked", "on"}
 # How long a PC may take to say that it does what it was asked
 ANSWER_TIMEOUT = 10
 # (a cover is a few dozen KB; one far larger is not worth the wait)
@@ -188,6 +190,10 @@ class Connection:
             device_name(self._hass, device.entity_id),
             self._hass.states.get(device.entity_id),
         )
+        state = self._hass.states.get(device.entity_id)
+        if state and state.state in LASTING:
+            # since when it is open, for a card that says so
+            out["since"] = state.last_changed.timestamp()
         if device.kind == "media_player":
             out |= describe_group(self._hass, device, self._devices)
         return out

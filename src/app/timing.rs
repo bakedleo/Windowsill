@@ -12,7 +12,14 @@ const REALLY_MS: u64 = 3000;
 
 pub enum Waiting {
     Home(Box<Notice>),
-    Own { past: String, title: String, text: String, launch: String },
+    /// The live card of a device.
+    Live(String),
+    Own {
+        past: String,
+        title: String,
+        text: String,
+        launch: String,
+    },
 }
 
 #[derive(Default)]
@@ -89,6 +96,23 @@ impl App {
         self.timing.waiting.push(Waiting::Own { past, title: title.into(), text: text.into(), launch: launch.into() });
     }
 
+    pub(super) fn hold_live(&mut self, id: &str) {
+        self.live_never_mind(id);
+        self.timing.waiting.push(Waiting::Live(id.into()));
+    }
+
+    pub(super) fn live_never_mind(&mut self, id: &str) {
+        self.timing.waiting.retain(|w| !matches!(w, Waiting::Live(l) if l == id));
+    }
+
+    pub(super) fn live_waits(&self, id: &str) -> bool {
+        self.timing.waiting.iter().any(|w| matches!(w, Waiting::Live(l) if l == id))
+    }
+
+    pub(super) fn notice_waits(&self, tag: Option<&str>) -> bool {
+        tag.is_some() && self.timing.waiting.iter().any(|w| matches!(w, Waiting::Home(n) if n.tag.as_deref() == tag))
+    }
+
     /// One of Home Assistant's waits.
     pub(super) fn hold_back(&mut self, n: Notice) {
         self.timing.waiting.push(Waiting::Home(Box::new(n)));
@@ -127,6 +151,7 @@ impl App {
                 panel::update(self.panel_state());
             }
         }
+        self.live_tick(now);
         if self.holds_back() {
             if self.in_the_way() {
                 self.timing.clear_since = None;

@@ -121,7 +121,7 @@ pub struct Designer {
     icons: RefCell<HashMap<String, Image>>,
 }
 
-fn model<T: Clone + 'static>(all: Vec<T>) -> ModelRc<T> {
+pub fn model<T: Clone + 'static>(all: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(all))
 }
 

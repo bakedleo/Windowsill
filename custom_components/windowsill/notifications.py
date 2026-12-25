@@ -25,8 +25,9 @@ SHUT_DOWN = "shut_down"
 # Fired when a button is pressed on a PC, or a reply is sent
 EVENT_ACTION = "windowsill_notification_action"
 REPLY = "reply"
+PROGRESS = ("progress", "progress_left", "progress_right")
 SOUNDS = ["default", "message", "mail", "reminder", "none"]
-# (Windows shows five at most, and the button that sends a reply is one of them)
+# (more do not fit, and the button that sends a reply is one of them)
 MAX_BUTTONS = 5
 MAX_PICTURE = 5_000_000
 MAX_REPLY = 2000
@@ -56,7 +57,15 @@ def _picture(value: Any) -> str:
 def _few_enough(data: dict[str, Any]) -> dict[str, Any]:
     room = MAX_BUTTONS - (REPLY in data)
     if len(data.get("buttons", [])) > room:
-        raise probatio.Invalid(f"Windows shows {room} buttons at most here")
+        raise probatio.Invalid(f"There can be {room} buttons at most here")
+    return data
+
+
+def _live_is_whole(data: dict[str, Any]) -> dict[str, Any]:
+    if data.get("live") and "tag" not in data:
+        raise probatio.Invalid("A live notification needs a tag, by which it is changed and taken away")
+    if not data.get("live") and any(key in data for key in PROGRESS):
+        raise probatio.Invalid("Only a live notification shows progress")
     return data
 
 
@@ -73,12 +82,20 @@ SEND_SCHEMA = probatio.All(
             probatio.Optional("url"): _link,
             probatio.Optional("room"): cv.string,
             probatio.Optional("tag"): _TAG,
-            probatio.Optional("sound", default="default"): probatio.In(SOUNDS),
+            probatio.Optional("sound"): probatio.In(SOUNDS),
+            probatio.Optional("icon"): cv.icon,
+            probatio.Optional("live", default=False): cv.boolean,
+            probatio.Optional("progress"): probatio.All(
+                probatio.Coerce(float), probatio.Range(min=0, max=100)
+            ),
+            probatio.Optional("progress_left"): cv.string,
+            probatio.Optional("progress_right"): cv.string,
             probatio.Optional("critical", default=False): cv.boolean,
             probatio.Optional("aloud", default=False): cv.boolean,
         }
     ),
     _few_enough,
+    _live_is_whole,
 )
 ANNOUNCE_SCHEMA = {
     probatio.Required("message"): cv.string,
@@ -148,7 +165,14 @@ async def build(
     }
     if wanted.get("aloud"):
         data["aloud"] = True
-    data |= {key: wanted[key] for key in ("title", REPLY, "url", "tag") if wanted.get(key) is not None}
+    if wanted.get("live"):
+        # (one that is there already changes without a sound, unless one was asked for)
+        data |= {"live": True, "ring": "sound" in wanted}
+    data |= {
+        key: wanted[key]
+        for key in ("title", REPLY, "url", "tag", "icon", *PROGRESS)
+        if wanted.get(key) is not None
+    }
     if name := wanted.get("room"):
         rooms = rooms_for(hass, hub.entry, pc)
         room = next((r for r in rooms if r.name.casefold() == name.strip().casefold()), None)

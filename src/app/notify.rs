@@ -6,7 +6,7 @@ use crate::app::pictures::{self, Art};
 use crate::app::state::App;
 use crate::app::timing::Waiting;
 use crate::app::ui_queue::{post, Chosen, Cmd};
-use crate::app::{cards, look, sys, theme};
+use crate::app::{cards, live, look, sys, theme};
 use std::sync::Arc;
 use windowsill::core::glyph;
 use windowsill::core::notice::{Notice, Used};
@@ -83,6 +83,15 @@ impl App {
         if n.critical && !answers {
             c.buttons.push(("OK".into(), used(Used::Stop)));
         }
+        if n.live {
+            c.seconds = None;
+            c.bar = n.progress.map(|p| Bar {
+                part: (p / 100.0) as f32,
+                color: live::BAR,
+                left: n.progress_left.clone().unwrap_or_default(),
+                right: n.progress_right.clone().unwrap_or_default(),
+            });
+        }
         c.sound = match n.sound.as_str() {
             "none" => Sound::None,
             "message" => Sound::Message,
@@ -90,7 +99,12 @@ impl App {
             "reminder" => Sound::Reminder,
             _ => Sound::Default,
         };
-        notes::show(c);
+        if n.update {
+            // (one that was closed stays closed)
+            notes::change(c, false);
+        } else {
+            notes::show(c);
+        }
     }
 
     /// The button in Settings: whatever is in the way, to see where they are.
@@ -109,13 +123,19 @@ impl App {
     /// Now or when nothing is in the way any more; and in the list under the bell. `launch` says what a click on
     /// it is (core::notice::Used).
     pub fn report(&mut self, title: &str, text: &str, launch: &str) {
-        let past = self.history.add_own(title, text, launch, now());
-        self.save_history();
+        let past = self.remember(title, text, launch);
         match self.when(false) {
             When::Now => self.show_own(past, title, text, launch),
             When::Later => self.hold_own(past, title, text, launch),
             When::Bell => {}
         }
+    }
+
+    /// In the list under the bell. Returns what it is called there.
+    pub(super) fn remember(&mut self, title: &str, text: &str, launch: &str) -> String {
+        let past = self.history.add_own(title, text, launch, now());
+        self.save_history();
+        past
     }
 
     pub(super) fn show_own(&mut self, past: String, title: &str, text: &str, launch: &str) {
@@ -174,6 +194,7 @@ impl App {
         match then {
             Some(Then::Used(u)) => self.used(u, typed),
             Some(Then::Countdown(c)) => self.countdown_chosen(c),
+            Some(Then::Live(id, end)) => self.live_pressed(&id, end),
             None => {}
         }
         self.refresh();
@@ -186,6 +207,12 @@ impl App {
         if sys::do_not_disturb() {
             return;
         }
+        let (live, all): (Vec<_>, Vec<_>) = all.into_iter().partition(|w| matches!(w, Waiting::Live(_)));
+        for w in live {
+            if let Waiting::Live(id) = w {
+                self.live_show(&id);
+            }
+        }
         if all.len() > ONE_BY_ONE {
             let text = "They came while something was full-screen or this PC was locked. Click to see them.";
             return self.show_own(String::new(), &format!("{} notifications", all.len()), text, "notices:");
@@ -193,6 +220,7 @@ impl App {
         for w in all {
             match w {
                 Waiting::Home(n) => self.show_notice(*n),
+                Waiting::Live(_) => {}
                 Waiting::Own { past, title, text, launch } => self.show_own(past, &title, &text, &launch),
             }
         }

@@ -67,6 +67,8 @@ pub enum Do {
 pub enum Then {
     Used(Used),
     Countdown(Chosen),
+    /// On the live card of a device: ends what it is about, or leaves it.
+    Live(String, bool),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -687,6 +689,10 @@ pub fn change(card: Card, anew: bool) -> bool {
     }
 }
 
+pub fn has(key: &str) -> bool {
+    with(|x| x.all.iter().any(|n| n.card.key == key)).unwrap_or(true)
+}
+
 pub fn close_key(key: &str) {
     close_where(|c| c.key == key);
 }
@@ -743,8 +749,8 @@ pub fn done(id: u32, what: Do) -> Option<(String, Option<Then>, String)> {
         }
     };
     let typed = if what == Do::Send { field::take_from(h) } else { String::new() };
-    // (the countdown goes when the app says so)
-    if !matches!(then, Some(Then::Countdown(_))) {
+    // (the countdown goes when the app says so, and a live card says what comes of it)
+    if !matches!(then, Some(Then::Countdown(_) | Then::Live(_, true))) {
         close(id);
     }
     Some((card.past, then, typed))

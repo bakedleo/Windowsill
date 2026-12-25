@@ -148,6 +148,7 @@ pub struct App {
     pub(super) days: HashMap<String, (u64, Known)>,
     /// Sensors that are beyond a limit, and on which side.
     pub(super) beyond: HashMap<String, Side>,
+    pub(super) live: crate::app::live::Live,
     /// What is wrong with a limit that was typed, and whose it is.
     pub(super) limit_note: (String, String),
     pub(super) facts: Option<Box<Facts>>,
@@ -214,6 +215,7 @@ impl App {
             integration: None,
             days: HashMap::new(),
             beyond: HashMap::new(),
+            live: Default::default(),
             limit_note: Default::default(),
             facts: None,
             seen: HashMap::new(),
@@ -296,9 +298,10 @@ impl App {
             self.history.remove(tag);
             self.never_mind(Some(tag));
             self.take_back(tag);
+            self.live_taken_back(tag);
             self.answer(seq, None);
         } else {
-            let Some(n) = Notice::read(data) else {
+            let Some(mut n) = Notice::read(data) else {
                 return self.answer(seq, Some("This version of Windowsill does not understand it"));
             };
             log::info!("a notification from Home Assistant");
@@ -309,7 +312,15 @@ impl App {
                     return self.answer(seq, None);
                 }
             }
-            self.history.add(&n, chrono::Utc::now().timestamp());
+            n.update = self.live_sent(&n);
+            match n.update {
+                true => self.history.update(&n, chrono::Utc::now().timestamp()),
+                false => self.history.add(&n, chrono::Utc::now().timestamp()),
+            }
+            if n.update && self.notice_waits(n.tag.as_deref()) {
+                // (nobody has seen it yet: it comes as it is now)
+                n.update = false;
+            }
             if panel::is_open() && self.screen == Screen::Notices {
                 self.history.see();
             }
@@ -318,6 +329,7 @@ impl App {
                 self.never_mind(n.tag.as_deref());
             }
             match self.when(n.critical) {
+                _ if n.update => self.show_notice(n),
                 When::Now => self.show_notice(n),
                 When::Later => self.hold_back(n),
                 When::Bell => {}
@@ -505,6 +517,9 @@ impl App {
         self.settings.watched.clear();
         self.settings.limits.clear();
         self.beyond.clear();
+        self.settings.live.clear();
+        self.live = Default::default();
+        notes::close_where(|c| c.key.starts_with("live:"));
         self.unsent.clear();
         self.sent.clear();
         self.history.clear();
@@ -524,6 +539,17 @@ impl App {
     }
 
     /// Test hook: as if the connection had broken off.
+    /// Test hook.
+    pub fn pretend_says(&mut self, id: &str, value: &str) {
+        if let Some(mut d) = self.home.device(id) {
+            match d.kind.as_str() {
+                "sensor" => d.text = Some(value.into()),
+                _ => (d.state, d.text) = (Some(value.into()), Some(value.into())),
+            }
+            self.on_net(NetMsg::Message(FromHome::State { id: id.into(), device: d }));
+        }
+    }
+
     pub fn pretend_offline(&mut self) {
         self.on_net(NetMsg::Offline("Home Assistant cannot be reached".into()));
     }
@@ -792,6 +818,7 @@ impl App {
             art,
             graph: self.graph(),
             timers: self.timer_rows(),
+            lines: self.live_lines(),
             mates: self.shown_devices().into_iter().filter_map(|id| Some((self.mates(&id)?, id))).map(|(m, id)| (id, m)).collect(),
             song: self.song(),
         }

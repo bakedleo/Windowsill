@@ -34,6 +34,16 @@ pub struct Notice {
     pub icon: Option<String>,
     pub sound: String,
     pub critical: bool,
+    /// It stays, and later ones with its tag only change it. With `ring` such a change is worth a sound.
+    pub live: bool,
+    pub ring: bool,
+    /// Percent, and the words below the bar.
+    pub progress: Option<f64>,
+    pub progress_left: Option<String>,
+    pub progress_right: Option<String>,
+    /// Only a silent change (worked out here).
+    #[serde(skip)]
+    pub update: bool,
     /// Read out, and with `only_aloud` not shown at all (after a chime, unless that is false).
     pub aloud: bool,
     pub only_aloud: bool,
@@ -49,6 +59,7 @@ impl Notice {
             return None;
         }
         n.buttons.truncate(5);
+        n.progress = n.progress.filter(|p| p.is_finite()).map(|p| p.clamp(0.0, 100.0));
         Some(n)
     }
 }
@@ -175,6 +186,18 @@ impl History {
             ..Past::default()
         };
         self.put(past);
+    }
+
+    /// A silent change of a live one: it stays where it is, and read or not.
+    pub fn update(&mut self, n: &Notice, at: i64) {
+        let Some(i) = self.0.iter().position(|p| p.tag.is_some() && p.tag == n.tag) else {
+            return self.add(n, at);
+        };
+        let old = self.0[i].clone();
+        self.add(n, old.at);
+        let mut new = self.0.remove(0);
+        new.seen = old.seen;
+        self.0.insert(i.min(self.0.len()), new);
     }
 
     /// One of the app itself. Returns its id.

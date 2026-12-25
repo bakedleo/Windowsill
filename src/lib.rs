@@ -12,6 +12,7 @@ pub mod core {
     pub mod home;
     pub mod icon;
     pub mod limit;
+    pub mod live;
     pub mod monitor;
     pub mod notice;
     pub mod pc;

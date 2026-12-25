@@ -20,6 +20,7 @@ mod app {
     pub mod field;
     pub mod gdi;
     pub mod graph;
+    pub mod live;
     pub mod look;
     pub mod net;
     pub mod notes;
@@ -256,6 +257,24 @@ fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::A
                     let part: Vec<&str> = arg.split(',').collect();
                     if let [id, side, text] = part[..] {
                         state.borrow_mut().set_limit(id, side == "above", text);
+                    }
+                }
+                // id=value: what a device says from now on ("sensor.x=120", "cover.garage=open")
+                "says" => {
+                    if let Some((id, value)) = arg.split_once('=') {
+                        state.borrow_mut().pretend_says(id, value);
+                    }
+                }
+                // id=target, or id=+index of the minutes
+                "live" => {
+                    if let Some((id, what)) = arg.split_once('=') {
+                        match what.strip_prefix('+') {
+                            Some(i) => state.borrow_mut().set_live_after(id, i.parse().unwrap_or(0)),
+                            None => {
+                                state.borrow_mut().put_live(id, Some(Default::default()));
+                                state.borrow_mut().set_live_target(id, what);
+                            }
+                        }
                     }
                 }
                 "setup" => push(Cmd::SetupFile { save: arg.starts_with('+'), file: arg.trim_start_matches('+').into() }),

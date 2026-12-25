@@ -9,6 +9,7 @@ export struct PinRow { id: int, name: string, sub: string, icon: image, acts: st
 export struct PinChoice { header: bool, id: string, name: string, kind: string, icon: image, room: bool, pinned: bool }
 // a room, or a device whose changes can be reported
 export struct WatchRow { header: bool, id: string, name: string, kind: string, icon: image, choices: [string], index: int }
+export struct LiveRow { id: string, name: string, about: string, icon: image, counts: bool, target: string, index: int, note: string }
 export struct LimitRow { id: string, name: string, about: string, icon: image, below: string, above: string, note: string }
 // something that happens by itself; minutes: -1 where there is no choice of them
 export struct AutoRow { icon: string, title: string, about: string, on: bool, back: bool, back-label: string, minutes: int, devices: string, none: bool, open: bool }
@@ -247,6 +248,13 @@ export component SettingsWindow inherits Window {
     in property <string> watch-nothing;
     callback watch-filtered();
     callback set-watch(string, int);
+    in property <[LiveRow]> live-rows;
+    in property <[string]> live-choices;
+    in-out property <int> live-choice;
+    callback live-add(int);
+    callback live-target(string, string);
+    callback live-after(string, int);
+    callback live-drop(string);
     in property <[LimitRow]> limit-rows;
     callback set-limit(string, bool, string);
     in property <[AutoRow]> auto-rows;
@@ -602,6 +610,30 @@ export component SettingsWindow inherits Window {
                         ComboBox { model: ["3 popup columns", "4 popup columns", "5 popup columns"]; current-index <=> root.note-width; accessible-label: "Width"; selected => { root.save-notes(); } }
                     }
                     HorizontalLayout { alignment: start; padding-top: 4px; Button { text: "Show one"; clicked => { root.try-note(); } } }
+                    if root.live-choices.length > 1 || root.live-rows.length > 0: VerticalLayout {
+                        spacing: 6px;
+                        padding-top: 10px;
+                        SectionTitle { text: "Live cards"; }
+                        Hint { text: "One notification that keeps itself up to date: how far a probe is from its target, or how long a door has been open. It comes with a sound, then changes silently, and rings again when the target is reached or after another hour. If you close it, it stays in the popup until it is over."; }
+                        Rectangle { height: 4px; }
+                        for r in root.live-rows: VerticalLayout {
+                            spacing: 4px;
+                            SettingCard {
+                                picture: r.icon;
+                                title: r.name;
+                                description: r.about;
+                                control-width: 270px; fill: true;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    if r.counts: NumberField { title: "Target"; whose: r.name; value: r.target; typed(t) => { root.live-target(r.id, t); } }
+                                    if !r.counts: ComboBox { horizontal-stretch: 1; model: ["At once", "After 1 minute", "After 5 minutes", "After 10 minutes", "After 20 minutes", "After 1 hour"]; current-index: r.index; accessible-label: r.name; selected => { root.live-after(r.id, self.current-index); } }
+                                    VerticalLayout { alignment: end; Button { text: "Remove"; accessible-label: "Remove " + r.name; clicked => { root.live-drop(r.id); } } }
+                                }
+                            }
+                            if r.note != "": Text { text: "  " + r.note; color: Look.bad; font-size: 12px; wrap: word-wrap; }
+                        }
+                        if root.live-choices.length > 1: HorizontalLayout { alignment: start; ComboBox { width: 300px; model: root.live-choices; current-index <=> root.live-choice; accessible-label: "Add a device with a live card"; selected => { root.live-add(self.current-index); } } }
+                    }
                     if root.limit-rows.length > 0: VerticalLayout {
                         spacing: 6px;
                         padding-top: 10px;

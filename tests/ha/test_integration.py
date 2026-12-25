@@ -194,6 +194,10 @@ async def test_every_kind_is_described(s, house):
         "level": 33,
         "steps": 3,
     }
+    # how long it has been open, for those that are
+    ages = {name: d.pop("age") for name, d in told.items() if "age" in d}
+    assert {"Curtain", "Office Window"} <= set(ages) and "Front Door" not in ages
+    assert all(0 <= age < 3600 for age in ages.values())
     assert told["Curtain"] == {
         "kind": "cover",
         "icon": "mdi:curtains",
@@ -968,6 +972,19 @@ async def test_notification_with_everything(s, den):
         await den.close()
 
 
+async def test_live_notification(s, den):
+    await den.connect()
+    await tell(s, den, ["notify"])
+    wash = {"message": "Spinning", "tag": "wash", "live": True, "icon": "mdi:washing-machine"}
+    more = {"progress": 60.5, "progress_left": "Spinning", "progress_right": "12 min"}
+    got = (await notified(s, den, "windowsill.send_notification", **wash, **more))["data"]
+    assert got.pop("id")
+    assert got == wash | more | {"ring": False, "buttons": [], "sound": "default", "critical": False}
+    done = (await notified(s, den, "windowsill.send_notification", **wash, sound="reminder"))["data"]
+    assert (done["ring"], done["sound"], "progress" in done) == (True, "reminder", False)
+    await den.close()
+
+
 async def test_bad_notifications(s, den):
     await den.connect()
     await tell(s, den, ["notify"])
@@ -984,6 +1001,10 @@ async def test_bad_notifications(s, den):
         {"message": "x", "buttons": [button] * 6},
         {"message": "x", "buttons": [button] * 5, "reply": "Reply"},
         {"message": "x", "tag": ""},
+        {"message": "x", "icon": "garage"},
+        {"message": "x", "live": True},
+        {"message": "x", "tag": "wash", "progress": 5},
+        {"message": "x", "tag": "wash", "live": True, "progress": 101},
     ):
         with pytest.raises(AssertionError):
             await s.home.call("windowsill.send_notification", NOTIFY, **data)

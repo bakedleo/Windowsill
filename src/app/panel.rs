@@ -7,6 +7,7 @@ use crate::app::cards;
 use crate::app::field;
 use crate::app::gdi::Buffer;
 use crate::app::graph::{self, Graph};
+use crate::app::live::Line as LiveLine;
 use crate::app::look;
 use crate::app::pictures::Art;
 use crate::app::sheet::{inside, same, Plan, Sheet};
@@ -209,6 +210,8 @@ pub struct State {
     /// The last day of the sensor whose page is open.
     pub graph: Option<Arc<Graph>>,
     pub timers: Vec<windowsill::core::timers::Row>,
+    /// Live cards.
+    pub lines: Vec<LiveLine>,
 }
 
 impl State {
@@ -248,13 +251,38 @@ impl Maker {
 
 /// The most timers that are shown; the others wait their turn.
 const TIMERS: usize = 3;
+const LINES: usize = 2;
 
 impl Maker {
-    /// The running timers, one below the other. Returns the height.
-    fn timers(&mut self, p: &Palette, rows: &[windowsill::core::timers::Row]) -> f32 {
-        use windowsill::core::timers::Do;
+    /// Live cards, one below the other, and the running timers. Returns the height.
+    fn strip(&mut self, p: &Palette, lines: &[LiveLine], timers: &[windowsill::core::timers::Row]) -> f32 {
         let w = self.w - 28.0;
         let mut y = 6.0;
+        for (i, l) in lines.iter().take(LINES).enumerate() {
+            self.put(14.0, y, w, 58.0, Draw::Box { color: p.card, border: Some(p.line), radius: 14.0, hot: Some(p.card_hover) }, Some(l.act.clone()));
+            self.icon(26.0, y, 24.0, if l.part.is_some() || !l.below.is_empty() { 38.0 } else { 58.0 }, &l.icon, 22.0, l.color);
+            let f = font(14.0, 650, self.s);
+            let short = measure(&l.short, f) as f32 / self.s + 4.0;
+            let title = if i + 1 == LINES && lines.len() > LINES { format!("{} (+{} more)", l.title, lines.len() - LINES) } else { l.title.clone() };
+            let one = if l.part.is_some() || !l.below.is_empty() { 24.0 } else { 44.0 };
+            self.text(60.0, y + 7.0, w - 68.0 - short, one, &title, 13.5, 400, p.text);
+            self.put(w - short, y + 7.0, short, one, Draw::Text { text: l.short.clone(), font: f, color: p.text, align: Align::Right }, None);
+            if let Some(part) = l.part {
+                self.put(60.0, y + 39.0, w - 60.0, 6.0, Draw::Box { color: mix(p.card, p.text, 0.16), border: None, radius: 3.0, hot: None }, None);
+                if part > 0.0 {
+                    self.put(60.0, y + 39.0, ((w - 60.0) * part).max(6.0), 6.0, Draw::Box { color: l.color, border: None, radius: 3.0, hot: None }, None);
+                }
+            } else if !l.below.is_empty() {
+                self.text(60.0, y + 30.0, w - 64.0, 20.0, &l.below, 12.5, 400, p.text_dim);
+            }
+            y += 64.0;
+        }
+        self.timers(p, timers, y)
+    }
+
+    fn timers(&mut self, p: &Palette, rows: &[windowsill::core::timers::Row], mut y: f32) -> f32 {
+        use windowsill::core::timers::Do;
+        let w = self.w - 28.0;
         for r in rows.iter().take(TIMERS) {
             self.put(14.0, y, w, 42.0, Draw::Box { color: p.card, border: Some(p.line), radius: 14.0, hot: None }, None);
             let color = if r.paused { p.text_dim } else { p.accent };
@@ -618,7 +646,8 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
     m.zone = Zone::Foot;
     let mut foot = 0.0;
     // (the popup gets that much higher: what is on it stays as it is)
-    let strip = if (popup || matches!(state.view, View::Empty { .. })) && !state.timers.is_empty() { m.timers(p, &state.timers) } else { 0.0 };
+    let strip =
+        if (popup || matches!(state.view, View::Empty { .. })) && !(state.timers.is_empty() && state.lines.is_empty()) { m.strip(p, &state.lines, &state.timers) } else { 0.0 };
     m.dy = strip;
     if let Some(n) = &state.note {
         m.icon(16.0, 5.0, 18.0, 22.0, "alert-circle-outline", 17.0, p.err);

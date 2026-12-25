@@ -54,6 +54,30 @@ send_notification:
           example: Office
           selector:
             text:
+    live:
+      collapsed: true
+      fields:
+        live:
+          default: false
+          selector:
+            boolean:
+        progress:
+          example: 60
+          selector:
+            number:
+              min: 0
+              max: 100
+              step: any
+              mode: box
+              unit_of_measurement: "%"
+        progress_left:
+          example: Spinning
+          selector:
+            text:
+        progress_right:
+          example: 12 min
+          selector:
+            text:
     more:
       collapsed: true
       fields:
@@ -62,7 +86,7 @@ send_notification:
           selector:
             text:
         sound:
-          default: default
+          example: reminder
           selector:
             select:
               translation_key: sound
@@ -72,6 +96,10 @@ send_notification:
                 - mail
                 - reminder
                 - none
+        icon:
+          example: mdi:garage-open-variant
+          selector:
+            icon:
         critical:
           default: false
           selector:

@@ -98,13 +98,19 @@
         "url": { "name": "Open a page", "description": "What a click on the notification opens: a web address, or a page of Home Assistant that starts with a slash, such as /lovelace/cameras." },
         "room": { "name": "Open a room", "description": "The name of a room shared with the PC. A click on the notification opens its panel." },
         "tag": { "name": "Tag", "description": "A name of your own. A later notification with the same tag takes the place of this one, and Clear notification takes it away." },
-        "sound": { "name": "Sound", "description": "What Windows plays." },
-        "critical": { "name": "Critical", "description": "Asks Windows 11 to show it even while Do not disturb is on. Windows lets the person at the PC decide about that. It is also shown at once while something is full-screen on the PC." },
+        "sound": { "name": "Sound", "description": "What the PC plays. A change of a live notification is silent unless you choose a sound." },
+        "icon": { "name": "Icon", "description": "One of Home Assistant's own icons, such as mdi:garage-open-variant." },
+        "live": { "name": "Live", "description": "It stays, and also shows in the popup. Send it again with the same tag to change it, and end it with Clear notification. Needs a tag." },
+        "progress": { "name": "Progress", "description": "How far it is, in percent. Shown as a bar." },
+        "progress_left": { "name": "Text below the bar, left", "description": "A few words, such as what is being done." },
+        "progress_right": { "name": "Text below the bar, right", "description": "A few words, such as how long it still takes." },
+        "critical": { "name": "Critical", "description": "Shows it at once even while Do not disturb is on or something is full-screen on the PC. It stays until somebody closes it." },
         "aloud": { "name": "Read it out", "description": "The PC also says the text, with the voice that is set in Windows." }
       },
       "sections": {
         "answers": { "name": "Buttons and reply" },
         "click": { "name": "When it is clicked" },
+        "live": { "name": "Live, with progress" },
         "more": { "name": "More" }
       }
     },

@@ -18,6 +18,11 @@ use windowsill::core::{address, protocol};
 
 #[derive(Debug, Clone)]
 pub enum UiAct {
+    /// Live cards: a device more, its target, its minutes, and one less.
+    LiveAdd(i32),
+    LiveTarget(String, String),
+    LiveAfter(String, i32),
+    LiveDrop(String),
     Pair,
     Forget,
     TryAgain,
@@ -229,7 +234,8 @@ impl App {
                 w.set_note_corner(Corner::ALL.iter().position(|c| *c == n.corner).unwrap_or(3) as i32);
                 w.set_note_width(n.columns.clamp(3, 5) as i32 - 3);
                 self.fill_watched(w);
-                self.fill_limits(w)
+                self.fill_limits(w);
+                self.fill_live(w)
             }
             _ => {}
         }
@@ -388,6 +394,10 @@ impl App {
             UiAct::UndoSetup => self.undo_setup(&w),
             UiAct::Watch(id, i) => self.set_watched(&id, i),
             UiAct::Limit(id, above, text) => self.set_limit(&id, above, &text),
+            UiAct::LiveAdd(i) => self.add_live(i),
+            UiAct::LiveTarget(id, text) => self.set_live_target(&id, &text),
+            UiAct::LiveAfter(id, i) => self.set_live_after(&id, i),
+            UiAct::LiveDrop(id) => self.put_live(&id, None),
             UiAct::Button(e) => self.on_edit(&w, e),
             UiAct::Assistant(set) => {
                 self.set_assistant(set);
@@ -556,6 +566,10 @@ fn wire(w: &SettingsWindow) {
     w.on_setup_load(|| q(UiAct::LoadSetup));
     w.on_setup_back(|| q(UiAct::UndoSetup));
     w.on_set_watch(|id, i| q(UiAct::Watch(id.into(), i)));
+    w.on_live_add(|i| q(UiAct::LiveAdd(i)));
+    w.on_live_target(|id, text| q(UiAct::LiveTarget(id.into(), text.into())));
+    w.on_live_after(|id, i| q(UiAct::LiveAfter(id.into(), i)));
+    w.on_live_drop(|id| q(UiAct::LiveDrop(id.into())));
     w.on_set_limit(|id, above, text| q(UiAct::Limit(id.into(), above, text.into())));
     w.on_a_set_aloud(|on| q(UiAct::Assistant(Set::Aloud(on))));
     w.on_a_set_wake(|on| q(UiAct::Assistant(Set::Wake(on))));

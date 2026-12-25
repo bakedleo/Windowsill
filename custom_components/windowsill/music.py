@@ -75,8 +75,9 @@ def group_call(
 
 
 def with_age(described: dict[str, Any]) -> dict[str, Any]:
-    """Say how long ago the position in a song was right: the clock of the PC may be another."""
-    if "position_at" not in described:
-        return described
-    age = max(0.0, time.time() - described["position_at"])
-    return {**{k: v for k, v in described.items() if k != "position_at"}, "position_age": round(age, 1)}
+    """Say how long ago something was, not when: the clock of the PC may be another."""
+    out = dict(described)
+    for at, age in (("position_at", "position_age"), ("since", "age")):
+        if at in out:
+            out[age] = round(max(0.0, time.time() - out.pop(at)), 1)
+    return out

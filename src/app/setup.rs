@@ -89,6 +89,8 @@ impl App {
         self.design = Default::default();
         self.editor = Default::default();
         self.beyond.clear();
+        self.live = Default::default();
+        crate::app::notes::close_where(|c| c.key.starts_with("live:"));
         self.set_shortcuts();
         self.save();
         theme::set_appearance(&self.settings.appearance);

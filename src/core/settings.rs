@@ -4,6 +4,7 @@ use crate::core::appearance::Appearance;
 use crate::core::auto::Autos;
 use crate::core::button::Button;
 use crate::core::limit::Limit;
+use crate::core::live::Wish;
 use crate::core::pc::Shared;
 use crate::core::stack::Corner;
 use crate::core::tiles::{Layout, Tile};
@@ -28,6 +29,8 @@ pub struct Settings {
     pub watched: BTreeMap<String, When>,
     /// Sensors that are reported when their number gets too low or too high.
     pub limits: BTreeMap<String, Limit>,
+    /// Devices with a live card.
+    pub live: BTreeMap<String, Wish>,
     /// Several commands behind one tile.
     pub buttons: Vec<Button>,
     /// Never given out twice either.

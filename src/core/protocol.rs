@@ -152,6 +152,8 @@ pub struct Device {
     pub length: Option<u32>,
     pub position: Option<u32>,
     pub position_age: f64,
+    /// Seconds: how long it has been open, unlocked or on already. From version 0.13 of the integration on.
+    pub age: Option<f64>,
     /// When this was heard, on this PC's own clock.
     #[serde(skip)]
     pub heard: u64,
