@@ -46,6 +46,7 @@ pub enum UiAct {
     Watch(String, i32),
     /// A number for a sensor to stay below (true) or above, as typed.
     Limit(String, bool, String),
+    Button(crate::app::buttons::Edit),
 }
 
 pub const PAGE_CONNECTION: i32 = 0;
@@ -111,6 +112,7 @@ impl App {
             w.window().set_size(slint::LogicalSize::new(1040f32.min(m.w as f32 / k - 40.0), 800f32.min(m.h as f32 / k - 60.0)));
             wire(&w);
             crate::app::designer::wire(&w);
+            crate::app::buttons::wire(&w);
             self.settings_win = Some(w);
         }
         self.fill_settings();
@@ -387,6 +389,7 @@ impl App {
             }
             UiAct::Watch(id, i) => self.set_watched(&id, i),
             UiAct::Limit(id, above, text) => self.set_limit(&id, above, &text),
+            UiAct::Button(e) => self.on_edit(&w, e),
         }
     }
 

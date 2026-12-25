@@ -1,5 +1,6 @@
 import { Button, CheckBox, LineEdit, ScrollView, Switch } from "std-widgets.slint";
-import { Look, Icon, Hint, PageTitle, SectionTitle, Tool, ShortcutBox } from "look.slint";
+import { Look, Icon, Hint, PageTitle, SectionTitle, Tool, ShortcutBox, IconButton } from "look.slint";
+import { ButtonEditor, StepRow } from "button.slint";
 
 export struct IconTile { name: string, image: image }
 // a line of the list: the name of a room, or a device
@@ -77,6 +78,30 @@ export component PopupPage inherits Rectangle {
     in property <string> risk;
     in property <bool> asks;
     callback set-asks(bool);
+    // it is a button of the user's own
+    in property <bool> is-button;
+    callback new-button();
+    callback edit-button();
+    // the editor of a button
+    in property <bool> b-editing;
+    in-out property <string> b-name;
+    in property <image> b-icon;
+    in property <bool> b-stop;
+    in property <bool> b-full;
+    in property <string> b-risk;
+    in property <[string]> b-devices;
+    in property <[StepRow]> b-steps;
+    callback b-close();
+    callback b-renamed();
+    callback b-device(int, int);
+    callback b-does(int, int);
+    callback b-value(int, string);
+    callback b-move(int, bool);
+    callback b-remove(int);
+    callback b-add();
+    callback b-add-wait();
+    callback b-set-stop(bool);
+    callback b-delete();
     // the icons
     in-out property <bool> picking;
     in-out property <string> icon-filter;
@@ -247,6 +272,7 @@ export component PopupPage inherits Rectangle {
                     }
                 }
             }
+            Button { text: "New button"; clicked => { root.new-button(); } }
         }
 
         // ------------------------------------------------------------ the popup
@@ -411,23 +437,13 @@ export component PopupPage inherits Rectangle {
                 if root.chosen != "": VerticalLayout {
                     spacing: 5px;
                     SectionTitle { text: root.tile-usual; overflow: elide; }
-                    LineEdit { text <=> root.tile-name; placeholder-text: root.tile-usual; accessible-label: "Name of the tile"; edited => { root.tile-renamed(); } }
-                    HorizontalLayout {
+                    if root.is-button: Button { text: "Edit steps"; clicked => { root.edit-button(); } }
+                    if !root.is-button: LineEdit { text <=> root.tile-name; placeholder-text: root.tile-usual; accessible-label: "Name of the tile"; edited => { root.tile-renamed(); } }
+                    if !root.is-button: HorizontalLayout {
                         height: 38px;
                         spacing: 10px;
                         Text { text: "Icon"; color: Look.text; vertical-alignment: center; horizontal-stretch: 1; }
-                        Rectangle {
-                            width: 44px;
-                            border-radius: 5px;
-                            border-width: 1px;
-                            border-color: Look.card-border;
-                            background: ita.has-hover ? Look.nav-hover : Look.card;
-                            accessible-role: button;
-                            accessible-label: "Choose an icon";
-                            accessible-action-default => { ita.clicked(); }
-                            ita := TouchArea { mouse-cursor: pointer; clicked => { root.icon-filter = ""; root.icons-filtered(); root.picking = true; } }
-                            Image { source: root.tile-icon; width: 24px; height: 24px; colorize: Look.text; }
-                        }
+                        IconButton { image: root.tile-icon; clicked => { root.icon-filter = ""; root.icons-filtered(); root.picking = true; } }
                     }
                     Text { text: "Size"; color: Look.text; }
                     HorizontalLayout {
@@ -478,6 +494,28 @@ export component PopupPage inherits Rectangle {
         border-radius: 6px;
         background: Look.text;
         out-text := Text { text: "Let go to remove it"; color: Look.page; font-size: 12px; }
+    }
+
+    if root.b-editing: ButtonEditor {
+        name <=> root.b-name;
+        image: root.b-icon;
+        stop: root.b-stop;
+        full: root.b-full;
+        risk: root.b-risk;
+        devices: root.b-devices;
+        steps: root.b-steps;
+        close => { root.b-close(); }
+        renamed => { root.b-renamed(); }
+        pick-icon => { root.icon-filter = ""; root.icons-filtered(); root.picking = true; }
+        device(i, to) => { root.b-device(i, to); }
+        does(i, to) => { root.b-does(i, to); }
+        value(i, t) => { root.b-value(i, t); }
+        move(i, up) => { root.b-move(i, up); }
+        remove(i) => { root.b-remove(i); }
+        add => { root.b-add(); }
+        add-wait => { root.b-add-wait(); }
+        set-stop(on) => { root.b-set-stop(on); }
+        delete => { root.b-delete(); }
     }
 
     // ---------------------------------------------------------------- the icons

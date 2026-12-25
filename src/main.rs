@@ -11,6 +11,7 @@ slint::include_modules!();
 
 #[cfg(windows)]
 mod app {
+    pub mod buttons;
     pub mod cards;
     pub mod designer;
     pub mod gdi;
@@ -211,6 +212,8 @@ fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::A
                 // a left click on this icon acts at once
                 "clickacts" => push(Cmd::Ui(app::ui::UiAct::PinClick(number, 1))),
                 // "sensor.x,above,75"
+                // the button editor: see Edit::read
+                "button" => push(Cmd::Ui(app::ui::UiAct::Button(app::buttons::Edit::read(&arg)))),
                 "over" => app::panel::point_at(number as i32),
                 "limit" => {
                     let part: Vec<&str> = arg.split(',').collect();

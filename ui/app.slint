@@ -1,7 +1,8 @@
 import { Button, ComboBox, LineEdit, Switch, ScrollView, Palette } from "std-widgets.slint";
 import { Look, Icon, Hint, PageTitle, SectionTitle, ShortcutBox } from "look.slint";
 import { PopupPage, DesignRow, DesignTile, IconTile } from "popup.slint";
-export { Look, DesignRow, DesignTile, IconTile }
+import { StepRow } from "button.slint";
+export { Look, DesignRow, DesignTile, IconTile, StepRow }
 
 // an icon beside the clock; acts: what a click can do instead of opening the controls
 export struct PinRow { id: int, name: string, sub: string, icon: image, acts: string, click: int, shortcut: string, recording: bool, note: string }
@@ -200,6 +201,29 @@ export component SettingsWindow inherits Window {
     callback d-record(bool);
     callback d-key-down();
     callback d-clear-shortcut();
+    // a button of the user's own
+    in property <bool> d-is-button;
+    in property <bool> b-editing;
+    in-out property <string> b-name;
+    in property <image> b-icon;
+    in property <bool> b-stop;
+    in property <bool> b-full;
+    in property <string> b-risk;
+    in property <[string]> b-devices;
+    in property <[StepRow]> b-steps;
+    callback b-new();
+    callback b-open();
+    callback b-close();
+    callback b-renamed();
+    callback b-device(int, int);
+    callback b-does(int, int);
+    callback b-value(int, string);
+    callback b-move(int, bool);
+    callback b-remove(int);
+    callback b-add();
+    callback b-add-wait();
+    callback b-set-stop(bool);
+    callback b-delete();
 
     // pins
     in property <[PinRow]> pins;
@@ -450,6 +474,28 @@ export component SettingsWindow inherits Window {
                 record(a) => { root.d-record(a); }
                 key-down => { root.d-key-down(); }
                 clear-shortcut => { root.d-clear-shortcut(); }
+                is-button: root.d-is-button;
+                new-button => { root.b-new(); }
+                edit-button => { root.b-open(); }
+                b-editing: root.b-editing;
+                b-name <=> root.b-name;
+                b-icon: root.b-icon;
+                b-stop: root.b-stop;
+                b-full: root.b-full;
+                b-risk: root.b-risk;
+                b-devices: root.b-devices;
+                b-steps: root.b-steps;
+                b-close => { root.b-close(); }
+                b-renamed => { root.b-renamed(); }
+                b-device(a, b) => { root.b-device(a, b); }
+                b-does(a, b) => { root.b-does(a, b); }
+                b-value(a, b) => { root.b-value(a, b); }
+                b-move(a, b) => { root.b-move(a, b); }
+                b-remove(a) => { root.b-remove(a); }
+                b-add => { root.b-add(); }
+                b-add-wait => { root.b-add-wait(); }
+                b-set-stop(a) => { root.b-set-stop(a); }
+                b-delete => { root.b-delete(); }
             }
 
             if root.page == 3: sv7 := ScrollView {

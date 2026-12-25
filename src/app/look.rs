@@ -25,6 +25,7 @@ const TEAL: (u32, u32) = (0x5fe3d0, 0x1b9aa8);
 const INDIGO: (u32, u32) = (0xa9b8ff, 0x5c6ad8);
 const PURPLE: (u32, u32) = (0xc79bff, 0x8052dc);
 const CORAL: (u32, u32) = (0xff9d8a, 0xdf5767);
+const PINK: (u32, u32) = (0xff9cc0, 0xd2517f);
 const BLUE: (u32, u32) = (0x7fb8ff, 0x436fdc);
 const YELLOW: (u32, u32) = (0xffc857, 0xf09a2a);
 
@@ -52,6 +53,7 @@ pub fn hues(p: &Palette, id: &str, d: &Device) -> (u32, u32) {
         "humidifier" => BLUE,
         "media_player" | "volume" => PURPLE,
         "scene" | "script" => CORAL,
+        cards::MACRO => PINK,
         "sensor" | "binary_sensor" => match d.class.as_deref().unwrap_or("") {
             "temperature" | "heat" | "smoke" | "gas" | "carbon_monoxide" | "problem" | "safety" => CORAL,
             "humidity" | "moisture" | "cold" | "water" => BLUE,

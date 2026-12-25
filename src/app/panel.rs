@@ -43,6 +43,10 @@ pub enum Act {
     Notices,
     Notice(String),
     ClearNotices,
+    /// What a button of the user's own does.
+    Edit {
+        button: String,
+    },
     /// Settings, where the popup is designed.
     Design,
     /// The popup was dragged to here, and stays.
@@ -144,6 +148,8 @@ pub enum Light {
 pub struct Question {
     pub icon: String,
     pub text: String,
+    /// What it is about, if the question itself does not say it.
+    pub more: String,
     pub yes: String,
 }
 
@@ -602,7 +608,10 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool) -> Plan {
         m.put(10.0, 0.0, w - 20.0, over - 10.0, sheet, None);
         m.icon(10.0, 16.0, w - 20.0, 40.0, &q.icon, 34.0, p.warn);
         let f = font(16.0, 600, s);
-        m.put(24.0, 64.0, w - 48.0, 26.0, Draw::Text { text: q.text.clone(), font: f, color: p.text, align: Align::Center }, None);
+        let top = if q.more.is_empty() { 64.0 } else { 54.0 };
+        m.put(24.0, top, w - 48.0, 26.0, Draw::Text { text: q.text.clone(), font: f, color: p.text, align: Align::Center }, None);
+        let f = font(13.0, 400, s);
+        m.put(24.0, 79.0, w - 48.0, 22.0, Draw::Text { text: q.more.clone(), font: f, color: p.text_dim, align: Align::Center }, None);
         let bw = (w - 20.0 - 32.0 - 10.0) / 2.0;
         m.button(p, 26.0, 112.0, bw, 46.0, "Cancel", cards::Face::Usual, 12.0, Act::NotNow);
         m.button(p, 36.0 + bw, 112.0, bw, 46.0, &q.yes, cards::Face::Chosen, 12.0, Act::Yes);

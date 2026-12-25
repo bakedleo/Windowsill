@@ -66,6 +66,22 @@ export component Tool inherits Rectangle {
     Icon { text: root.icon; color: root.enabled ? Look.text : Look.text-faint; opacity: root.enabled ? 1 : 0.5; }
 }
 
+// a switch-like square with a picture: opens the list of icons
+export component IconButton inherits Rectangle {
+    in property <image> image;
+    callback clicked();
+    width: 44px;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: Look.card-border;
+    background: ita.has-hover ? Look.nav-hover : Look.card;
+    accessible-role: button;
+    accessible-label: "Choose an icon";
+    accessible-action-default => { ita.clicked(); }
+    ita := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    Image { source: root.image; width: 24px; height: 24px; colorize: Look.text; }
+}
+
 // a keyboard shortcut, and pressing another one
 export component ShortcutBox inherits HorizontalLayout {
     in property <string> shortcut;

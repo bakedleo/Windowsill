@@ -25,6 +25,12 @@ You design the popup under *Settings > Popup*: drag a device to any spot, drag i
 names, tiles a name, an icon and a size of your choice, and the grid as many columns and rows as fit the screen.
 Volume, monitors off, lock and sleep of the PC itself can be tiles too, and a keyboard shortcut can open the popup.
 
+A button of your own runs several commands, one after the other. *New button* under the list of devices makes
+one: each step is a device and what it should do, or a wait of some seconds. Everything shared with the PC
+can be used, and the PC's own volume, monitors, lock and sleep. While it runs, the tile shows how far it is;
+right-click it to see each step, or to stop it. If a step fails you are told which one, and the others still run,
+unless you choose that it stops there. A button that unlocks or opens something asks first.
+
 Under *Settings > Pins* a room or a single device gets an icon of its own beside the clock. The icon shows how the
 device is: a lamp in its color while it is on, a lock that is open or closed, the number of a temperature or humidity.
 A click opens the controls; for a device you can choose that a left click switches it instead. Each pin can have a

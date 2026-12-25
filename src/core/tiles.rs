@@ -263,6 +263,7 @@ pub fn first_size(d: &Device) -> Size {
     match d.kind.as_str() {
         "media_player" | "climate" => Size::Large,
         "volume" => Size::Tall,
+        "macro" => Size::Wide,
         _ => Size::Small,
     }
 }

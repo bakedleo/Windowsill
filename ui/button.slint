@@ -1,0 +1,176 @@
+import { Button, ComboBox, LineEdit, ScrollView, Switch } from "std-widgets.slint";
+import { Look, Icon, Hint, SectionTitle, Tool, IconButton } from "look.slint";
+
+// a step of a button: a device and what it does, or a wait
+export struct StepRow { wait: bool, device: int, choices: [string], does: int, has-value: bool, value: string, unit: string, note: string }
+
+component StepLine inherits Rectangle {
+    in property <int> number;
+    in property <StepRow> step;
+    in property <[string]> devices;
+    in property <bool> first;
+    in property <bool> last;
+    callback device(int);
+    callback does(int);
+    callback value(string);
+    callback move(bool);
+    callback remove();
+    border-radius: 6px;
+    background: Look.card;
+    border-width: 1px;
+    border-color: Look.card-border;
+    VerticalLayout {
+        padding: 8px;
+        padding-left: 12px;
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text { width: 20px; text: root.number; color: Look.text-dim; font-weight: 600; vertical-alignment: center; }
+            if root.step.wait: Text { text: "Wait"; color: Look.text; vertical-alignment: center; horizontal-stretch: 1; }
+            if !root.step.wait: ComboBox {
+                horizontal-stretch: 3;
+                min-width: 100px;
+                model: root.devices;
+                current-index: root.step.device;
+                accessible-label: "Device of step " + root.number;
+                selected => { root.device(self.current-index); }
+            }
+            if !root.step.wait && root.step.device > 0: ComboBox {
+                horizontal-stretch: 2;
+                min-width: 90px;
+                model: root.step.choices;
+                current-index: root.step.does;
+                accessible-label: "What step " + root.number + " does";
+                selected => { root.does(self.current-index); }
+            }
+            if root.step.has-value: LineEdit {
+                width: 66px;
+                text: root.step.value;
+                horizontal-alignment: right;
+                accessible-label: "Number for step " + root.number;
+                accepted => { root.value(self.text); }
+                changed has-focus => { if (!self.has-focus) { root.value(self.text); } }
+            }
+            if root.step.has-value && root.step.unit != "": Text { text: root.step.unit; color: Look.text-dim; vertical-alignment: center; }
+            HorizontalLayout {
+                Tool { icon: "\u{E70E}"; label: "Step " + root.number + " up"; enabled: !root.first; clicked => { root.move(true); } }
+                Tool { icon: "\u{E70D}"; label: "Step " + root.number + " down"; enabled: !root.last; clicked => { root.move(false); } }
+                Tool { icon: "\u{E711}"; label: "Remove step " + root.number; clicked => { root.remove(); } }
+            }
+        }
+        if root.step.note != "": Hint { text: root.step.note; color: Look.bad; }
+    }
+}
+
+export component ButtonEditor inherits Rectangle {
+    in-out property <string> name;
+    in property <image> image;
+    in property <bool> stop;
+    in property <bool> full;
+    in property <string> risk;
+    in property <[string]> devices;
+    in property <[StepRow]> steps;
+    callback close();
+    callback renamed();
+    callback pick-icon();
+    callback device(int, int);
+    callback does(int, int);
+    callback value(int, string);
+    callback move(int, bool);
+    callback remove(int);
+    callback add();
+    callback add-wait();
+    callback set-stop(bool);
+    callback delete();
+    // "Delete button" was pressed once
+    property <bool> sure;
+
+    background: #00000070;
+    TouchArea { clicked => { root.close(); } scroll-event(e) => { return accept; } }
+    Rectangle {
+        width: min(680px, parent.width - 32px);
+        height: min(700px, parent.height - 32px);
+        border-radius: 10px;
+        background: Look.page;
+        border-width: 1px;
+        border-color: Look.line;
+        TouchArea { }
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            HorizontalLayout {
+                height: 32px;
+                Text { text: "Edit button"; font-size: 20px; font-weight: 600; color: Look.text; vertical-alignment: center; horizontal-stretch: 1; }
+                Tool { icon: "\u{E711}"; label: "Close"; clicked => { root.close(); } }
+            }
+            HorizontalLayout {
+                height: 38px;
+                spacing: 8px;
+                IconButton { image: root.image; clicked => { root.pick-icon(); } }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    LineEdit {
+                        text <=> root.name;
+                        placeholder-text: "Name, such as Movie night";
+                        accessible-label: "Name of the button";
+                        edited => { root.renamed(); }
+                        init => { if (root.name == "") { self.focus(); } }
+                    }
+                }
+            }
+            SectionTitle { text: "Steps, from top to bottom"; }
+            Rectangle {
+                vertical-stretch: 1;
+                view := ScrollView {
+                    width: parent.width;
+                    height: parent.height;
+                    content-width: self.visible-width;
+                    content-height: max(self.visible-height, body.preferred-height);
+                    body := VerticalLayout {
+                        width: view.visible-width;
+                        alignment: start;
+                        spacing: 6px;
+                        padding-right: 10px;
+                        if root.steps.length == 0: Hint { text: "This button does nothing yet. Add a step, and choose a device and what it should do."; }
+                        for st[i] in root.steps: StepLine {
+                            number: i + 1;
+                            step: st;
+                            devices: root.devices;
+                            first: i == 0;
+                            last: i == root.steps.length - 1;
+                            device(to) => { root.device(i, to); }
+                            does(to) => { root.does(i, to); }
+                            value(t) => { root.value(i, t); }
+                            move(up) => { root.move(i, up); }
+                            remove => { root.remove(i); }
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: 8px;
+                            padding-top: 4px;
+                            Button { text: "Add step"; enabled: !root.full; clicked => { root.add(); } }
+                            Button { text: "Add wait"; enabled: !root.full; clicked => { root.add-wait(); } }
+                        }
+                    }
+                }
+            }
+            if root.risk != "": Hint { text: root.risk; color: Look.warn; }
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    Text { text: "Stop if a step fails"; color: Look.text; }
+                    Hint { text: "Otherwise the other steps still run. Either way you are told what failed."; }
+                }
+                VerticalLayout { alignment: center; Switch { checked: root.stop; accessible-label: "Stop if a step fails"; toggled => { root.set-stop(self.checked); } } }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Button { text: root.sure ? "Really delete it" : "Delete button"; clicked => { if (root.sure) { root.delete(); } else { root.sure = true; } } }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "Done"; primary: true; clicked => { root.close(); } }
+            }
+        }
+    }
+}

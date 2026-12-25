@@ -1,5 +1,6 @@
 //! The app itself: what is shared, what is pinned, and what every command does.
 
+use crate::app::buttons::Editor;
 use crate::app::cards;
 use crate::app::designer::Designer;
 use crate::app::net::{self, Link, NetMsg, Target};
@@ -16,6 +17,7 @@ use crate::{CountdownWindow, SettingsWindow};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use windowsill::core::button::{is_button, Run};
 use windowsill::core::demo::Demo;
 use windowsill::core::glyph;
 use windowsill::core::home::{badge, from_level, short_name, stepped, Home};
@@ -68,11 +70,11 @@ enum Online {
 
 /// Between two messages while a slider moves.
 const SLIDE_MS: u64 = 150;
-const NOTE_MS: u64 = 6000;
+pub(super) const NOTE_MS: u64 = 6000;
 /// After the last press on plus or minus, until the number is sent.
 const STEP_MS: u64 = 600;
 /// How long a scene looks pressed.
-const RAN_MS: u64 = 1500;
+pub(super) const RAN_MS: u64 = 1500;
 /// After "Monitors off", until they go off: the hand is still on the mouse, and would wake them.
 const DARK_MS: u64 = 1200;
 /// A change this soon after it was asked for here is no news.
@@ -109,14 +111,17 @@ pub struct App {
     /// The page of the popup.
     pub(super) page: usize,
     pub(super) design: Designer,
-    note: Option<(String, u64)>,
+    pub(super) note: Option<(String, u64)>,
     slid_at: u64,
     slide: Option<(String, u8)>,
     /// Numbers that are still being changed with plus and minus: what to send, and when.
     steps: HashMap<String, (Action, u64)>,
     /// What waits for a yes.
     ask: Option<(String, Action)>,
-    ran: Option<(String, u64)>,
+    pub(super) ran: Option<(String, u64)>,
+    /// Buttons of the user's own that are at work.
+    pub(super) runs_now: Vec<Run>,
+    pub(super) editor: Editor,
     /// Covers by device: the mark of the one asked for, and the picture once it came.
     art: HashMap<String, (String, Option<Arc<Art>>)>,
     /// The last day of the sensors that were looked at, and when it was asked for.
@@ -171,6 +176,8 @@ impl App {
             steps: HashMap::new(),
             ask: None,
             ran: None,
+            runs_now: vec![],
+            editor: Editor::default(),
             art: HashMap::new(),
             integration: None,
             days: HashMap::new(),
@@ -286,7 +293,7 @@ impl App {
             Used::Reply(id) => self.answer_notice(id, "reply".into(), Some(typed)),
             Used::Device(id) => {
                 self.open_panel(tray::MAIN);
-                if self.home.device(&id).is_some() {
+                if self.device(&id).is_some() {
                     self.screen = Screen::Page(id);
                     self.refresh();
                 }
@@ -457,6 +464,7 @@ impl App {
             NetMsg::Offline(why) => {
                 self.online = Online::No(why);
                 self.forget_plans();
+                self.buttons_offline();
                 if !std::mem::take(&mut self.sent).is_empty() {
                     self.not_answered("The connection broke off before Home Assistant confirmed your answer.");
                 }
@@ -509,6 +517,9 @@ impl App {
             }
             NetMsg::Message(FromHome::Result { seq, ok, message }) => {
                 self.home.answered(seq, ok, sys::mono_ms());
+                if self.button_answered(seq, ok, &message) {
+                    return self.refresh();
+                }
                 if !ok {
                     let text = if message.is_empty() { "Home Assistant could not do that".into() } else { message };
                     log::info!("refused: {text}");
@@ -594,6 +605,8 @@ impl App {
     pub(super) fn device(&self, id: &str) -> Option<Device> {
         if pc_core::is_own(id) {
             pc_core::own_device(id, self.facts.as_deref())
+        } else if is_button(id) {
+            self.button_device(id)
         } else {
             self.home.device(id)
         }
@@ -662,8 +675,13 @@ impl App {
         let art = self.shown_devices().iter().filter_map(|id| Some((id.clone(), shown(id)?))).collect();
         let ask = self.ask.as_ref().and_then(|(id, action)| {
             let d = self.device(id)?;
+            let icon = self.icon_of(id, &d);
+            if is_button(id) {
+                let more = self.button_risk(id)?.1;
+                return Some(Question { icon, text: format!("Run {}?", d.name), more, yes: "Run".into() });
+            }
             let (text, yes) = risk::question(&d, &self.name_of(id, &d), action)?;
-            Some(Question { icon: self.icon_of(id, &d), text, yes: yes.into() })
+            Some(Question { icon, text, more: String::new(), yes: yes.into() })
         });
         State {
             grid: (self.settings.popup.columns, self.settings.popup.rows),
@@ -930,7 +948,13 @@ impl App {
 
     /// Whether the user wants to be asked before this.
     fn asks(&self, device: &str, action: &Action) -> bool {
-        self.settings.popup.tile(device).is_none_or(|t| !t.at_once) && self.device(device).is_some_and(|d| risk::question(&d, "", action).is_some())
+        if self.settings.popup.tile(device).is_some_and(|t| t.at_once) {
+            return false;
+        }
+        if is_button(device) {
+            return *action == Action::Press("run") && self.button_risk(device).is_some();
+        }
+        self.device(device).is_some_and(|d| risk::question(&d, "", action).is_some())
     }
 
     // ---------------------------------------------------------------- commands
@@ -981,20 +1005,26 @@ impl App {
         self.shortcuts().into_iter().filter(|(icon, text)| !tray::set_hotkey(*icon, Shortcut::parse(text))).map(|s| s.0).collect()
     }
 
-    fn act(&mut self, device: &str, action: Action) {
+    pub(super) fn act(&mut self, device: &str, action: Action) {
         if pc_core::is_own(device) {
             if let Some(a) = pc_core::own_action(device, &action) {
                 self.act_here(a);
             }
-            return;
+        } else if is_button(device) {
+            self.press_button(device, action == Action::Press("stop"));
+        } else {
+            self.ask_home(device, action);
         }
+    }
+
+    /// Returns the number of the request. None: there is no connection.
+    pub(super) fn ask_home(&mut self, device: &str, action: Action) -> Option<u64> {
         let seq = self.next_seq();
-        let Some(l) = self.link.as_ref().filter(|_| matches!(self.online, Online::Yes)) else {
-            return;
-        };
+        let l = self.link.as_ref().filter(|_| matches!(self.online, Online::Yes))?;
         l.say(protocol::command(seq, device, &action));
         self.home.wish(device, &action, seq, sys::mono_ms());
         self.did.insert(device.to_string(), sys::mono_ms());
+        Some(seq)
     }
 
     fn all_off(&mut self, room: &str) {
@@ -1099,6 +1129,11 @@ impl App {
                 self.screen = Screen::Grid;
             }
             Act::Flip(page) => self.page = page.min(self.settings.popup.pages.len() - 1),
+            Act::Edit { button } => {
+                panel::dismiss();
+                self.open_settings(Some(PAGE_POPUP));
+                self.edit_button(&button);
+            }
             Act::Design => {
                 panel::dismiss();
                 self.open_settings(Some(PAGE_POPUP));
@@ -1123,7 +1158,7 @@ impl App {
                     self.ask = Some((device, action));
                     return self.refresh();
                 }
-                if action == Action::Press("run") {
+                if action == Action::Press("run") && !is_button(&device) {
                     self.ran = Some((device.clone(), sys::mono_ms() + RAN_MS));
                 }
                 self.act(&device, action);
@@ -1333,6 +1368,7 @@ impl App {
                 self.act(&device, action);
             }
         }
+        self.buttons_tick(now);
         let ran = self.ran.as_ref().is_some_and(|r| now >= r.1);
         if ran {
             self.ran = None;

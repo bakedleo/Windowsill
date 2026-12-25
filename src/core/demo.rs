@@ -1,5 +1,6 @@
 //! A made-up home for `windowsill.exe --demo`: some rooms, and devices that do what they are told.
 
+use crate::core::button::Step;
 use crate::core::home::apply;
 use crate::core::protocol::{Action, Device, FromHome, Mode, Room};
 use crate::core::settings::Settings;
@@ -244,6 +245,11 @@ impl Demo {
     }
 
     /// A popup and some icons, as somebody might have set them up.
+    #[cfg(test)]
+    pub fn devices(&self) -> &HashMap<String, Device> {
+        &self.devices
+    }
+
     pub fn settings(&self) -> Settings {
         let mut s = Settings::default();
         // (neither is used: nothing is connected to)
@@ -280,6 +286,18 @@ impl Demo {
         for id in ["light.bedside", "fan.ceiling", "binary_sensor.window"] {
             put(1, id, None);
         }
+        let id = s.new_button();
+        let step = |device: &str, does: &str, value: Option<f64>| Step { device: device.into(), does: does.into(), value, ..Default::default() };
+        let b = &mut s.buttons[0];
+        (b.name, b.icon) = ("Film time".into(), "movie-open".into());
+        b.steps = vec![
+            step("cover.blinds", "close", None),
+            step("light.ceiling", "off", None),
+            step("light.floor_lamp", "brightness", Some(20.0)),
+            Step::wait(2.0),
+            step("media_player.speaker", "play", None),
+        ];
+        popup.settle(Tile { device: id, size: Size::Wide, name: b.name.clone(), icon: Some(b.icon.clone()), ..Default::default() }, 0, None);
         s.popup = popup;
         s.set_pinned("Living room", "Living room", Some("mdi:sofa"), true);
         for id in ["light.floor_lamp", "climate.thermostat", "lock.front_door", "sensor.kitchen_humidity"] {
@@ -327,7 +345,9 @@ mod tests {
         let s = home.settings();
         assert!(s.paired());
         assert_eq!((s.popup.pages.len(), s.pins.len()), (2, 5));
-        for id in s.popup.tiles().map(|t| &t.device).chain(s.pins.iter().map(|p| &p.device)).filter(|id| !id.is_empty() && !id.starts_with("pc:")) {
+        for id in
+            s.popup.tiles().map(|t| &t.device).chain(s.pins.iter().map(|p| &p.device)).filter(|id| !id.is_empty() && !id.starts_with("pc:") && !crate::core::button::is_button(id))
+        {
             assert!(home.devices.contains_key(id), "{id}");
         }
         for d in home.devices.values().filter_map(|d| d.icon.as_deref()).chain(home.rooms.iter().filter_map(|r| r.icon.as_deref())) {

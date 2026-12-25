@@ -17,8 +17,11 @@ const COOL: (u32, Option<u32>) = (0xdcebff, Some(6000));
 
 /// Kinds that are a single button.
 pub fn is_chip(d: &Device) -> bool {
-    matches!(d.kind.as_str(), "scene" | "script" | "button" | "input_button")
+    matches!(d.kind.as_str(), "scene" | "script" | "button" | "input_button" | MACRO)
 }
+
+/// The kind of a button that the user put together (src/app/buttons.rs).
+pub const MACRO: &str = "macro";
 
 /// What the cards need to know beside the devices.
 pub struct Room<'a> {
@@ -110,7 +113,7 @@ pub fn sub(d: &Device) -> String {
         },
         "volume" if d.muted == Some(true) => "Muted".into(),
         "volume" => format!("{}%", d.level.unwrap_or(0)),
-        "cover" | "valve" | "lock" | "vacuum" | "binary_sensor" => word(d),
+        "cover" | "valve" | "lock" | "vacuum" | "binary_sensor" | MACRO => word(d),
         "sensor" => reading(d).unwrap_or_else(|| "Unknown".into()),
         "select" | "input_select" => d.mode.as_ref().map(|m| mode_name(d, m)).unwrap_or_else(|| "Nothing chosen".into()),
         "number" | "input_number" => d.target.map(|t| with_unit(&number(t), d.unit.as_deref())).unwrap_or_else(|| "Unknown".into()),

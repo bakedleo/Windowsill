@@ -10,6 +10,7 @@ use crate::{DesignRow, DesignTile, IconTile, PinChoice, PinRow, SettingsWindow, 
 use slint::{Image, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use windowsill::core::button::is_button;
 use windowsill::core::home::short_name;
 use windowsill::core::pc::{self, OWN};
 use windowsill::core::protocol::Device;
@@ -320,6 +321,7 @@ impl App {
             }
             Do::SetAsks(on) => self.change_tile("", |t| t.at_once = !on),
             Do::IconsFiltered => return self.find_icons(w),
+            Do::PickIcon(name) if self.editor.open.is_some() => return self.set_button_icon(&name),
             Do::PickIcon(name) => self.change_tile("", |t| t.own_icon = name),
             Do::Record(icon, on) => {
                 // (the box of one may lose the keyboard after that of another got it)
@@ -361,6 +363,31 @@ impl App {
             }
         }
         self.refresh();
+    }
+
+    /// Puts a new tile on the page that is shown, and chooses it.
+    pub(super) fn place_tile(&mut self, t: Tile) {
+        let mut page = self.design.page;
+        self.design.chosen = t.device.clone();
+        self.design("", |l| page = l.settle(t, page, None));
+        self.design.page = page;
+    }
+
+    /// Shows a tile, if there is one.
+    pub(super) fn choose_tile(&mut self, id: &str) {
+        if let Some(p) = self.settings.popup.page_of(id) {
+            self.design.page = p;
+            self.design.chosen = id.into();
+        }
+    }
+
+    /// For good: Undo does not bring it back.
+    pub(super) fn forget_tile(&mut self, id: &str) {
+        let d = &mut self.design;
+        for l in d.undo.iter_mut().chain(&mut d.redo).chain([&mut self.settings.popup]) {
+            l.remove(id);
+        }
+        d.chosen.clear();
     }
 
     fn change_tile(&mut self, what: &str, change: impl FnOnce(&mut Tile)) {
@@ -421,7 +448,9 @@ impl App {
         // the list
         let filter = w.get_d_filter().to_string();
         let mut rows = vec![];
-        for (room, devices) in self.by_room() {
+        let mut all = self.by_room();
+        all.insert(0, self.own_buttons());
+        for (room, devices) in all {
             let own = room == "This PC";
             let mut list: Vec<DesignRow> = vec![];
             for (id, d) in devices.iter().filter(|(_, d)| matches(&filter, &format!("{room} {} {}", d.name, kind_name(d)))) {
@@ -495,10 +524,14 @@ impl App {
             });
             renew(w.get_d_sizes(), names.collect(), |m| w.set_d_sizes(m));
             w.set_d_size_index(sizes.iter().position(|z| *z == t.size).map_or(-1, |i| i as i32));
-            w.set_d_risk(s(d.as_ref().and_then(risk::risk).unwrap_or("")));
+            let own = is_button(&t.device);
+            w.set_d_is_button(own);
+            let risk = if own { self.button_risk(&t.device).map(|r| r.0) } else { d.as_ref().and_then(risk::risk) };
+            w.set_d_risk(s(risk.unwrap_or("")));
             w.set_d_asks(!t.at_once);
         }
         w.set_d_chosen(s(&self.design.chosen));
+        self.fill_editor(w);
         w.set_d_shortcut(s(&self.settings.shortcut));
         w.set_d_recording(self.design.recording == tray::MAIN);
         w.set_d_shortcut_note(s(self.note_for(tray::MAIN)));
@@ -556,8 +589,9 @@ impl App {
         let mut rows = vec![];
         let mut all: Vec<_> = self.by_room().into_iter().enumerate().collect();
         all.rotate_left(1);
+        all.push((usize::MAX, self.own_buttons()));
         for (i, (room, devices)) in all {
-            let own = i == 0;
+            let own = i == 0 || i == usize::MAX;
             let row = |id: &str, name: &str, kind: &str, icon: &str, room: bool, pinned: bool| PinChoice {
                 header: false,
                 id: s(id),

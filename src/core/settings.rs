@@ -1,6 +1,7 @@
 //! What the app remembers. The key is stored encrypted for the Windows user (src/app/sys.rs).
 
 use crate::core::appearance::Appearance;
+use crate::core::button::Button;
 use crate::core::limit::Limit;
 use crate::core::pc::Shared;
 use crate::core::tiles::{Layout, Tile};
@@ -25,6 +26,10 @@ pub struct Settings {
     pub watched: BTreeMap<String, When>,
     /// Sensors that are reported when their number gets too low or too high.
     pub limits: BTreeMap<String, Limit>,
+    /// Several commands behind one tile.
+    pub buttons: Vec<Button>,
+    /// Never given out twice either.
+    pub last_button: u32,
     /// Where the popup was dragged to, while it stays open there.
     pub popup_at: Option<(i32, i32)>,
     /// Never given out twice: Windows remembers by it where the user put an icon.
@@ -138,6 +143,18 @@ impl Settings {
             self.last_pin_id = self.last_pin_id.max(100) + 1;
             self.pins.push(Pin { id: self.last_pin_id, ..pin });
         }
+    }
+
+    pub fn button(&self, id: &str) -> Option<&Button> {
+        self.buttons.iter().find(|b| b.id == id)
+    }
+
+    /// A button with nothing in it yet. Returns its id.
+    pub fn new_button(&mut self) -> String {
+        self.last_button += 1;
+        let id = format!("btn:{}", self.last_button);
+        self.buttons.push(Button { id: id.clone(), icon: crate::core::button::ICON.into(), ..Default::default() });
+        id
     }
 
     pub fn pin(&self, id: u32) -> Option<&Pin> {

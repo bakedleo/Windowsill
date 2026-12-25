@@ -111,6 +111,7 @@ fn brief(d: &Device) -> String {
             "script" => "Script".into(),
             _ => "Button".into(),
         },
+        cards::MACRO => word(d),
         "climate" => match d.current {
             Some(c) => format!("{}, {}", word(d), with_unit(&number(c), d.unit.as_deref())),
             None => word(d),
@@ -134,7 +135,7 @@ pub fn kind_name(d: &Device) -> &'static str {
         "vacuum" => "Vacuum",
         "scene" => "Scene",
         "script" => "Script",
-        "button" | "input_button" => "Button",
+        "button" | "input_button" | cards::MACRO => "Button",
         "select" | "input_select" => "Choice",
         "number" | "input_number" => "Number",
         "volume" => "Slider",
@@ -169,7 +170,7 @@ pub fn tap_words(d: &Device) -> Option<&'static str> {
         "cover" | "valve" => "Opens or closes it",
         "vacuum" => "Starts or pauses it",
         "volume" => "Mutes it",
-        "scene" | "script" | "button" | "input_button" => "Runs it",
+        "scene" | "script" | "button" | "input_button" | cards::MACRO => "Runs it",
         _ => return None,
     })
 }
@@ -275,7 +276,9 @@ impl Maker {
         };
         let usable = d.available && now.reaches(id);
         let ran = now.ran == Some(id);
-        let active = usable && (is_active(d) || ran);
+        // (a button of the user's own always has its color)
+        let own = d.kind == cards::MACRO;
+        let active = usable && (is_active(d) || ran || own);
         let hue = hues(p, id, d);
         let l = look(p, hue, active, usable);
         let tap = tap(id, d).filter(|_| usable);
@@ -290,7 +293,8 @@ impl Maker {
                     _ if !usable => String::new(),
                     _ if ran => "Done".into(),
                     "climate" => d.target.or(d.current).map(|c| with_unit(&number(c), d.unit.as_deref())).unwrap_or_else(|| word(d)),
-                    _ if cards::is_chip(d) && is_own(id) || matches!(d.kind.as_str(), "scene" | "script") => String::new(),
+                    _ if own && d.on == Some(true) => format!("{} of {}", d.modes.iter().filter(|m| m.id != "open").count(), d.modes.len()),
+                    _ if own || cards::is_chip(d) && is_own(id) || matches!(d.kind.as_str(), "scene" | "script") => String::new(),
                     _ => brief(d),
                 };
                 let lines = self.lines(&t.short, 11.0, 600, w - 8.0);
@@ -373,11 +377,20 @@ impl Maker {
                 } else {
                     self.named(tx, top - (CELL - 40.0) / 2.0, tw, &name, &state, (l.text, l.dim));
                 }
+                if own && d.on == Some(true) {
+                    self.progress(&l, tx, y + h - 12.0, w - 72.0, d.level.unwrap_or(0));
+                }
                 if large && usable {
                     self.large(&l, id, d, x, y);
                 }
             }
         }
+    }
+
+    fn progress(&mut self, l: &Look, x: f32, y: f32, w: f32, percent: u8) {
+        self.put(x, y, w, 4.0, Draw::Box { color: l.track, border: None, radius: 2.0, hot: None }, None);
+        let done = (w * percent.min(100) as f32 / 100.0).max(4.0);
+        self.put(x, y, done, 4.0, Draw::Box { color: l.fill, border: None, radius: 2.0, hot: None }, None);
     }
 
     /// The name under the icon of a small tile, on up to two lines.
@@ -596,6 +609,30 @@ impl Maker {
                 let (label, face) = if now.ran == Some(id) { ("Done", Face::Usual) } else { ("Run", Face::Chosen) };
                 self.button(p, 28.0, y, self.w - 56.0, 42.0, label, face, 10.0, run("run"));
                 y += 54.0;
+            }
+            cards::MACRO => {
+                let running = d.on == Some(true);
+                let (label, what) = if running { ("Stop", "stop") } else { ("Run", "run") };
+                let face = if d.modes.is_empty() { Face::Off } else { Face::Chosen };
+                self.button(p, 28.0, y, (self.w - 66.0) / 2.0, 42.0, label, face, 10.0, run(what));
+                self.button(p, 38.0 + (self.w - 66.0) / 2.0, y, (self.w - 66.0) / 2.0, 42.0, "Edit", Face::Usual, 10.0, Act::Edit { button: id.into() });
+                y += 58.0;
+                for (i, m) in d.modes.iter().enumerate() {
+                    let (icon, color) = match m.id.as_str() {
+                        "done" => ("check", p.text),
+                        "failed" => ("close", p.err),
+                        "now" => ("play", l.icon),
+                        _ => ("", p.text_dim),
+                    };
+                    if icon.is_empty() {
+                        self.centered(24.0, y, 24.0, 30.0, &format!("{}", i + 1), 12.0, 600, color);
+                    } else {
+                        self.icon(24.0, y, 24.0, 30.0, icon, 17.0, color);
+                    }
+                    let (weight, color) = if m.id == "now" { (600, p.text) } else { (400, if m.id == "failed" { p.err } else { p.text }) };
+                    self.text(58.0, y, self.w - 76.0, 30.0, &m.name, 13.0, weight, color);
+                    y += 32.0;
+                }
             }
             "lock" => {
                 let locked = matches!(d.state.as_deref(), Some("locked" | "locking"));
