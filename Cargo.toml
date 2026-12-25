@@ -1,6 +1,6 @@
 [package]
 name = "windowsill"
-version = "0.13.0"
+version = "0.13.1"
 edition = "2021"
 description = "Rooms from Home Assistant in the Windows notification area"
 license = "MIT"
@@ -59,6 +59,8 @@ windows = { version = "0.58", features = [
     "Win32_System_Registry",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
     "Win32_System_Diagnostics_Debug",
     "Win32_Security",
     "Win32_Security_Cryptography",

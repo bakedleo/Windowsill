@@ -357,6 +357,7 @@ impl Maker {
                 }
             }
             Size::Wide | Size::Large | Size::Banner if d.kind == "camera" => {
+                let open = if usable { Act::Camera(id.into()) } else { open };
                 let wide = t.size != Size::Wide;
                 self.put(x, y, w, h, Draw::Tile { color: DARK, radius: ROUND, raised: true, glow: None }, Some(open.clone()));
                 match art {
@@ -371,7 +372,18 @@ impl Maker {
                 self.text(x + left, y + h - if wide { 31.0 } else { 25.0 }, w - 2.0 * left, 20.0, &name, size, 600, 0xffffff);
             }
             Size::Small => {
-                self.put(x, y, w, h, plain(&l), Some(tap.unwrap_or(open)));
+                self.put(
+                    x,
+                    y,
+                    w,
+                    h,
+                    plain(&l),
+                    Some(match tap {
+                        Some(a) => a,
+                        None if d.kind == "camera" && usable => Act::Camera(id.into()),
+                        None => open,
+                    }),
+                );
                 let state = match d.kind.as_str() {
                     _ if !usable && !d.available => "Not available".to_string(),
                     _ if !usable => String::new(),
@@ -507,7 +519,7 @@ impl Maker {
         let h = w / art.as_ref().map_or(16.0 / 9.0, |a| a.shape()).clamp(0.8, 2.4);
         self.put(x, y, w, h, Draw::Tile { color: DARK, radius: 14.0, raised: false, glow: None }, None);
         match art {
-            Some(art) => self.put(x, y, w, h, Draw::Picture { art, radius: 14.0, shade: false }, Some(Act::Larger(id.into()))),
+            Some(art) => self.put(x, y, w, h, Draw::Picture { art, radius: 14.0, shade: false }, Some(Act::Camera(id.into()))),
             None => self.centered(x, y, w, h, "Waiting for the picture", 13.0, 400, 0xc3ccd0),
         }
         if let Some((_, age)) = now.ages.iter().find(|a| a.0 == id) {
@@ -528,7 +540,7 @@ impl Maker {
             button(self, at, if lamp.on { "lightbulb-on" } else { "lightbulb-outline" }, &lamp.name, lamp.on, act);
             at += bw + 10.0;
         }
-        button(self, at, "arrow-expand", "Larger", false, Act::Larger(id.into()));
+        button(self, at, "open-in-new", "Own window", false, Act::Camera(id.into()));
         y += 70.0;
         self.centered(x, y, w, 20.0, "The video runs only while this page is open.", 12.0, 400, p.text_dim);
         y + 30.0

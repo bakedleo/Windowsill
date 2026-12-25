@@ -38,7 +38,7 @@ export component PopupPage inherits Rectangle {
     in property <bool> ask;
     in property <int> bar;
     callback set-bar(int);
-    property <length> bar-h: ask && bar > 0 ? 56px : 0px;
+    property <length> bar-h: !ask || bar == 0 ? 0px : bar == 1 ? 50px : pages.length > 1 ? 48px : 30px;
     in property <int> lines: 8;
     callback grid-step(bool, bool);
     in property <int> page;
@@ -301,7 +301,7 @@ export component PopupPage inherits Rectangle {
 
                 if root.bar-h > 0: Rectangle {
                     x: 14px * root.zoom;
-                    y: root.bar == 1 ? 54px * root.zoom : parent.height - 56px * root.zoom;
+                    y: root.bar == 1 ? 54px * root.zoom : root.grid-y + (root.lines * 86px) * root.zoom;
                     width: parent.width - 80px * root.zoom;
                     height: 44px * root.zoom;
                     border-radius: self.height / 2;
@@ -312,7 +312,7 @@ export component PopupPage inherits Rectangle {
                 }
                 if root.bar-h > 0: Rectangle {
                     x: parent.width - 58px * root.zoom;
-                    y: root.bar == 1 ? 54px * root.zoom : parent.height - 56px * root.zoom;
+                    y: root.bar == 1 ? 54px * root.zoom : root.grid-y + (root.lines * 86px) * root.zoom;
                     width: 44px * root.zoom;
                     height: self.width;
                     border-radius: self.width / 2;

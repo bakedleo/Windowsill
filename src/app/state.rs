@@ -18,7 +18,7 @@ use crate::app::ui::{PAGE_CONNECTION, PAGE_POPUP, PAGE_UPDATES};
 use crate::app::ui_queue::{push, Chosen, Cmd};
 use crate::app::updater::{self, UpdateMsg};
 use crate::app::voice::Voice;
-use crate::app::{notes, pc, sys, theme};
+use crate::app::{camwin, notes, pc, sys, theme};
 use crate::SettingsWindow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -832,6 +832,7 @@ impl App {
             update: self.update.available.clone().filter(|_| !matches!(view, View::Page { .. } | View::Room { .. } | View::Notices(_) | View::Assistant(_))),
             assistant: self.assistant().0,
             bar: self.bar(),
+            pages: self.settings.popup.pages.len(),
             voice: self.assistant().1,
             mute: self.mute(),
             bell: (!self.history.all().is_empty()).then(|| self.history.unseen()),
@@ -1335,7 +1336,7 @@ impl App {
                 notes::close_where(|c| !c.past.is_empty());
                 self.screen = Screen::Grid;
             }
-            Act::Larger(id) => return self.larger(&id),
+            Act::Camera(id) => return self.toggle_camera(&id),
             Act::Assistant => return self.open_assistant(false),
             Act::Ask(text) => self.ask_assistant(text),
             Act::Listen => self.mic_button(),
@@ -1423,6 +1424,8 @@ impl App {
             Cmd::Notice(n, art) => self.notice_ready(*n, art),
             Cmd::Frame(art) => self.frame(art),
             Cmd::NoVideo(seq) => self.no_video(seq),
+            Cmd::Camera(h, b) => camwin::press(windows::Win32::Foundation::HWND(h as *mut _), b),
+            Cmd::Snapped(h, r) => camwin::snapped(h, r),
             Cmd::Tell(title, text) => self.report(&title, &text, ""),
             Cmd::MenuClosed => panel::after_menu(),
             Cmd::Shortcut(assistant::SHORTCUT) => self.open_assistant(true),

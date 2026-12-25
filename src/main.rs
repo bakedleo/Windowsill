@@ -15,6 +15,7 @@ mod app {
     pub mod auto;
     pub mod buttons;
     pub mod camera;
+    pub mod camwin;
     pub mod cards;
     pub mod decoder;
     pub mod designer;
@@ -286,7 +287,7 @@ fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::A
                 // the page of a device on the popup
                 "open" => push(Cmd::Panel(app::panel::Act::Open { device: arg.clone() })),
                 "flip" => push(Cmd::Panel(app::panel::Act::Flip(number as usize))),
-                "larger" => push(Cmd::Panel(app::panel::Act::Larger(arg.clone()))),
+                "camera" => push(Cmd::Panel(app::panel::Act::Camera(arg.clone()))),
                 "icons" => app::tray::picture(&arg),
                 "quit" => push(Cmd::Quit),
                 other => log::warn!("script: unknown action {other}"),

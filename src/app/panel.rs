@@ -63,7 +63,7 @@ pub enum Act {
         button: String,
     },
     /// What a camera sees, in a window of its own.
-    Larger(String),
+    Camera(String),
     /// Settings, where the popup is designed.
     Design,
     /// On a notification.
@@ -201,6 +201,8 @@ pub struct State {
     pub assistant: bool,
     /// The text box for it among the tiles: above them, or below. None: there is none.
     pub bar: Option<Bar>,
+    /// The popup has so many pages.
+    pub pages: usize,
     /// It can be spoken to.
     pub voice: bool,
     /// Whether listening for "Okay Nabu" is muted. None: it is not on.
@@ -227,6 +229,16 @@ pub struct State {
 }
 
 impl State {
+    /// How high the lower end of the popup is.
+    fn foot(&self) -> f32 {
+        match self.bar {
+            // (what went wrong is said where the dots are)
+            Some(Bar::Bottom) if self.pages > 1 || self.note.is_some() => BOX + DOTS,
+            Some(Bar::Bottom) => BOX + NO_DOTS,
+            _ => FOOT,
+        }
+    }
+
     fn now(&self) -> Now<'_> {
         Now { online: self.online, ran: self.ran.as_deref(), art: &self.art, ages: &self.ages, lamp: self.lamp.as_ref(), mates: &self.mates, song: self.song }
     }
@@ -238,8 +250,12 @@ pub const AMBER: u32 = 0xffd76a;
 pub const W: f32 = 362.0;
 const HEAD: f32 = 54.0;
 const FOOT: f32 = 38.0;
-/// The text box among the tiles.
-const BAR: f32 = 56.0;
+/// The text box above the tiles, with as much space to them as they have between them.
+const BAR: f32 = 50.0;
+/// The same below them, and then the dots of the pages, or only an edge.
+const BOX: f32 = 54.0;
+const DOTS: f32 = 32.0;
+const NO_DOTS: f32 = 14.0;
 /// From the popup to the edges of the screen.
 const EDGE: f32 = 12.0;
 
@@ -433,7 +449,7 @@ fn field_back(p: &Palette) -> u32 {
 fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
     let popup = matches!(state.view, View::Grid { .. } | View::Page { alone: None, .. } | View::Notices(_) | View::Assistant(_));
     let (width, height) = if popup { popup_size(state.grid.0, state.grid.1) } else { (W, 0.0) };
-    let height = if state.bar.is_some() { height + BAR } else { height };
+    let height = height - FOOT + state.foot() + if state.bar == Some(Bar::Top) { BAR } else { 0.0 };
     let mut m = Maker::new(s, Zone::Head, width);
     let border = mix(p.line, p.text, 0.04);
     let card = Draw::Box { color: p.card, border: Some(p.line), radius: 7.0, hot: None };
@@ -680,8 +696,9 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
         if (popup || matches!(state.view, View::Empty { .. })) && !(state.timers.is_empty() && state.lines.is_empty()) { m.strip(p, &state.lines, &state.timers) } else { 0.0 };
     m.dy = strip;
     if let Some(n) = &state.note {
-        m.icon(16.0, 5.0, 18.0, 22.0, "alert-circle-outline", 17.0, p.err);
-        m.text(40.0, 5.0, width - 56.0, 22.0, n, 12.0, 400, p.err);
+        let y = if matches!(state.view, View::Grid { .. }) && state.bar == Some(Bar::Bottom) { BOX } else { 5.0 };
+        m.icon(16.0, y, 18.0, 22.0, "alert-circle-outline", 17.0, p.err);
+        m.text(40.0, y, width - 56.0, 22.0, n, 12.0, 400, p.err);
         foot += 34.0;
     }
     if let View::Assistant(talk) = &state.view {
@@ -690,19 +707,20 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
     }
     if let View::Grid { page, pages, .. } = &state.view {
         // (always as high: the tiles stay where they are)
-        foot = FOOT;
+        foot = state.foot();
+        let below = state.bar == Some(Bar::Bottom);
+        let y = if below { BOX + 2.0 } else { 7.0 };
         if *pages > 1 && state.note.is_none() {
             let left = (width - *pages as f32 * 20.0) / 2.0;
             for i in 0..*pages {
                 let color = if i == *page { p.text } else { mix(p.bg, p.text, 0.28) };
                 let x = left + i as f32 * 20.0;
-                m.put(x, 7.0, 20.0, 24.0, Draw::Box { color: p.bg, border: None, radius: 0.0, hot: None }, Some(Act::Flip(i)));
-                m.put(x + 6.0, 15.0, 8.0, 8.0, Draw::Dot { color }, None);
+                m.put(x, y, 20.0, 24.0, Draw::Box { color: p.bg, border: None, radius: 0.0, hot: None }, Some(Act::Flip(i)));
+                m.put(x + 6.0, y + 8.0, 8.0, 8.0, Draw::Dot { color }, None);
             }
         }
-        if state.bar == Some(Bar::Bottom) {
-            m.bar(p, state, foot, typed);
-            foot += BAR;
+        if below {
+            m.bar(p, state, BOX - 44.0, typed);
         }
     }
     // everything a menu would have is here

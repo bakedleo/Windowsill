@@ -17,6 +17,20 @@ const UNUSED: u32 = 30;
 /// Width, height, radius of the corners, and whether its lower part is darkened for words on it.
 type Cut = (u32, u32, u32, bool);
 
+/// A part of the picture (x, y, width and height, from 0 to 1), and how many pixels a window has for it.
+pub type Look = ([f64; 4], (u32, u32));
+
+/// That part, as 0xffRRGGBB.
+pub struct Seen {
+    pub part: [f64; 4],
+    pub w: u32,
+    pub h: u32,
+    pub px: Vec<u32>,
+}
+
+/// Gets the next picture as large as it comes.
+pub type Snap = Box<dyn FnOnce(RgbaImage) + Send>;
+
 pub struct Art {
     id: u64,
     now: Mutex<Now>,
@@ -28,6 +42,10 @@ struct Now {
     whole: Option<Arc<RgbaImage>>,
     /// And how many pictures came since it was last asked for.
     ready: Vec<(Cut, Arc<Vec<u32>>, u32)>,
+    /// What a camera's own window shows of it.
+    look: Option<Look>,
+    seen: Option<Arc<Seen>>,
+    snap: Option<Snap>,
 }
 
 impl PartialEq for Art {
@@ -45,7 +63,7 @@ impl std::fmt::Debug for Art {
 impl Art {
     pub fn new(whole: RgbaImage) -> Art {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        Art { id: NEXT.fetch_add(1, Ordering::Relaxed), now: Mutex::new(Now { whole: Some(Arc::new(whole)), ready: vec![] }) }
+        Art { id: NEXT.fetch_add(1, Ordering::Relaxed), now: Mutex::new(Now { whole: Some(Arc::new(whole)), ..Now::default() }) }
     }
 
     /// One that changes: what a camera sees. There is nothing on it yet.
@@ -69,10 +87,42 @@ impl Art {
     }
 
     /// The next picture. It is made ready here, for where it is shown: not on the thread that draws.
-    pub fn put(&self, whole: RgbaImage) {
+    pub fn put(&self, whole: RgbaImage, seen: Option<Seen>) {
         let sizes: Vec<(Cut, u32)> = self.lock().ready.iter().map(|r| (r.0, r.2)).filter(|r| r.1 < UNUSED).collect();
         let ready = sizes.into_iter().map(|(c, n)| (c, Arc::new(draw(&whole, c)), n + 1)).collect();
-        *self.lock() = Now { whole: Some(Arc::new(whole)), ready };
+        let mut now = self.lock();
+        (now.whole, now.ready) = (Some(Arc::new(whole)), ready);
+        now.seen = seen.filter(|_| now.look.is_some()).map(Arc::new);
+    }
+
+    pub fn look(&self) -> Option<Look> {
+        self.lock().look
+    }
+
+    /// What its window shows from now on. None: there is no window.
+    pub fn look_at(&self, look: Option<Look>) {
+        let mut now = self.lock();
+        now.look = look;
+        if look.is_none() {
+            (now.seen, now.snap) = (None, None);
+        }
+    }
+
+    pub fn seen(&self) -> Option<Arc<Seen>> {
+        self.lock().seen.clone()
+    }
+
+    /// Width and height of what there is of the whole picture.
+    pub fn size(&self) -> Option<(u32, u32)> {
+        self.lock().whole.as_ref().map(|w| w.dimensions())
+    }
+
+    pub fn snap(&self, s: Option<Snap>) {
+        self.lock().snap = s;
+    }
+
+    pub fn take_snap(&self) -> Option<Snap> {
+        self.lock().snap.take()
     }
 
     /// Width divided by height.
@@ -122,22 +172,33 @@ fn draw(whole: &RgbaImage, (w, h, radius, shade): Cut) -> Vec<u32> {
         .collect()
 }
 
+/// The part of a picture that a camera's window shows.
+pub fn part(whole: &RgbaImage, (part, (w, h)): Look) -> Seen {
+    let (iw, ih) = (whole.width() as f64, whole.height() as f64);
+    let (pw, ph) = ((part[2] * iw).max(1.0) as u32, (part[3] * ih).max(1.0) as u32);
+    let cut = image::imageops::crop_imm(whole, (part[0] * iw) as u32, (part[1] * ih) as u32, pw, ph).to_image();
+    let (w, h) = (w.clamp(1, pw), h.clamp(1, ph));
+    let small = if (w, h) == cut.dimensions() { cut } else { image::imageops::resize(&cut, w, h, FilterType::Triangle) };
+    Seen { part, w, h, px: small.pixels().map(|p| 0xff << 24 | (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32).collect() }
+}
+
 /// None when it is no picture, or one that is too large.
 pub fn read(base64: &str) -> Option<Art> {
     decode(&base64::engine::general_purpose::STANDARD.decode(base64).ok()?)
 }
 
 pub fn decode(bytes: &[u8]) -> Option<Art> {
-    unpack(bytes).map(Art::new)
+    unpack(bytes, MOST).map(Art::new)
 }
 
-pub fn unpack(bytes: &[u8]) -> Option<RgbaImage> {
+/// `most`: its longer side at most, in pixels.
+pub fn unpack(bytes: &[u8], most: u32) -> Option<RgbaImage> {
     let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
     let mut limits = image::Limits::default();
     (limits.max_image_width, limits.max_image_height, limits.max_alloc) = (Some(6000), Some(6000), Some(150_000_000));
     reader.limits(limits);
     let picture = reader.decode().ok()?;
-    let picture = if picture.width().max(picture.height()) > MOST { picture.resize(MOST, MOST, FilterType::Triangle) } else { picture };
+    let picture = if picture.width().max(picture.height()) > most { picture.resize(most, most, FilterType::Triangle) } else { picture };
     Some(picture.to_rgba8())
 }
 

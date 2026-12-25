@@ -13,7 +13,7 @@ use crate::app::text::{font, measure, wrap, Align};
 use crate::app::theme::{self, Palette};
 use crate::app::tray::{self, MenuItem};
 use crate::app::ui_queue::{push, Chosen, Cmd};
-use crate::app::{field, look, slotmark};
+use crate::app::{camwin, field, look, slotmark};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -71,8 +71,8 @@ pub enum Then {
     Live(String, bool),
     /// The light at the door, on or off.
     Lamp,
-    /// A camera, in a larger window.
-    Larger(String),
+    /// A camera, in a window of its own.
+    Camera(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -121,8 +121,8 @@ pub struct Card {
     pub live: Option<(u32, bool)>,
     /// Its bar shows the time that is left.
     pub counts: bool,
-    /// A window of its own in the middle of the screen; it never is in the stack.
-    pub large: bool,
+    /// It is the window of a camera, and not a notification.
+    pub camera: bool,
 }
 
 impl Card {
@@ -144,7 +144,7 @@ impl Card {
             sound: Sound::Default,
             live: None,
             counts: false,
-            large: false,
+            camera: false,
         }
     }
 }
@@ -155,23 +155,23 @@ struct Drag {
     moved: bool,
 }
 
-struct Note {
+pub(super) struct Note {
     id: u32,
     hwnd: HWND,
-    card: Card,
-    sheet: Sheet,
+    pub card: Card,
+    pub sheet: Sheet,
+    /// The window of a camera.
+    pub cam: Option<camwin::View>,
     order: u64,
     published: Option<Values>,
     /// Dragged out of the stack.
-    out: bool,
+    pub out: bool,
     /// Where it is, or slides to.
     at: Rect,
     slide: Option<(Rect, u64)>,
     drag: Option<Drag>,
     /// Milliseconds it is still shown.
     left: Option<u64>,
-    /// How wide it is, if not as wide as the others. Unscaled.
-    wide: Option<f32>,
     /// Since when it rings.
     rings: Option<u64>,
 }
@@ -246,7 +246,7 @@ fn plan(c: &Card, p: &Palette, s: f32, w: f32, out: bool, room: f32) -> Plan {
     if c.closes {
         corner(&mut m, "close", Do::Close);
     }
-    if out && !c.large {
+    if out {
         corner(&mut m, "tray-arrow-down", Do::Back);
     }
     let (x, wide) = (SIDE + 49.0, right - SIDE - 49.0);
@@ -278,7 +278,7 @@ fn plan(c: &Card, p: &Palette, s: f32, w: f32, out: bool, room: f32) -> Plan {
             art.shape().max(1.2)
         };
         // (what a camera at the door sees may be higher than wide; there is no use in a card as high as the screen)
-        let most = if c.live.is_some() && !c.large { (inner * 0.95).min(room - y - 80.0) } else { room - y - 80.0 };
+        let most = if c.live.is_some() { (inner * 0.95).min(room - y - 80.0) } else { room - y - 80.0 };
         let h = (inner / shape).min(most.max(60.0));
         y += 9.0;
         if c.live.is_some() {
@@ -363,16 +363,34 @@ impl Note {
     }
 
     fn size(&self) -> (i32, i32) {
+        if let Some(v) = &self.cam {
+            return v.size;
+        }
         (self.sheet.plan.w, self.sheet.h)
     }
 
     /// Lays it out for a screen of this scale.
     fn fit(&mut self, s: f32, columns: usize, room: i32) {
-        let w = self.wide.unwrap_or(panel::popup_size(columns, 1).0);
         self.sheet.pal = look::popup(&theme::palette());
-        self.sheet.s = s;
+        let old = std::mem::replace(&mut self.sheet.s, s);
+        let shape = camwin::shape(self);
+        if let Some(v) = &mut self.cam {
+            v.resized &= old > 0.0;
+            v.size = if v.resized {
+                let w = v.size.0 as f32 * s / old;
+                (w.round() as i32, (w / shape).round() as i32)
+            } else {
+                camwin::usual(shape, s)
+            };
+            return;
+        }
+        let w = panel::popup_size(columns, 1).0;
         self.sheet.plan = plan(&self.card, &self.sheet.pal, s, w, self.out, room as f32 / s);
         self.sheet.h = self.sheet.plan.head;
+    }
+
+    fn full(&self) -> bool {
+        self.cam.as_ref().is_some_and(|v| v.full)
     }
 
     fn field(&self) -> Option<Spot> {
@@ -475,11 +493,15 @@ impl Notes {
     /// Where a dragged one would come into the stack: its order there, and the place.
     fn slot(&self, id: u32, at: Rect) -> Option<(u64, Rect)> {
         let p = self.place();
-        let n = self.all.iter().find(|n| n.id == id && !n.card.large)?;
+        let n = self.all.iter().find(|n| n.id == id)?;
         let others = self.read(&p, Some(id));
         let sizes: Vec<_> = others.iter().map(|m| m.size).collect();
         // (one that is outside may be laid out for another screen)
-        let size = if n.out { (at.w, at.h) } else { n.size() };
+        let size = match n.out {
+            true if n.cam.is_some() => camwin::usual(camwin::shape(n), p.scale()),
+            true => (at.w, at.h),
+            false => n.size(),
+        };
         let (pos, slot) = stack::drop_slot(p.work, p.corner, &sizes, stack::shared_gap(p.dpi), at, size, stack::drop_reach(p.dpi))?;
         let orders: Vec<u64> = others.iter().map(|m| m.order).collect();
         Some((stack::drop_order(&orders, pos, popupstack::tick()), slot))
@@ -499,7 +521,7 @@ struct Move {
 }
 
 /// Lays the stack out, and moves what is not where it belongs.
-fn arrange() {
+pub(super) fn arrange() {
     let done = with(|x| {
         if x.all.is_empty() && x.popup.is_none() && x.popup_told.is_none() {
             return None;
@@ -514,16 +536,11 @@ fn arrange() {
         for n in &mut x.all {
             // (its screen is gone)
             if n.out && n.drag.is_none() && !screens.iter().any(|s| s.intersects(&n.at)) {
-                n.out = n.card.large;
-                if n.out {
-                    n.at = middle(p.work, n.size());
-                    again.push(n.hwnd);
-                } else {
-                    n.sheet.s = 0.0;
-                }
+                n.out = false;
+                n.sheet.s = 0.0;
             }
-            let wide = (n.wide.unwrap_or(panel::popup_size(columns, 1).0) * n.sheet.s).round() as i32;
-            let other = !n.out && n.sheet.s != p.scale() || n.sheet.pal != pal || n.sheet.plan.w != wide;
+            let wide = (panel::popup_size(columns, 1).0 * n.sheet.s).round() as i32;
+            let other = !n.out && n.sheet.s != p.scale() || n.sheet.pal != pal || n.cam.is_none() && n.sheet.plan.w != wide;
             if other && n.drag.is_none() {
                 let s = if n.out { n.sheet.s } else { p.scale() };
                 n.fit(s, columns, room);
@@ -541,7 +558,9 @@ fn arrange() {
             let Some(n) = x.all.iter_mut().find(|n| n.handle() == m.hwnd && n.drag.is_none()) else {
                 continue;
             };
-            if n.at != r {
+            if n.full() {
+                n.at = r;
+            } else if n.at != r {
                 moves.push(Move { hwnd: n.hwnd, to: r, slides: n.at.w > 0 && n.at.w == r.w && n.at.h == r.h });
                 n.at = r;
             }
@@ -571,10 +590,6 @@ fn arrange() {
     });
 }
 
-fn middle(work: Rect, (w, h): (i32, i32)) -> Rect {
-    Rect::new(work.x + (work.w - w) / 2, work.y + ((work.h - h) / 2).max(0), w, h)
-}
-
 /// The video on these has a new picture.
 pub fn again(art: &Arc<Art>) {
     let all = with(|x| x.all.iter().filter(|n| n.card.picture.as_ref() == Some(art)).map(|n| n.hwnd).collect::<Vec<_>>());
@@ -588,9 +603,18 @@ fn paint_again(h: HWND) {
 }
 
 fn jump(h: HWND, r: Rect) {
-    with(|x| x.find(h).map(|n| n.slide = None));
+    let is = with(|x| {
+        x.find(h).map(|n| {
+            n.slide = None;
+            (n.full(), n.cam.as_ref().is_none_or(|v| v.on_top))
+        })
+    });
+    let (full, top) = is.flatten().unwrap_or((false, true));
+    if full {
+        return;
+    }
     unsafe {
-        let _ = SetWindowPos(h, HWND_TOPMOST, r.x, r.y, r.w, r.h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        let _ = SetWindowPos(h, if top { HWND_TOPMOST } else { HWND_NOTOPMOST }, r.x, r.y, r.w, r.h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         let _ = InvalidateRect(h, None, false);
     }
 }
@@ -611,7 +635,7 @@ fn slide(h: HWND) {
     }
 }
 
-fn slide_on(h: HWND) {
+pub(super) fn slide_on(h: HWND) {
     let to = with(|x| {
         let n = x.find(h)?;
         let (from, since) = n.slide?;
@@ -660,14 +684,14 @@ pub fn show(card: Card) {
     if there == Some(true) {
         change(card, true);
     } else {
-        let hwnd = window();
-        let mut placed = None;
+        let hwnd = if card.camera { camwin::window(&card.title) } else { window() };
         let old = with(|x| {
             x.last += 1;
             let mut n = Note {
                 id: x.last,
                 hwnd,
                 sheet: Sheet::new(look::popup(&theme::palette()), 1.0, Plan::default(), 0),
+                cam: card.camera.then(camwin::View::new),
                 order: 0,
                 published: None,
                 out: false,
@@ -675,32 +699,17 @@ pub fn show(card: Card) {
                 slide: None,
                 drag: None,
                 left: card.seconds.map(|s| s * 1000),
-                wide: None,
                 rings: (sound == Sound::Alarm).then(mono_ms),
                 card,
             };
             let p = x.place();
-            if n.card.large {
-                // (three fifths of the screen, whatever shape the picture has)
-                let shape = n.card.live.map_or(1.78, |l| l.0 as f32 / 1000.0);
-                let (w, h) = (p.work.w as f32 / p.scale(), p.work.h as f32 / p.scale());
-                n.wide = Some((h * 0.6 * shape).min(w * 0.6).clamp(320.0, 1400.0));
-            }
             n.fit(p.scale(), x.wanted.columns, p.work.h - 2 * stack::shared_gap(p.dpi));
-            if n.card.large {
-                n.out = true;
-                n.at = middle(p.work, n.size());
-                placed = Some(n.at);
-            }
             n.order = x.end(&p, n.id);
             x.all.push(n);
-            let stacked = x.all.iter().filter(|n| !n.out).count();
+            let stacked = x.all.iter().filter(|n| !n.out && n.cam.is_none()).count();
             let oldest = x.all.iter().filter(|n| !n.out && n.card.seconds.is_some() && n.drag.is_none()).min_by_key(|n| n.id);
             oldest.filter(|_| stacked > MOST).map(|n| n.id)
         });
-        if let Some(at) = placed {
-            jump(hwnd, at);
-        }
         // (Windows makes the window known to others only once it is shown, which arranging does)
         if let Some(Some(id)) = old {
             close(id);
@@ -754,6 +763,36 @@ pub fn change(mut card: Card, anew: bool) -> bool {
     }
 }
 
+/// The window of a camera gets no pictures at the moment; `why`: if there is more to say.
+pub fn pause(key: &str, why: &str) {
+    let h = with(|x| {
+        let n = x.all.iter_mut().find(|n| n.card.key == key)?;
+        let live = n.card.live.map(|l| (l.0, false));
+        let same = n.card.live == live && (why.is_empty() || n.card.text == why);
+        n.card.live = live;
+        if !why.is_empty() {
+            n.card.text = why.into();
+        }
+        (!same).then_some(n.hwnd)
+    });
+    if let Some(h) = h.flatten() {
+        paint_again(h);
+    }
+}
+
+/// In front of the other windows.
+pub fn front(key: &str) {
+    let Some(Some((h, top))) = with(|x| x.all.iter().find(|n| n.card.key == key).map(|n| (n.hwnd, n.cam.as_ref().is_none_or(|v| v.on_top || v.full)))) else {
+        return;
+    };
+    unsafe {
+        let _ = SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        if !top {
+            let _ = SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+}
+
 pub fn has(key: &str) -> bool {
     with(|x| x.all.iter().any(|n| n.card.key == key)).unwrap_or(true)
 }
@@ -774,6 +813,9 @@ fn close(id: u32) {
         if n.published.is_some() {
             popupstack::unpublish(n.hwnd);
             popupstack::tell_all();
+        }
+        if let (Some(_), Some(a)) = (&n.cam, &n.card.picture) {
+            a.look_at(None);
         }
         let silent = n.rings.is_some() && x.all.iter().all(|n| n.rings.is_none());
         Some((n.hwnd, silent))
@@ -797,7 +839,7 @@ pub fn done(id: u32, what: Do) -> Option<(String, Option<Then>, String)> {
         Do::Close if !card.closes => return None,
         Do::Close => None,
         Do::CloseAll => {
-            close_where(|c| c.closes);
+            close_where(|c| c.closes && !c.camera);
             return Some((card.past, None, String::new()));
         }
         Do::Back => {
@@ -842,7 +884,7 @@ pub fn tick(now: u64, away: bool) {
     let over = with(|x| {
         let since = now.saturating_sub(std::mem::replace(&mut x.ticked, now)).min(1000);
         // (the mouse on one of them stops the clock of all: they would move away below it)
-        let busy = x.all.iter().any(|n| n.drag.is_some() || !n.out && inside_rect(&n.at, pt) || field::has_focus(n.hwnd));
+        let busy = x.all.iter().any(|n| n.drag.is_some() || !n.out && n.cam.is_none() && inside_rect(&n.at, pt) || field::has_focus(n.hwnd));
         let (mut over, mut fewer) = (vec![], vec![]);
         if !busy && !away && !tray::menu_open() {
             // (a reply that is half written waits)
@@ -963,10 +1005,67 @@ fn window() -> HWND {
     }
 }
 
-fn say(h: HWND, what: Do) {
+pub(super) fn say(h: HWND, what: Do) {
     if let Some(Some(id)) = with(|x| x.find(h).map(|n| n.id)) {
         push(Cmd::Note(id, what));
     }
+}
+
+// for the windows of cameras
+
+pub(super) fn note<R>(h: HWND, f: impl FnOnce(&mut Note) -> R) -> Option<R> {
+    with(|x| x.find(h).map(f)).flatten()
+}
+
+/// Back to its place, from full screen.
+pub(super) fn settle(h: HWND) {
+    if let Some(at) = note(h, |n| n.at) {
+        jump(h, at);
+    }
+    arrange();
+}
+
+pub(super) fn drag_begins(h: HWND) {
+    let r = now_at(h);
+    note(h, |n| {
+        n.slide = None;
+        n.drag = Some(Drag { from: pointer(), was: (r.x, r.y), moved: true });
+    });
+}
+
+/// `resized`: an edge of it was pulled.
+pub(super) fn drag_ends(h: HWND, resized: bool) {
+    let r = now_at(h);
+    let far = note(h, |n| {
+        let was = n.drag.take().map_or((r.x, r.y), |d| d.was);
+        let far = (r.x - was.0).abs().max((r.y - was.1).abs()) as f32 > 6.0 * n.sheet.s;
+        if let Some(v) = n.cam.as_mut().filter(|_| resized) {
+            (v.size, v.resized) = ((r.w, r.h), true);
+        }
+        n.at = r;
+        far && !resized
+    });
+    slotmark::show(None, h);
+    if far == Some(true) {
+        dropped(h);
+    } else {
+        arrange();
+    }
+}
+
+/// Where it would come into the stack, if it was let go there.
+pub(super) fn slot_at(h: HWND, at: Rect) -> Option<Rect> {
+    with(|x| {
+        let id = x.find(h)?.id;
+        x.slot(id, at).map(|s| s.1)
+    })
+    .flatten()
+}
+
+/// What a dragged one snaps to: the screen it is on, and the other windows of cameras.
+pub(super) fn around(h: HWND, at: Rect) -> (Rect, Vec<Rect>) {
+    let screen = sys::monitors().into_iter().map(|m| m.work).max_by_key(|m| m.overlap_area(&at)).unwrap_or(at);
+    (screen, with(|x| x.all.iter().filter(|n| n.hwnd != h && n.cam.is_some() && !n.full()).map(|n| n.at).collect()).unwrap_or_default())
 }
 
 /// The end of a drag: into the stack where it was let go, or out of it.
@@ -984,7 +1083,7 @@ fn dropped(h: HWND) {
                 n.sheet.s = 0.0;
             }
             (n.out, n.order, n.left) = (false, order, n.card.seconds.map(|s| s * 1000));
-            // (from where it was let go it slides to its place)
+            // (from where it was let go it slides to its place, or at once when it has another size)
             n.at = r;
             return None;
         }
@@ -993,6 +1092,10 @@ fn dropped(h: HWND) {
         n.out = true;
         n.fit(sys::scale_at(screen), columns, screen.h);
         let (w, h) = n.size();
+        if n.cam.is_some() {
+            n.at = Rect::new(r.x, r.y, w, h);
+            return Some((n.at, None));
+        }
         let within = |v: i32, from: i32, to: i32| v.clamp(from, to.max(from));
         n.at = Rect::new(within(r.x, screen.x, screen.right() - w), within(r.y, screen.y, screen.bottom() - h), w, h);
         Some((n.at, n.field()))
@@ -1008,8 +1111,8 @@ fn dropped(h: HWND) {
 
 fn menu(h: HWND) {
     let Some(Some((id, out, closes, many))) = with(|x| {
-        let many = x.all.iter().filter(|n| n.card.closes).count() > 1;
-        x.find(h).map(|n| (n.id, n.out && !n.card.large, n.card.closes, many))
+        let many = x.all.iter().filter(|n| n.card.closes && n.cam.is_none()).count() > 1;
+        x.find(h).map(|n| (n.id, n.out, n.card.closes, many))
     }) else {
         return;
     };

@@ -1,5 +1,5 @@
 //! What cameras see: a picture on their tiles that is renewed now and then, live video on the page of a camera and
-//! in a window of its own, and a card with live video when somebody is at the door.
+//! in its own window (`camwin`), and a card with live video when somebody is at the door.
 
 use crate::app::film::Player;
 use crate::app::notes::{self, Bar, Card, Sound, Then};
@@ -19,7 +19,8 @@ use windowsill::core::protocol::{self, Action, Device};
 use windowsill::core::tiles::Size;
 
 const DOOR: &str = "door";
-const LARGE: &str = "camera";
+/// Home Assistant sends the video of so many cameras to a PC at once (MAX_WATCHES in video.py).
+const AT_ONCE: usize = 3;
 /// A picture on a tile is renewed after so long, while the popup is open.
 const STILL_MS: u64 = 15_000;
 /// So long an answer may take.
@@ -66,8 +67,10 @@ struct Watch {
 pub struct Cameras {
     stills: HashMap<String, Still>,
     watches: Vec<Watch>,
-    /// The camera in the large window.
-    large: Option<String>,
+    /// Those with a window of their own, the first one first.
+    open: Vec<String>,
+    /// One that is about to get one.
+    opening: Option<String>,
     /// How old the pictures in the popup are, as it says now.
     ages: Vec<(String, String)>,
     /// What Settings offers: doorbells, cameras, lights.
@@ -80,6 +83,11 @@ fn ago(ms: u64) -> String {
         s if s < 60 => format!("{} s ago", s / 5 * 5),
         s => format!("{} min ago", s / 60),
     }
+}
+
+/// What the window of a camera is called among the notifications.
+fn key(id: &str) -> String {
+    format!("camera:{id}")
 }
 
 /// Width by height, in thousandths.
@@ -127,22 +135,28 @@ impl App {
     /// Looks at the cameras that are shown live, and at no other.
     pub(super) fn look_at_cameras(&mut self) {
         let now = sys::mono_ms();
-        if self.cameras.large.is_some() && !notes::has(LARGE) {
-            self.cameras.large = None;
-        }
+        let opening = self.cameras.opening.clone();
+        self.cameras.open.retain(|id| notes::has(&key(id)) || opening.as_ref() == Some(id));
         let mut want: Vec<String> = vec![];
         if self.is_online() && !self.locked() {
             let door = notes::has(DOOR).then(|| self.settings.door.camera.clone());
-            for id in door.into_iter().chain(self.page_camera()).chain(self.cameras.large.clone()) {
+            for id in door.into_iter().chain(self.cameras.open.iter().rev().cloned()).chain(self.page_camera()) {
                 if !want.contains(&id) && self.home.device(&id).is_some_and(|d| is_camera(&d) && d.available) {
                     want.push(id);
                 }
             }
+            for id in want.iter().skip(AT_ONCE) {
+                notes::pause(&key(id), "Only three cameras can be live at once");
+            }
+            want.truncate(AT_ONCE);
         }
         let (keep, gone): (Vec<Watch>, Vec<Watch>) = std::mem::take(&mut self.cameras.watches).into_iter().partition(|w| want.contains(&w.id));
         self.cameras.watches = keep;
         for w in gone.iter().filter(|w| w.player.is_some()) {
             self.say(protocol::watch_stop(w.seq));
+        }
+        for w in &gone {
+            notes::pause(&key(&w.id), "");
         }
         for id in want {
             let art = match self.cameras.watches.iter().find(|w| w.id == id) {
@@ -300,18 +314,21 @@ impl App {
         let mut c = Card::new(key, if key == DOOR { "doorbell-video" } else { "cctv" }, notes::INDIGO, title, text);
         c.picture = Some(w.art.clone());
         c.live = Some((w.shape, w.live));
-        c.large = key == LARGE;
+        c.camera = key != DOOR;
         c.seconds = None;
         c.sound = Sound::None;
         if let Some(l) = self.lamp(id) {
             c.buttons.push((format!("{} {}", l.name, if l.on { "off" } else { "on" }), Then::Lamp));
+            if c.camera {
+                c.icon = if l.on { "lightbulb-on" } else { "lightbulb-outline" }.into();
+            }
         }
         if key == DOOR {
             c.seconds = Some(DOOR_SECONDS);
             c.counts = true;
             c.bar = Some(Bar { part: 1.0, color: notes::INDIGO, left: String::new(), right: String::new() });
             c.sound = Sound::Reminder;
-            c.click = Some(Then::Larger(id.into()));
+            c.click = Some(Then::Camera(id.into()));
             c.buttons.push(("Close".into(), Then::Used(Used::Stop)));
         }
         Some(c)
@@ -320,8 +337,12 @@ impl App {
     /// Brings the windows with live video up to date.
     pub(super) fn camera_cards(&mut self) {
         let door = self.settings.door.camera.clone();
-        for (key, id) in [(DOOR, Some(door)), (LARGE, self.cameras.large.clone())] {
-            if let Some(c) = id.filter(|_| notes::has(key)).and_then(|id| self.camera_card(key, &id)) {
+        let windows = self.cameras.open.iter().map(|id| (key(id), id.clone()));
+        for (key, id) in std::iter::once((DOOR.to_string(), door)).chain(windows) {
+            if !notes::has(&key) {
+                continue;
+            }
+            if let Some(c) = self.camera_card(&key, &id) {
                 notes::change(c, false);
             }
         }
@@ -336,16 +357,35 @@ impl App {
         true
     }
 
-    pub(super) fn larger(&mut self, id: &str) {
-        if self.is_online() && self.home.device(id).is_some_and(|d| is_camera(&d)) {
-            // (there is one such window)
-            if self.cameras.large.as_deref().is_some_and(|l| l != id) {
-                notes::close_key(LARGE);
-            }
-            self.cameras.large = Some(id.into());
-            self.show_camera(LARGE, id);
+    /// Opens the window of a camera, if it is not open yet.
+    pub(super) fn open_camera(&mut self, id: &str) {
+        if notes::has(&key(id)) {
+            return notes::front(&key(id));
         }
+        if !self.is_online() || !self.home.device(id).is_some_and(|d| is_camera(&d)) {
+            return;
+        }
+        // (the oldest one gives way: Home Assistant would not send its video any more)
+        self.cameras.open.retain(|id| notes::has(&key(id)));
+        while self.cameras.open.len() >= AT_ONCE {
+            notes::close_key(&key(&self.cameras.open.remove(0)));
+        }
+        self.cameras.open.push(id.into());
+        self.cameras.opening = Some(id.into());
+        self.look_at_cameras();
+        self.show_camera(&key(id), id);
+        self.cameras.opening = None;
         self.refresh();
+    }
+
+    /// A click on a camera: its window opens, or closes.
+    pub(super) fn toggle_camera(&mut self, id: &str) {
+        if notes::has(&key(id)) {
+            notes::close_key(&key(id));
+            self.refresh();
+        } else {
+            self.open_camera(id);
+        }
     }
 
     // ---------------------------------------------------------------- the door

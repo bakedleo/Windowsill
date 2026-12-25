@@ -28,8 +28,16 @@ the popup. A text box for the assistant can be at its top or bottom: type into i
 opens the chat with the answer.
 
 What a speaker plays shows with its cover, from a small tile up to one with buttons for play and the next song. Its page
-has the volume and the speakers that can play along. A tile of a camera shows a recent picture, and its page live video,
-which can also have a larger window. The video runs only while you look at it.
+has the volume and the speakers that can play along. A tile of a camera shows a recent picture. Click it for
+live video in a window of its own, and click it again to close that. (A right-click on the tile opens its page, with
+the light beside it.) The video runs only while you look at it.
+
+The window of a camera works like those of Porchlight and stacks up with them and with the notifications. Drag it
+anywhere to take it out of the stack, and next to the stack, or with *Back to stack*, to put it back. Drag an edge to
+resize it, scroll to zoom in and drag to look around, double-click for full screen, right-click for everything else. Its
+buttons show while the mouse moves over it. Keys, after a click on it: S snapshot, F full screen, T always on top,
++ / - / 0 zoom, Esc, Ctrl+W close. Snapshots go to *Pictures\Windowsill* and to the clipboard. Up to three cameras can
+be live at once; a fourth takes the place of the oldest. There is no sound.
 
 A button of your own runs several commands, one after the other. *New button* under the list of devices makes
 one: each step is a device and what it should do, or a wait of some seconds. Everything shared with the PC

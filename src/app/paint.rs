@@ -82,6 +82,20 @@ impl G {
         }
     }
 
+    /// Black, from one strength at the top to another at the bottom.
+    pub fn shade(&self, x: i32, y: i32, w: i32, h: i32, top: f32, bottom: f32) {
+        unsafe {
+            let (a, b) = (PointF { X: x as f32, Y: y as f32 - 1.0 }, PointF { X: x as f32, Y: (y + h) as f32 + 1.0 });
+            let mut brush = std::ptr::null_mut();
+            let dark = |v: f32| argb(0, (v * 255.0).round() as u8);
+            let _ = GdipCreateLineBrush(&a, &b, dark(top), dark(bottom), WrapModeTileFlipXY, &mut brush);
+            if !brush.is_null() {
+                let _ = GdipFillRectangleI(self.g, brush as *mut GpBrush, x, y, w, h);
+                let _ = GdipDeleteBrush(brush as *mut GpBrush);
+            }
+        }
+    }
+
     /// A soft edge around a rectangle with round corners: a shadow, or a glow. `blur`: how far it reaches.
     #[allow(clippy::too_many_arguments)]
     pub fn round_soft(&self, x: i32, y: i32, w: i32, h: i32, r: f32, color: u32, blur: f32, strength: f32) {
