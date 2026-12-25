@@ -1,27 +1,10 @@
 import { Button, CheckBox, LineEdit, ScrollView, Switch } from "std-widgets.slint";
-import { Look, Icon, Hint, PageTitle, SectionTitle } from "look.slint";
+import { Look, Icon, Hint, PageTitle, SectionTitle, Tool, ShortcutBox } from "look.slint";
 
 export struct IconTile { name: string, image: image }
 // a line of the list: the name of a room, or a device
 export struct DesignRow { header: bool, id: string, name: string, kind: string, icon: image, place: string }
 export struct DesignTile { id: string, picture: image, col: int, row: int, w: int, h: int }
-
-component Tool inherits Rectangle {
-    in property <string> icon;
-    in property <string> label;
-    in property <bool> enabled: true;
-    callback clicked();
-    width: 34px;
-    height: 32px;
-    border-radius: 5px;
-    background: enabled && ta.has-hover ? Look.nav-hover : transparent;
-    accessible-role: button;
-    accessible-label: label;
-    accessible-enabled: enabled;
-    accessible-action-default => { ta.clicked(); }
-    ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
-    Icon { text: root.icon; color: root.enabled ? Look.text : Look.text-faint; opacity: root.enabled ? 1 : 0.5; }
-}
 
 // minus, a number, plus
 component Stepper inherits HorizontalLayout {
@@ -105,7 +88,7 @@ export component PopupPage inherits Rectangle {
     in-out property <bool> recording;
     in property <string> shortcut-note;
     callback record(bool);
-    callback key-down() -> bool;
+    callback key-down();
     callback clear-shortcut();
 
     // the measures of src/app/panel.rs and tiles.rs
@@ -409,35 +392,12 @@ export component PopupPage inherits Rectangle {
                 Stepper { label: "Columns"; value: root.columns; step(up) => { root.grid-step(true, up); } }
                 Stepper { label: "Rows"; value: root.lines; step(up) => { root.grid-step(false, up); } }
                 Text { text: "Shortcut"; color: Look.text; }
-                HorizontalLayout {
-                    spacing: 4px;
-                    Rectangle {
-                        horizontal-stretch: 1;
-                        height: 32px;
-                        border-radius: 4px;
-                        border-width: rec.has-focus ? 2px : 1px;
-                        border-color: rec.has-focus ? Look.accent : Look.card-border;
-                        background: Look.card;
-                        accessible-role: button;
-                        accessible-label: "Shortcut: " + (root.shortcut == "" ? "none" : root.shortcut);
-                        accessible-action-default => { rec.focus(); root.record(true); }
-                        Text { text: root.recording ? "Press the keys" : (root.shortcut == "" ? "None" : root.shortcut); color: root.recording || root.shortcut == "" ? Look.text-dim : Look.text; }
-                        rec := FocusScope {
-                            focus-on-click: false;
-                            changed has-focus => { if (!self.has-focus && root.recording) { root.record(false); } }
-                            key-pressed(e) => {
-                                if (!root.recording) {
-                                    if (e.text == Key.Return || e.text == Key.Space) { root.record(true); return accept; }
-                                    return reject;
-                                }
-                                if (e.text == Key.Escape) { root.record(false); return accept; }
-                                root.key-down();
-                                return accept;
-                            }
-                        }
-                        TouchArea { mouse-cursor: pointer; clicked => { rec.focus(); root.record(true); } }
-                    }
-                    if root.shortcut != "": Tool { icon: "\u{E711}"; label: "No shortcut"; clicked => { root.clear-shortcut(); } }
+                ShortcutBox {
+                    shortcut: root.shortcut;
+                    recording: root.recording;
+                    record(on) => { root.record(on); }
+                    key-down => { root.key-down(); }
+                    clear => { root.clear-shortcut(); }
                 }
                 Hint { text: root.shortcut-note != "" ? root.shortcut-note : "Opens the popup from anywhere"; color: root.shortcut-note != "" ? Look.bad : Look.text-dim; }
 

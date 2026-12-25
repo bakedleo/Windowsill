@@ -1,0 +1,322 @@
+//! A made-up home for `windowsill.exe --demo`: some rooms, and devices that do what they are told.
+
+use crate::core::home::apply;
+use crate::core::protocol::{Action, Device, FromHome, Mode, Room};
+use crate::core::settings::Settings;
+use crate::core::tiles::{first_size, Layout, Page, Size, Tile};
+use serde_json::Value;
+use std::collections::HashMap;
+
+pub const HOME: &str = "Demo home";
+
+pub struct Demo {
+    rooms: Vec<Room>,
+    devices: HashMap<String, Device>,
+}
+
+const SONGS: [&str; 3] = ["The Quiet Lakes - Slow Morning", "Ada Finch - Paper Boats", "Northern Porch - Late Train"];
+
+fn s(x: &str) -> Option<String> {
+    Some(x.into())
+}
+
+fn all(names: &[&str]) -> Vec<String> {
+    names.iter().map(|n| n.to_string()).collect()
+}
+
+fn modes(list: &[(&str, &str)]) -> Vec<Mode> {
+    list.iter().map(|(id, name)| Mode { id: id.to_string(), name: name.to_string() }).collect()
+}
+
+fn house() -> Vec<(&'static str, &'static str, Vec<(&'static str, Device)>)> {
+    let d = |kind: &str, name: &str| Device { kind: kind.into(), name: name.into(), available: true, ..Default::default() };
+    let light = |name: &str, on: bool, level: u8| Device { on: Some(on), can_dim: true, brightness: on.then_some(level), ..d("light", name) };
+    let sensor = |name: &str, class: &str, icon: &str, text: &str, unit: &str| Device { class: s(class), icon: s(icon), text: s(text), unit: s(unit), ..d("sensor", name) };
+    vec![
+        (
+            "Living room",
+            "mdi:sofa",
+            vec![
+                ("light.ceiling", Device { can_temp: true, min_kelvin: Some(2200), max_kelvin: Some(6500), kelvin: Some(2700), ..light("Ceiling light", true, 70) }),
+                ("light.floor_lamp", Device { icon: s("mdi:floor-lamp"), can_color: true, color: s("#a06bff"), ..light("Floor lamp", true, 45) }),
+                (
+                    "media_player.speaker",
+                    Device {
+                        on: Some(true),
+                        state: s("playing"),
+                        text: s("Playing"),
+                        title: s(SONGS[0]),
+                        level: Some(35),
+                        muted: Some(false),
+                        can: all(&["play", "pause", "next", "previous", "level", "mute", "turn_on", "turn_off"]),
+                        ..d("media_player", "Speaker")
+                    },
+                ),
+                (
+                    "climate.thermostat",
+                    Device {
+                        state: s("heat"),
+                        text: s("Heating"),
+                        action: s("heating"),
+                        unit: s("°F"),
+                        current: Some(68.0),
+                        target: Some(70.0),
+                        min: Some(45.0),
+                        max: Some(90.0),
+                        step: Some(1.0),
+                        modes: modes(&[("cool", "Cool"), ("heat", "Heat"), ("off", "Off")]),
+                        mode: s("heat"),
+                        ..d("climate", "Thermostat")
+                    },
+                ),
+                ("cover.blinds", Device { state: s("open"), level: Some(100), can: all(&["open", "close", "stop", "level"]), ..d("cover", "Blinds") }),
+                ("scene.movie", Device { icon: s("mdi:movie-open"), ..d("scene", "Movie night") }),
+            ],
+        ),
+        (
+            "Kitchen",
+            "mdi:silverware-fork-knife",
+            vec![
+                ("light.counter", light("Counter lights", false, 0)),
+                ("switch.coffee", Device { on: Some(false), icon: s("mdi:coffee-maker"), ..d("switch", "Coffee maker") }),
+                ("sensor.kitchen_temperature", sensor("Kitchen Temperature", "temperature", "mdi:thermometer", "71.4", "°F")),
+                ("sensor.kitchen_humidity", sensor("Kitchen Humidity", "humidity", "mdi:water-percent", "43", "%")),
+            ],
+        ),
+        (
+            "Bedroom",
+            "mdi:bed",
+            vec![
+                ("light.bedside", Device { icon: s("mdi:lamp"), ..light("Bedside lamp", false, 0) }),
+                ("fan.ceiling", Device { on: Some(true), icon: s("mdi:ceiling-fan"), level: Some(66), steps: Some(3), can: all(&["level"]), ..d("fan", "Ceiling fan") }),
+                ("binary_sensor.window", Device { class: s("window"), state: s("off"), ..d("binary_sensor", "Bedroom window") }),
+            ],
+        ),
+        (
+            "Entrance",
+            "mdi:door",
+            vec![
+                ("lock.front_door", Device { state: s("locked"), ..d("lock", "Front door") }),
+                ("cover.garage", Device { class: s("garage"), state: s("closed"), can: all(&["open", "close", "stop"]), ..d("cover", "Garage door") }),
+                ("light.porch", Device { icon: s("mdi:coach-lamp"), ..light("Porch light", false, 0) }),
+                ("vacuum.robot", Device { state: s("docked"), can: all(&["start", "pause", "stop", "dock"]), ..d("vacuum", "Vacuum") }),
+                ("script.good_night", Device { icon: s("mdi:weather-night"), ..d("script", "Good night") }),
+            ],
+        ),
+    ]
+}
+
+/// What Home Assistant adds to a state: the word for it, and an icon.
+fn dress(d: &mut Device) {
+    let state = d.state.as_deref().unwrap_or("");
+    let (text, icon) = match (d.kind.as_str(), state) {
+        ("lock", "unlocked") => ("Unlocked", Some("mdi:lock-open-variant")),
+        ("lock", _) => ("Locked", Some("mdi:lock")),
+        ("cover", "open") => ("Open", Some(if d.class.is_some() { "mdi:garage-open" } else { "mdi:blinds-open" })),
+        ("cover", _) => ("Closed", Some(if d.class.is_some() { "mdi:garage" } else { "mdi:blinds" })),
+        ("binary_sensor", "on") => ("Open", Some("mdi:window-open-variant")),
+        ("binary_sensor", _) => ("Closed", Some("mdi:window-closed-variant")),
+        ("vacuum", "cleaning") => ("Cleaning", None),
+        ("vacuum", "paused") => ("Paused", None),
+        ("vacuum", _) => ("Docked", None),
+        ("media_player", "playing") => ("Playing", None),
+        ("media_player", "paused") => ("Paused", None),
+        ("media_player", "off") => ("Off", None),
+        ("media_player", _) => ("Idle", None),
+        ("climate", _) => {
+            let (t, now) = (d.target.unwrap_or(0.0), d.current.unwrap_or(0.0));
+            let (action, text) = match state {
+                "heat" if t > now => ("heating", "Heating"),
+                "cool" if t < now => ("cooling", "Cooling"),
+                "off" => ("off", "Off"),
+                _ => ("idle", "Idle"),
+            };
+            d.action = s(action);
+            (text, None)
+        }
+        _ => return,
+    };
+    d.text = s(text);
+    if icon.is_some() {
+        d.icon = icon.map(Into::into);
+    }
+}
+
+fn read(name: &str, data: &Value) -> Option<Action> {
+    let whole = |k: &str| data[k].as_u64().map(|v| v.min(100) as u8);
+    Some(match name {
+        "turn_on" => match (whole("brightness"), data["color"].as_str(), data["kelvin"].as_u64()) {
+            (Some(b), ..) => Action::Brightness(b),
+            (_, Some(c), _) => Action::Color(u32::from_str_radix(c.trim_start_matches('#'), 16).ok()?),
+            (.., Some(k)) => Action::Kelvin(k as u32),
+            _ => Action::On,
+        },
+        "turn_off" => Action::Off,
+        "set_level" => Action::Level(whole("level")?),
+        "set_mode" => Action::Mode(data["mode"].as_str()?.into()),
+        "set_target" => Action::Target(data["target"].as_f64()?),
+        "mute" => Action::Mute(data["on"].as_bool()?),
+        _ => return None,
+    })
+}
+
+impl Default for Demo {
+    fn default() -> Self {
+        let mut home = Demo { rooms: vec![], devices: HashMap::new() };
+        for (name, icon, devices) in house() {
+            home.rooms.push(Room { id: name.into(), name: name.into(), icon: s(icon), devices: devices.iter().map(|d| d.0.to_string()).collect() });
+            for (id, mut d) in devices {
+                dress(&mut d);
+                home.devices.insert(id.into(), d);
+            }
+        }
+        home
+    }
+}
+
+impl Demo {
+    pub fn everything(&self) -> FromHome {
+        FromHome::Rooms { rooms: self.rooms.clone(), devices: self.devices.clone() }
+    }
+
+    fn change(&mut self, id: &str, name: &str, data: &Value) -> Option<FromHome> {
+        let d = self.devices.get_mut(id)?;
+        let state = |d: &mut Device, to: &str| d.state = s(to);
+        match name {
+            "open" => (state(d, "open"), d.level = d.level.map(|_| 100)).0,
+            "close" => (state(d, "closed"), d.level = d.level.map(|_| 0)).0,
+            "lock" => state(d, "locked"),
+            "unlock" => state(d, "unlocked"),
+            "start" => state(d, "cleaning"),
+            "pause" if d.kind == "vacuum" => state(d, "paused"),
+            "stop" | "dock" if d.kind == "vacuum" => state(d, "docked"),
+            "play" => apply(&Action::Press("play"), d),
+            "pause" => apply(&Action::Press("pause"), d),
+            "next" | "previous" => {
+                let now = SONGS.iter().position(|t| d.title.as_deref() == Some(*t)).unwrap_or(0);
+                let step = if name == "next" { 1 } else { SONGS.len() - 1 };
+                d.title = s(SONGS[(now + step) % SONGS.len()]);
+            }
+            _ => {
+                let action = read(name, data)?;
+                apply(&action, d);
+                match (d.kind.as_str(), &action) {
+                    ("cover", Action::Level(l)) => state(d, if *l > 0 { "open" } else { "closed" }),
+                    ("light", Action::On) => d.brightness = d.brightness.or(Some(80)),
+                    ("fan", Action::On) => d.level = d.level.filter(|l| *l > 0).or(Some(33)),
+                    _ => {}
+                }
+            }
+        }
+        dress(d);
+        Some(FromHome::State { id: id.into(), device: d.clone() })
+    }
+
+    /// What Home Assistant would send back for a message of the app.
+    pub fn answer(&mut self, text: &str) -> Vec<FromHome> {
+        let m: Value = serde_json::from_str(text).unwrap_or_default();
+        if m["type"] != "command" {
+            return vec![];
+        }
+        let mut out: Vec<FromHome> = match (m["action"].as_str(), m["id"].as_str(), m["room"].as_str()) {
+            (Some("all_off"), _, Some(room)) => {
+                let on = |id: &&String| self.devices.get(*id).is_some_and(|d| d.on == Some(true));
+                let ids: Vec<String> = self.rooms.iter().filter(|r| r.id == room).flat_map(|r| &r.devices).filter(on).cloned().collect();
+                ids.iter().filter_map(|id| self.change(id, "turn_off", &Value::Null)).collect()
+            }
+            (Some(name), Some(id), _) => self.change(id, name, &m["data"]).into_iter().collect(),
+            _ => vec![],
+        };
+        out.push(FromHome::Result { seq: m["seq"].as_u64().unwrap_or(0), ok: true, message: String::new() });
+        out
+    }
+
+    /// A popup and some icons, as somebody might have set them up.
+    pub fn settings(&self) -> Settings {
+        let mut s = Settings::default();
+        // (neither is used: nothing is connected to)
+        s.connection.address = "demo".into();
+        s.connection.key = "demo".into();
+        s.connection.home = HOME.into();
+        s.updates.mode = 2;
+        let mut popup = Layout { pages: vec![Page { name: "Home".into(), ..Default::default() }, Page { name: "Upstairs".into(), ..Default::default() }], ..Default::default() };
+        let mut put = |page: usize, id: &str, size: Option<Size>| {
+            let (size, name, icon) = match self.devices.get(id) {
+                Some(d) => (size.unwrap_or(first_size(d)), d.name.clone(), d.icon.clone()),
+                None => (size.unwrap_or(Size::Wide), String::new(), None),
+            };
+            popup.settle(Tile { device: id.into(), size, name, icon, ..Default::default() }, page, None);
+        };
+        for (id, size) in [
+            ("media_player.speaker", Some(Size::Large)),
+            ("climate.thermostat", Some(Size::Large)),
+            ("light.ceiling", Some(Size::Wide)),
+            ("light.floor_lamp", Some(Size::Wide)),
+            ("lock.front_door", Some(Size::Wide)),
+            ("cover.garage", Some(Size::Wide)),
+            ("cover.blinds", Some(Size::Tall)),
+            ("pc:volume", Some(Size::Tall)),
+            ("switch.coffee", Some(Size::Small)),
+            ("scene.movie", Some(Size::Small)),
+            ("script.good_night", Some(Size::Small)),
+            ("vacuum.robot", Some(Size::Small)),
+            ("sensor.kitchen_temperature", Some(Size::Wide)),
+            ("sensor.kitchen_humidity", Some(Size::Wide)),
+        ] {
+            put(0, id, size);
+        }
+        for id in ["light.bedside", "fan.ceiling", "binary_sensor.window"] {
+            put(1, id, None);
+        }
+        s.popup = popup;
+        s.set_pinned("Living room", "Living room", Some("mdi:sofa"), true);
+        for id in ["light.floor_lamp", "climate.thermostat", "lock.front_door", "sensor.kitchen_humidity"] {
+            let d = &self.devices[id];
+            s.set_device_pinned(id, &d.name, d.icon.as_deref().unwrap_or(""), true);
+        }
+        s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::home::word;
+    use crate::core::protocol::{all_off, command};
+
+    #[test]
+    fn the_made_up_home_does_what_it_is_told() {
+        let mut home = Demo::default();
+        let mut after = |id: &str, a: Action| match &home.answer(&command(5, id, &a))[..] {
+            [FromHome::State { device, .. }, FromHome::Result { seq: 5, ok: true, .. }] => device.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(after("light.counter", Action::On).brightness, Some(80));
+        assert_eq!(after("light.floor_lamp", Action::Color(0x2fc4b2)).color.as_deref(), Some("#2fc4b2"));
+        let lock = after("lock.front_door", Action::Press("unlock"));
+        assert_eq!((word(&lock).as_str(), lock.icon.as_deref()), ("Unlocked", Some("mdi:lock-open-variant")));
+        assert_eq!(word(&after("cover.blinds", Action::Level(0))), "Closed");
+        assert_eq!(word(&after("climate.thermostat", Action::Mode("cool".into()))), "Idle");
+        assert_eq!(word(&after("climate.thermostat", Action::Target(60.0))), "Cooling");
+        assert_eq!(after("media_player.speaker", Action::Press("previous")).title.as_deref(), Some(SONGS[2]));
+        // the light, the lamp and the speaker of the living room; and the answer
+        assert_eq!(home.answer(&all_off(6, "Living room")).len(), 4);
+        // a scene has no state
+        assert_eq!(home.answer(&command(7, "scene.movie", &Action::Press("run"))).len(), 1);
+        assert!(home.answer("{}").is_empty());
+    }
+
+    #[test]
+    fn its_popup_and_icons_are_there() {
+        let home = Demo::default();
+        let s = home.settings();
+        assert!(s.paired());
+        assert_eq!((s.popup.pages.len(), s.pins.len()), (2, 5));
+        for id in s.popup.tiles().map(|t| &t.device).chain(s.pins.iter().map(|p| &p.device)).filter(|id| !id.is_empty() && !id.starts_with("pc:")) {
+            assert!(home.devices.contains_key(id), "{id}");
+        }
+        for d in home.devices.values().filter_map(|d| d.icon.as_deref()).chain(home.rooms.iter().filter_map(|r| r.icon.as_deref())) {
+            assert_eq!(crate::core::glyph::known(Some(d), "none"), d);
+        }
+    }
+}

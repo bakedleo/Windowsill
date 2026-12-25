@@ -46,15 +46,21 @@ pub struct Connection {
     pub certificates: BTreeMap<String, String>,
 }
 
-/// A room with an icon of its own in the notification area.
+/// A room or a device with an icon of its own in the notification area.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Pin {
+    /// One of these two is empty.
     pub room: String,
+    pub device: String,
     pub id: u32,
     /// As last seen, to show the icon before Home Assistant has answered.
     pub name: String,
     pub icon: Option<String>,
+    /// A left click does what the icon on a tile does, instead of opening the controls.
+    pub click_acts: bool,
+    /// Does what a left click does. Empty: none.
+    pub shortcut: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -106,15 +112,37 @@ impl Settings {
     }
 
     pub fn is_pinned(&self, room: &str) -> bool {
-        self.pins.iter().any(|p| p.room == room)
+        !room.is_empty() && self.pins.iter().any(|p| p.room == room)
+    }
+
+    pub fn is_device_pinned(&self, device: &str) -> bool {
+        !device.is_empty() && self.pins.iter().any(|p| p.device == device)
     }
 
     pub fn set_pinned(&mut self, room: &str, name: &str, icon: Option<&str>, on: bool) {
-        self.pins.retain(|p| p.room != room);
-        if on {
+        self.put_pin(Pin { room: room.into(), name: name.into(), icon: icon.map(Into::into), ..Default::default() }, on);
+    }
+
+    pub fn set_device_pinned(&mut self, device: &str, name: &str, icon: &str, on: bool) {
+        self.put_pin(Pin { device: device.into(), name: name.into(), icon: Some(icon.into()), ..Default::default() }, on);
+    }
+
+    fn put_pin(&mut self, pin: Pin, on: bool) {
+        let there = |p: &Pin| (&p.room, &p.device) == (&pin.room, &pin.device);
+        if !on {
+            self.pins.retain(|p| !there(p));
+        } else if !self.pins.iter().any(there) {
             self.last_pin_id = self.last_pin_id.max(100) + 1;
-            self.pins.push(Pin { room: room.into(), id: self.last_pin_id, name: name.into(), icon: icon.map(Into::into) });
+            self.pins.push(Pin { id: self.last_pin_id, ..pin });
         }
+    }
+
+    pub fn pin(&self, id: u32) -> Option<&Pin> {
+        self.pins.iter().find(|p| p.id == id)
+    }
+
+    pub fn pin_mut(&mut self, id: u32) -> Option<&mut Pin> {
+        self.pins.iter_mut().find(|p| p.id == id)
     }
 }
 
@@ -155,5 +183,12 @@ mod tests {
         assert!(!s.is_pinned("a"));
         s.set_pinned("a", "A", None, true);
         assert!(s.pins[0].id > first);
+        // a device beside the room; pinned again, it keeps what was set
+        s.set_device_pinned("a", "Lamp", "lamp", true);
+        s.pins[1].click_acts = true;
+        s.set_device_pinned("a", "Lamp", "lamp", true);
+        assert_eq!((s.pins.len(), s.pins[1].click_acts, s.is_device_pinned("a"), s.is_device_pinned("")), (2, true, true, false));
+        s.set_device_pinned("a", "Lamp", "lamp", false);
+        assert!(s.is_pinned("a") && !s.is_device_pinned("a"));
     }
 }

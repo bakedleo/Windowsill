@@ -47,6 +47,13 @@ enum Job {
 static JOBS: OnceLock<Sender<Job>> = OnceLock::new();
 
 fn send(j: Job) {
+    // (a demo registers nothing with Windows)
+    if sys::is_demo() {
+        if let Job::Plain { title, text, .. } = j {
+            post(Cmd::Balloon { title, text });
+        }
+        return;
+    }
     if let Some(s) = JOBS.get() {
         let _ = s.send(j);
     }
@@ -72,6 +79,9 @@ pub fn plain(title: &str, text: &str, launch: &str) {
 
 /// Call once the event loop runs: Windows may hand something back at once.
 pub fn start() {
+    if sys::is_demo() {
+        return;
+    }
     let (tx, rx) = channel();
     if JOBS.set(tx).is_err() {
         return;

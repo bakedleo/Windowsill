@@ -64,7 +64,7 @@ fn can(d: &Device, what: &str) -> bool {
 }
 
 /// What a click on the icon does. None: it opens the page of the device.
-fn tap(id: &str, d: &Device) -> Option<Act> {
+pub fn tap(id: &str, d: &Device) -> Option<Act> {
     let run = |name: &'static str| Some(Act::Do { device: id.into(), action: Action::Press(name) });
     let state = d.state.as_deref().unwrap_or("");
     if cards::is_chip(d) {
@@ -158,6 +158,41 @@ pub fn is_active(d: &Device) -> bool {
         ("lock", s) => matches!(s, "unlocked" | "open" | "jammed"),
         _ => false,
     }
+}
+
+/// What a click that acts does with a device, for the choice in Settings. None: there is nothing to do at once.
+pub fn tap_words(d: &Device) -> Option<&'static str> {
+    Some(match d.kind.as_str() {
+        "light" | "switch" | "input_boolean" | "fan" | "humidifier" => "Turns it on or off",
+        "media_player" => "Plays or pauses it",
+        "lock" => "Locks or unlocks it",
+        "cover" | "valve" => "Opens or closes it",
+        "vacuum" => "Starts or pauses it",
+        "volume" => "Mutes it",
+        "scene" | "script" | "button" | "input_button" => "Runs it",
+        _ => return None,
+    })
+}
+
+/// How a device looks as an icon beside the clock: which icon, and its color while it is on. `own`: the icon
+/// the user picked.
+pub fn tray_look(p: &Palette, id: &str, d: &Device, own: Option<&str>) -> (String, Option<u32>) {
+    let usual = match d.kind.as_str() {
+        _ if d.icon.is_some() => None,
+        "fan" if d.on == Some(true) && can(d, "level") => Some(match d.level.unwrap_or(0) {
+            0..=34 => "fan-speed-1",
+            35..=67 => "fan-speed-2",
+            _ => "fan-speed-3",
+        }),
+        "media_player" => match d.state.as_deref() {
+            Some("playing" | "buffering") => Some("speaker-play"),
+            Some("paused") => Some("speaker-pause"),
+            _ => None,
+        },
+        _ => None,
+    };
+    let icon = glyph::known(own, usual.unwrap_or(device_icon(d))).to_string();
+    (icon, is_active(d).then(|| hues(p, id, d).0))
 }
 
 /// The faint light behind the tiles that are on. `top`: where the page begins.

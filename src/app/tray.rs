@@ -1,7 +1,8 @@
-//! The icons in the notification area (Windowsill's own, and one for each pinned room), their menus and
+//! The icons in the notification area (Windowsill's own, and one for each pinned room or device), their menus and
 //! balloon notifications, on one hidden window.
 
 use crate::app::sys::wide;
+use crate::app::text;
 use crate::app::theme;
 use crate::app::ui_queue::{post, push, Cmd};
 use std::cell::RefCell;
@@ -13,6 +14,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windowsill::core::appearance::{contrast, mix};
 use windowsill::core::glyph;
 use windowsill::core::icon::{icon_style, render_icon};
 use windowsill::core::place::Rect;
@@ -21,7 +23,7 @@ use windowsill::core::shortcut::Shortcut;
 const WM_TRAY: u32 = WM_APP + 10;
 /// Sent by a second start of Windowsill.
 pub const WM_SHOW_SETTINGS: u32 = WM_APP + 11;
-/// The id of Windowsill's own icon; pinned rooms have ids above 100.
+/// The id of Windowsill's own icon; pinned rooms and devices have ids above 100.
 pub const MAIN: u32 = 1;
 
 /// One item of a menu.
@@ -46,6 +48,8 @@ pub enum Look {
     Main { icon: &'static str, dot: Option<u32> },
     /// A room's own icon. Grey while Home Assistant cannot be reached.
     Room { icon: String, lit: bool, reachable: bool },
+    /// A device: its icon or, for a reading, the number itself; in this colour while it is on. Grey like a room.
+    Device { icon: String, badge: Option<String>, color: Option<u32>, reachable: bool },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -98,6 +102,12 @@ pub fn set_window_icon(hwnd: HWND) {
     }
 }
 
+/// A color that can be told from the taskbar, as close to `c` as that allows.
+fn on_taskbar(c: u32, dark: bool) -> u32 {
+    let (back, to, least) = if dark { (0x202020, 0xffffff, 5.0) } else { (0xeeeeee, 0x000000, 3.4) };
+    (0..=20).map(|i| mix(c, to, i as f32 / 20.0)).find(|c| contrast(back, *c) >= least).unwrap_or(to)
+}
+
 /// The pixels of a tray icon.
 pub fn pixels(look: &Look, size: u32, dark_taskbar: bool) -> Vec<u32> {
     match look {
@@ -112,6 +122,20 @@ pub fn pixels(look: &Look, size: u32, dark_taskbar: bool) -> Vec<u32> {
                 (true, false, false) => 0x1a1a1a,
             };
             glyph::argb(glyph::known(Some(icon), DEFAULT_ROOM), size, 1.15, color)
+        }
+        Look::Device { icon, badge, color, reachable } => {
+            let color = match (reachable, color, dark_taskbar) {
+                (false, _, true) => 0x7a7a7a,
+                (false, _, false) => 0x9a9a9a,
+                (true, Some(c), dark) => on_taskbar(*c, dark),
+                (true, None, true) => 0xffffff,
+                (true, None, false) => 0x1a1a1a,
+            };
+            // (a number that may be old is not shown at all)
+            match badge.as_ref().filter(|_| *reachable) {
+                Some(b) => text::fitted(b, size).into_iter().map(|a| (a as u32) << 24 | color).collect(),
+                None => glyph::argb(glyph::known(Some(icon), "gesture-tap"), size, 1.15, color),
+            }
         }
     }
 }
@@ -153,10 +177,18 @@ fn make_icon(size: u32, px: &[u32]) -> HICON {
     }
 }
 
+pub const CLASS: &str = "WindowsillTray";
+
+/// The name of the hidden window: a copy with folders of its own is not the real one.
+pub fn title() -> String {
+    format!("{CLASS}{}", crate::app::sys::copy_name())
+}
+
 pub fn create() {
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap();
-        let cls = wide("WindowsillTray");
+        let cls = wide(CLASS);
+        let title = wide(&title());
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(wndproc),
@@ -166,7 +198,7 @@ pub fn create() {
         };
         RegisterClassExW(&wc);
         let hwnd =
-            CreateWindowExW(WINDOW_EX_STYLE::default(), PCWSTR(cls.as_ptr()), PCWSTR(cls.as_ptr()), WS_OVERLAPPED, 0, 0, 0, 0, None, None, hinst, None).expect("tray window");
+            CreateWindowExW(WINDOW_EX_STYLE::default(), PCWSTR(cls.as_ptr()), PCWSTR(title.as_ptr()), WS_OVERLAPPED, 0, 0, 0, 0, None, None, hinst, None).expect("tray window");
         TASKBAR_CREATED.with(|t| *t.borrow_mut() = RegisterWindowMessageW(PCWSTR(wide("TaskbarCreated").as_ptr())));
         // Windows says at once, and then at every change, whether the monitors are on
         if let Err(e) = RegisterPowerSettingNotification(HANDLE(hwnd.0), &SESSION_DISPLAY_STATUS, DEVICE_NOTIFY_WINDOW_HANDLE) {
@@ -176,16 +208,16 @@ pub fn create() {
     }
 }
 
-/// The shortcut that opens the popup, instead of the one before. False: Windows does not give it, because
-/// another program has it.
-pub fn set_hotkey(s: Option<Shortcut>) -> bool {
+/// The shortcut of an icon, instead of the one it had before. False: Windows does not give it, because
+/// something else has it.
+pub fn set_hotkey(icon: u32, s: Option<Shortcut>) -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_NOREPEAT};
     let Some(hwnd) = TRAY.with(|t| t.borrow().as_ref().map(|t| t.hwnd)) else {
         return false;
     };
     unsafe {
-        let _ = UnregisterHotKey(hwnd, 1);
-        s.is_none_or(|s| RegisterHotKey(hwnd, 1, HOT_KEY_MODIFIERS(s.mods) | MOD_NOREPEAT, s.key).is_ok())
+        let _ = UnregisterHotKey(hwnd, icon as i32);
+        s.is_none_or(|s| RegisterHotKey(hwnd, icon as i32, HOT_KEY_MODIFIERS(s.mods) | MOD_NOREPEAT, s.key).is_ok())
     }
 }
 
@@ -257,6 +289,33 @@ pub fn show(specs: Vec<Spec>) {
             }
         }
     });
+}
+
+/// Test hook: the icons as they are now, at the sizes Windows uses, on a dark and on a light taskbar.
+pub fn picture(file: &str) {
+    const SIZES: [u32; 4] = [16, 20, 24, 32];
+    const CELL: u32 = 40;
+    let looks: Vec<Look> = TRAY.with(|t| t.borrow().as_ref().map(|t| t.shown.iter().map(|s| s.spec.look.clone()).collect()).unwrap_or_default());
+    let mut out = image::RgbaImage::new(CELL * looks.len().max(1) as u32, CELL * 8);
+    for (row, dark) in [true, false].into_iter().enumerate() {
+        let back = if dark { 0x202020u32 } else { 0xeeeeee };
+        for (i, size) in SIZES.into_iter().enumerate() {
+            for (n, look) in looks.iter().enumerate() {
+                let px = pixels(look, size, dark);
+                let (left, top) = (n as u32 * CELL, (row * 4 + i) as u32 * CELL);
+                for (x, y) in (0..CELL * CELL).map(|k| (k % CELL, k / CELL)) {
+                    let gap = (CELL - size) / 2;
+                    let inside = (gap..gap + size).contains(&x) && (gap..gap + size).contains(&y);
+                    let p = if inside { px[((y - gap) * size + x - gap) as usize] } else { 0 };
+                    let c = mix(back, p & 0xffffff, (p >> 24) as f32 / 255.0);
+                    out.put_pixel(left + x, top + y, image::Rgba([(c >> 16) as u8, (c >> 8) as u8, c as u8, 255]));
+                }
+            }
+        }
+    }
+    if let Err(e) = out.save(file) {
+        log::warn!("{file}: {e}");
+    }
 }
 
 /// A balloon / toast from the app's own icon.
@@ -364,14 +423,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             match ev {
                 // Either mouse button opens the panel. Version 4 icons send WM_RBUTTONUP and then WM_CONTEXTMENU
                 // (and WM_LBUTTONUP, then NIN_SELECT) for one click: act on one of each, or it closes again.
-                WM_CONTEXTMENU | 0x400 | 0x401 => push(Cmd::TrayClick(id)),
+                WM_CONTEXTMENU => push(Cmd::TrayClick { icon: id, right: true }),
+                0x400 | 0x401 => push(Cmd::TrayClick { icon: id, right: false }),
                 0x405 => push(Cmd::BalloonClick),
                 _ => {}
             }
             LRESULT(0)
         }
         WM_HOTKEY => {
-            push(Cmd::Shortcut);
+            push(Cmd::Shortcut(wp.0 as u32));
             LRESULT(0)
         }
         WM_SHOW_SETTINGS => {

@@ -4,20 +4,28 @@ use crate::app::state::App;
 use crate::app::theme;
 use crate::app::ui_queue::{push, Cmd};
 use crate::app::{net, shortcuts, sys, tray};
-use crate::{CountdownWindow, IconTile, Look, RoomTile, SettingsWindow, SwitchRow};
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use crate::{CountdownWindow, IconTile, Look, SettingsWindow, SwitchRow};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use windows::Win32::Foundation::HWND;
 use windowsill::core::appearance::{ThemeMode, DEFAULT_SCHEME};
 use windowsill::core::icon::{render_icon, ICONS};
 use windowsill::core::pc::{PcAction, Shared};
-use windowsill::core::{address, glyph, protocol};
+use windowsill::core::{address, protocol};
 
 #[derive(Debug, Clone)]
 pub enum UiAct {
     Pair,
     Forget,
     TryAgain,
-    PinRoom(i32, bool),
+    /// A room or a device gets an icon beside the clock, or loses it.
+    Pin {
+        id: String,
+        room: bool,
+        on: bool,
+    },
+    Unpin(u32),
+    /// What a click on this icon does: 1 acts, 0 opens the controls.
+    PinClick(u32, i32),
     /// The free space at the top was pressed: the window follows the mouse.
     DragWindow,
     SetAutostart(bool),
@@ -40,6 +48,7 @@ pub enum UiAct {
 
 pub const PAGE_CONNECTION: i32 = 0;
 pub const PAGE_POPUP: i32 = 1;
+pub const PAGE_PINS: i32 = 2;
 pub const PAGE_NOTIFICATIONS: i32 = 3;
 pub const PAGE_UPDATES: i32 = 6;
 
@@ -220,7 +229,7 @@ impl App {
         crate::app::toast::sync_icon();
     }
 
-    /// The parts that change by themselves: the connection and the rooms.
+    /// The parts that change by themselves: the connection and the devices.
     pub fn refresh_settings(&mut self) {
         let Some(w) = &self.settings_win.as_ref().map(|w| w.clone_strong()) else {
             return;
@@ -231,20 +240,14 @@ impl App {
         let (light, status) = self.status();
         w.set_conn_state(light as i32);
         w.set_conn_status(s(&status));
-        w.set_conn_detail(s(&if paired { self.settings.connection.address.clone() } else { String::new() }));
-        let rows: Vec<RoomTile> = self
-            .room_rows()
-            .into_iter()
-            .map(|r| RoomTile { name: s(&r.name), sub: s(&r.sub), icon: image(&glyph::argb(&r.icon, 48, 1.0, 0xffffff), 48), pinned: r.pinned })
-            .collect();
-        // (images compare by identity: look at the rest, so that a row is only made anew when it changed)
-        let old = w.get_rooms();
-        let same = old.row_count() == rows.len() && old.iter().zip(&rows).all(|(a, b)| (a.name, a.sub, a.pinned) == (b.name.clone(), b.sub.clone(), b.pinned));
-        if !same {
-            w.set_rooms(ModelRc::new(VecModel::from(rows)));
-        }
+        w.set_conn_detail(s(match paired {
+            true if sys::is_demo() => "Made-up rooms and devices, for trying things out. Nothing here is real, and nothing is kept.",
+            true => &self.settings.connection.address,
+            false => "",
+        }));
         match w.get_page() {
             PAGE_POPUP => self.fill_designer(w),
+            PAGE_PINS => self.fill_pins(w),
             PAGE_NOTIFICATIONS => {
                 w.set_notify(self.settings.pc.notify);
                 self.fill_watched(w)
@@ -320,14 +323,18 @@ impl App {
             UiAct::Pair => self.start_pairing(&w.get_address(), &w.get_code(), &w.get_pc_name()),
             UiAct::Forget => self.forget_home(),
             UiAct::TryAgain => self.try_now(),
-            UiAct::PinRoom(i, on) => {
-                if let Some(r) = self.home.rooms.get(i as usize).map(|r| r.id.clone()) {
-                    self.pin(&r, on);
+            UiAct::Pin { id, room: true, on } => self.pin(&id, on),
+            UiAct::Pin { id, room: false, on } => self.pin_device(&id, on),
+            UiAct::Unpin(icon) => self.unpin(icon),
+            UiAct::PinClick(icon, acts) => {
+                if let Some(p) = self.settings.pin_mut(icon) {
+                    p.click_acts = acts == 1;
+                    self.save();
                 }
             }
             UiAct::DragWindow => drag_window(w.window()),
             UiAct::SetAutostart(on) => {
-                let r = sys::set_autostart(on);
+                let r = if sys::is_demo() { Ok(()) } else { sys::set_autostart(on) };
                 w.set_general_status(s(&r.err().map(|e| format!("Windows did not take that: {e:#}")).unwrap_or_default()));
                 w.set_autostart(sys::autostart_enabled());
             }
@@ -382,6 +389,12 @@ impl App {
     fn start_pairing(&mut self, typed: &str, code: &str, name: &str) {
         if self.pairing {
             return;
+        }
+        if sys::is_demo() {
+            // (back to the made-up home)
+            self.settings = windowsill::core::demo::Demo::default().settings();
+            self.connect();
+            return self.refresh();
         }
         let error = |app: &App, text: &str| {
             if let Some(w) = &app.settings_win {
@@ -510,7 +523,6 @@ fn wire(w: &SettingsWindow) {
     w.on_forget(|| q(UiAct::Forget));
     w.on_try_again(|| q(UiAct::TryAgain));
     w.on_drag_window(|| q(UiAct::DragWindow));
-    w.on_pin_room(|i, on| q(UiAct::PinRoom(i, on)));
     w.on_set_autostart(|on| q(UiAct::SetAutostart(on)));
     w.on_save_appearance(|| q(UiAct::SaveAppearance));
     w.on_pick_icon(|i| q(UiAct::PickIcon(i)));

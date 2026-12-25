@@ -30,6 +30,7 @@ use windowsill::core::protocol::{Action, Device};
 #[derive(Debug, Clone, PartialEq)]
 pub enum Act {
     PinRoom(String),
+    PinDevice(String),
     /// The page of a device.
     Open {
         device: String,
@@ -118,6 +119,9 @@ pub enum View {
         id: String,
         name: String,
         device: Device,
+        pinned: bool,
+        /// Opened from its own icon beside the clock: there is no popup to go back to.
+        alone: Option<String>,
     },
     Notices(Vec<NoticeRow>),
     /// A room with an icon of its own.
@@ -327,7 +331,7 @@ impl Maker {
 }
 
 fn plan(state: &State, s: f32, p: &Palette, floats: bool) -> Plan {
-    let popup = matches!(state.view, View::Grid { .. } | View::Page { .. } | View::Notices(_));
+    let popup = matches!(state.view, View::Grid { .. } | View::Page { alone: None, .. } | View::Notices(_));
     let (width, height) = if popup { popup_size(state.grid.0, state.grid.1) } else { (W, 0.0) };
     let mut m = Maker::new(s, Zone::Head, width);
     let border = mix(p.line, p.text, 0.04);
@@ -383,8 +387,11 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool) -> Plan {
             }
             head = 58.0;
         }
-        View::Page { id, name, device } => {
-            m.tool(p, 8.0, "arrow-left", Act::Back);
+        View::Page { id, name, device, pinned, alone } => {
+            match alone {
+                None => m.tool(p, 8.0, "arrow-left", Act::Back),
+                Some(icon) => m.icon(8.0, 11.0, 36.0, 34.0, icon, 22.0, p.text),
+            }
             let power = cards::switch(device).filter(|_| device.available && state.online);
             let mut right = width - 14.0;
             if floats {
@@ -395,8 +402,17 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool) -> Plan {
                 right -= 52.0;
                 m.put(right, 10.0, 52.0, 36.0, Draw::Switch { on, enabled: true }, Some(Act::Do { device: id.clone(), action: if on { Action::Off } else { Action::On } }));
             }
+            if alone.is_none() {
+                right -= 38.0;
+                m.tool(p, right, if *pinned { "pin-off-outline" } else { "pin-outline" }, Act::PinDevice(id.clone()));
+            }
             m.text(50.0, 8.0, right - 58.0, 22.0, name, 15.0, 600, p.text);
-            m.text(50.0, 29.0, right - 58.0, 18.0, &cards::sub(device), 12.0, 400, p.text_dim);
+            let away = alone.is_some() && !state.online;
+            if away {
+                m.put(50.0, 34.0, 8.0, 8.0, Draw::Dot { color: status_color }, None);
+            }
+            let (x, sub) = if away { (63.0, state.status.clone()) } else { (50.0, cards::sub(device)) };
+            m.text(x, 29.0, right - 8.0 - x, 18.0, &sub, 12.0, 400, p.text_dim);
             head = 56.0;
         }
         View::Notices(rows) => {
@@ -470,6 +486,7 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool) -> Plan {
             m.dx = (width - m.w) / 2.0;
             y = m.page(p, &now, id, device);
             (m.w, m.dx) = (width, 0.0);
+            y += 8.0;
         }
         View::Notices(rows) => {
             let w = width - 28.0;
@@ -536,12 +553,17 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool) -> Plan {
             }
         }
     }
-    if let View::Room { row, .. } = &state.view {
+    // everything a menu would have is here
+    let pin = match &state.view {
+        View::Room { row, .. } => Some((row.pinned, Act::PinRoom(row.id.clone()))),
+        View::Page { id, pinned, alone: Some(_), .. } => Some((*pinned, Act::PinDevice(id.clone()))),
+        _ => None,
+    };
+    if let Some((pinned, act)) = pin {
         let line = Draw::Box { color: p.line, border: None, radius: 0.0, hot: None };
         m.put(0.0, foot, W, 1.0, line, None);
-        // everything a menu would have is here
-        let (icon, label) = if row.pinned { ("pin-off-outline", "Unpin") } else { ("pin-outline", "Pin") };
-        let mut buttons = vec![(icon, label, Act::PinRoom(row.id.clone())), ("cog-outline", "Settings", Act::Settings)];
+        let (icon, label) = if pinned { ("pin-off-outline", "Unpin") } else { ("pin-outline", "Pin") };
+        let mut buttons = vec![(icon, label, act), ("cog-outline", "Settings", Act::Settings)];
         if state.light != Light::Ok {
             buttons.insert(0, ("refresh", "Try again", Act::TryAgain));
         }
@@ -578,7 +600,9 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool) -> Plan {
     let (w, head, body, foot, over) = (m.px(width), m.px(head), m.px(body), m.px(foot), m.px(over));
     let lights = match &state.view {
         View::Grid { tiles, .. } => crate::app::tiles::lights(p, state.online, tiles, head as f32 / s),
-        View::Page { id, device, .. } => look::light(p, id, device, width / 2.0, head as f32 / s + 90.0, false).into_iter().collect(),
+        View::Page { id, device, .. } if state.online || windowsill::core::pc::is_own(id) => {
+            look::light(p, id, device, width / 2.0, head as f32 / s + 90.0, false).into_iter().collect()
+        }
         _ => vec![],
     };
     Plan { els: m.els, w, head, body, foot, fixed, over, lights }
@@ -1028,7 +1052,7 @@ pub fn update(state: State) {
             View::Welcome => (0, String::new()),
             View::Grid { .. } => (1, String::new()),
             View::Empty { .. } => (3, String::new()),
-            View::Page { id, .. } => (2, id.clone()),
+            View::Page { id, alone, .. } => (if alone.is_some() { 6 } else { 2 }, id.clone()),
             View::Room { row, .. } => (4, row.id.clone()),
         };
         if which(&p.state) != which(&state) {
@@ -1322,7 +1346,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let act = with(|p| match wp.0 as u32 {
                 0x1B => Some(match p.state.view {
                     _ if p.plan.over > 0 => Act::NotNow,
-                    View::Page { .. } => Act::Back,
+                    View::Page { alone: None, .. } => Act::Back,
                     // (one that was put somewhere stays there)
                     _ if p.at.is_some() => return None,
                     _ => Act::Close,

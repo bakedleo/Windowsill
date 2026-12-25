@@ -72,6 +72,25 @@ pub fn open(rt: &tokio::runtime::Runtime, run: u64, target: Target) -> Link {
     Link { tx }
 }
 
+/// The made-up home of --demo, in place of a connection.
+pub fn demo(rt: &tokio::runtime::Runtime, run: u64) -> Link {
+    let (tx, mut rx) = unbounded_channel();
+    rt.spawn(async move {
+        let mut home = windowsill::core::demo::Demo::default();
+        let say = |msg| post(Cmd::Net { run, msg });
+        say(NetMsg::Online { home: windowsill::core::demo::HOME.into() });
+        say(NetMsg::Message(home.everything()));
+        while let Some(m) = rx.recv().await {
+            if let ToHome::Say(text) = m {
+                // (about as long as a light takes)
+                tokio::time::sleep(Duration::from_millis(120)).await;
+                home.answer(&text).into_iter().for_each(|a| say(NetMsg::Message(a)));
+            }
+        }
+    });
+    Link { tx }
+}
+
 /// Why a connection ended.
 enum End {
     /// The app let go of it.

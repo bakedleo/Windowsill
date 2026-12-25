@@ -5,8 +5,11 @@ use std::cell::RefCell;
 
 #[derive(Debug)]
 pub enum Cmd {
-    /// A click on a tray icon (its id).
-    TrayClick(u32),
+    /// A click on a tray icon (its id), with the right mouse button or another one.
+    TrayClick {
+        icon: u32,
+        right: bool,
+    },
     /// The app has started.
     Connect,
     /// Chosen in the list of a device's modes.
@@ -15,8 +18,8 @@ pub enum Cmd {
         mode: String,
     },
     MenuClosed,
-    /// The keyboard shortcut of the popup.
-    Shortcut,
+    /// The keyboard shortcut of this icon.
+    Shortcut(u32),
     BalloonClick,
     /// A notification that Windows did not take.
     Balloon {

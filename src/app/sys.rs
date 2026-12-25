@@ -16,6 +16,28 @@ use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
+/// Started with --demo.
+static DEMO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn is_demo() -> bool {
+    DEMO.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A demo has folders of its own, does nothing to this PC, and is left alone by the real one. First thing
+/// in the program: everything else asks for the folders.
+pub fn start_demo() {
+    DEMO.store(true, std::sync::atomic::Ordering::Relaxed);
+    if std::env::var_os("WINDOWSILL_HOME").is_none() {
+        std::env::set_var("WINDOWSILL_HOME", std::env::temp_dir().join("Windowsill demo"));
+    }
+    std::env::set_var("WINDOWSILL_DRY", "1");
+}
+
+/// Tells a copy with folders of its own (a test, the demo) from the real one, whose name is empty.
+pub fn copy_name() -> String {
+    std::env::var("WINDOWSILL_HOME").unwrap_or_default().replace(['\\', '/', ':'], "_")
+}
+
 /// %AppData%\Windowsill (settings); WINDOWSILL_HOME overrides it for tests.
 pub fn config_dir() -> PathBuf {
     if let Some(h) = std::env::var_os("WINDOWSILL_HOME") {

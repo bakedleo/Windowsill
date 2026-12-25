@@ -5,7 +5,7 @@ Your home's devices beside the Windows clock.
 Windowsill is a small Windows tray app and an integration for Home Assistant that belong together.
 In Home Assistant you choose which rooms, and which devices in them, a PC may see. From those you put
 the ones you use on a popup beside the clock, and arrange them as you like, on as many pages as you want.
-A room you use often can also have an icon of its own there.
+A room or a device you use often can also have an icon of its own there.
 
 <p>
   <img src="docs/popup.png" alt="The popup with tiles for lights, music, a thermostat and more" width="300">
@@ -24,6 +24,11 @@ A room you use often can also have an icon of its own there.
 You design the popup under *Settings > Popup*: drag a device to any spot, drag it off to remove it. Pages can have
 names, tiles a name, an icon and a size of your choice, and the grid as many columns and rows as fit the screen.
 Volume, monitors off, lock and sleep of the PC itself can be tiles too, and a keyboard shortcut can open the popup.
+
+Under *Settings > Pins* a room or a single device gets an icon of its own beside the clock. The icon shows how the
+device is: a lamp in its color while it is on, a lock that is open or closed, the number of a temperature or humidity.
+A click opens the controls; for a device you can choose that a left click switches it instead. Each pin can have a
+keyboard shortcut. While Home Assistant cannot be reached, the icons are gray.
 
 Windows can tell you when a device changes, such as a door that opens or a lock that is unlocked. Choose
 the devices under *Settings > Notifications*; none is chosen to begin with.
@@ -51,6 +56,9 @@ Automations can send notifications to a PC: see [below](#notifications).
    It installs for your Windows account and needs no administrator.
 3. On the Windowsill page in Home Assistant, choose **Add PC**. Enter the code it shows in the app.
 4. Choose **Share a room**: an area, the devices to share from it, and which PCs get it.
+
+To look around first, start `windowsill.exe --demo`: it shows a made-up home, connects to nothing, and leaves your
+settings and this PC alone.
 
 ## Notifications
 

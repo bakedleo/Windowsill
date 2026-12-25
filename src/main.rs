@@ -50,6 +50,9 @@ fn main() {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
+    if std::env::args().any(|a| a == "--demo") {
+        app::sys::start_demo();
+    }
     app::sys::init_logging();
     // A panic on the UI thread would otherwise leave the process hanging on its way out
     // (seen with the window system's event loop); log it and end the process outright.
@@ -76,6 +79,8 @@ fn main() {
             // (Windows started it for a click on a notification)
             "-Embedding" => {}
             "--settings" => open_settings = true,
+            // (seen to already)
+            "--demo" => {}
             "--script" => script = argv.next().unwrap_or_default(),
             other => log::warn!("unknown argument {other}"),
         }
@@ -86,12 +91,11 @@ fn main() {
     // hand-over shares the mutex with the old process.
     unsafe {
         // (a copy with its own folders is a test copy, and runs beside the real one)
-        let home = std::env::var("WINDOWSILL_HOME").unwrap_or_default().replace(['\\', '/', ':'], "_");
-        let name = app::sys::wide(&format!("Local\\WindowsillSingleInstance{home}"));
+        let name = app::sys::wide(&format!("Local\\WindowsillSingleInstance{}", app::sys::copy_name()));
         let one = CreateMutexW(None, false, PCWSTR(name.as_ptr()));
         if GetLastError() == ERROR_ALREADY_EXISTS && args.after_update.is_none() {
-            let cls = app::sys::wide("WindowsillTray");
-            if let Ok(h) = FindWindowW(PCWSTR(cls.as_ptr()), PCWSTR::null()) {
+            let (cls, title) = (app::sys::wide(app::tray::CLASS), app::sys::wide(&app::tray::title()));
+            if let Ok(h) = FindWindowW(PCWSTR(cls.as_ptr()), PCWSTR(title.as_ptr())) {
                 // this start has the right to the foreground; the running one needs it
                 let _ = AllowSetForegroundWindow(ASFW_ANY);
                 let _ = PostMessageW(h, app::tray::WM_SHOW_SETTINGS, WPARAM(0), LPARAM(0));
@@ -101,9 +105,11 @@ fn main() {
         }
         std::mem::forget(one);
     }
-    app::updater::cleanup_old();
-    app::shortcuts::update_uninstaller();
-    app::sys::sync_installed_version();
+    if !app::sys::is_demo() {
+        app::updater::cleanup_old();
+        app::shortcuts::update_uninstaller();
+        app::sys::sync_installed_version();
+    }
     app::paint::startup();
 
     let rt = Arc::new(tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().thread_name("windowsill-net").build().expect("tokio runtime"));
@@ -121,14 +127,18 @@ fn main() {
             }
         }));
     }
-    app::shortcuts::sync(app::theme::icon());
+    if !app::sys::is_demo() {
+        app::shortcuts::sync(app::theme::icon());
+    }
     // Only now: what the network says before the event loop runs would be lost, and a home in the same
     // network answers within milliseconds.
     slint::Timer::single_shot(std::time::Duration::ZERO, || push(Cmd::Connect));
     app::pc::start();
     let tick = slint::Timer::default();
     tick.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(250), || push(Cmd::Tick));
-    if first_run || open_settings {
+    if app::sys::is_demo() && !open_settings {
+        slint::Timer::single_shot(std::time::Duration::from_millis(500), || push(Cmd::TrayClick { icon: app::tray::MAIN, right: false }));
+    } else if first_run || open_settings {
         slint::Timer::single_shot(std::time::Duration::from_millis(300), || push(Cmd::ShowSettings));
     }
     run_script(&script, &state);
@@ -164,7 +174,9 @@ fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::A
         let state = state.clone();
         slint::Timer::single_shot(std::time::Duration::from_millis(at), move || {
             match name.as_str() {
-                "trayclick" => push(Cmd::TrayClick(number)),
+                "trayclick" => push(Cmd::TrayClick { icon: number, right: false }),
+                "trayright" => push(Cmd::TrayClick { icon: number, right: true }),
+                "shortcut" => push(Cmd::Shortcut(number)),
                 "press" => app::panel::press(number as usize),
                 "settings" => state.borrow_mut().open_settings(Some(number as i32)),
                 // address|code|name
@@ -194,6 +206,12 @@ fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::A
                     std::env::set_var("WINDOWSILL_THEME", &arg);
                     push(Cmd::ThemeChanged);
                 }
+                // a left click on this icon acts at once
+                "clickacts" => push(Cmd::Ui(app::ui::UiAct::PinClick(number, 1))),
+                "offline" => state.borrow_mut().pretend_offline(),
+                // the page of a device on the popup
+                "open" => push(Cmd::Panel(app::panel::Act::Open { device: arg.clone() })),
+                "icons" => app::tray::picture(&arg),
                 "quit" => push(Cmd::Quit),
                 other => log::warn!("script: unknown action {other}"),
             }

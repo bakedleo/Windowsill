@@ -48,3 +48,57 @@ export component SectionTitle inherits Text {
     font-weight: 600;
     color: Look.text;
 }
+
+export component Tool inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 34px;
+    height: 32px;
+    border-radius: 5px;
+    background: enabled && ta.has-hover ? Look.nav-hover : transparent;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-enabled: enabled;
+    accessible-action-default => { ta.clicked(); }
+    ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+    Icon { text: root.icon; color: root.enabled ? Look.text : Look.text-faint; opacity: root.enabled ? 1 : 0.5; }
+}
+
+// a keyboard shortcut, and pressing another one
+export component ShortcutBox inherits HorizontalLayout {
+    in property <string> shortcut;
+    in property <bool> recording;
+    callback record(bool);
+    callback key-down();
+    callback clear();
+    spacing: 4px;
+    Rectangle {
+        horizontal-stretch: 1;
+        height: 32px;
+        border-radius: 4px;
+        border-width: rec.has-focus ? 2px : 1px;
+        border-color: rec.has-focus ? Look.accent : Look.card-border;
+        background: Look.card;
+        accessible-role: button;
+        accessible-label: "Shortcut: " + (root.shortcut == "" ? "none" : root.shortcut);
+        accessible-action-default => { rec.focus(); root.record(true); }
+        Text { text: root.recording ? "Press the keys" : (root.shortcut == "" ? "None" : root.shortcut); color: root.recording || root.shortcut == "" ? Look.text-dim : Look.text; }
+        rec := FocusScope {
+            focus-on-click: false;
+            changed has-focus => { if (!self.has-focus && root.recording) { root.record(false); } }
+            key-pressed(e) => {
+                if (!root.recording) {
+                    if (e.text == Key.Return || e.text == Key.Space) { root.record(true); return accept; }
+                    return reject;
+                }
+                if (e.text == Key.Escape) { root.record(false); return accept; }
+                root.key-down();
+                return accept;
+            }
+        }
+        TouchArea { mouse-cursor: pointer; clicked => { rec.focus(); root.record(true); } }
+    }
+    if root.shortcut != "": Tool { icon: "\u{E711}"; label: "No shortcut"; clicked => { root.clear(); } }
+}

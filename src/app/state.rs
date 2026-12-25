@@ -5,7 +5,7 @@ use crate::app::designer::Designer;
 use crate::app::net::{self, Link, NetMsg, Target};
 use crate::app::panel::{self, Act, Light, NoticeRow, Question, RoomRow, State, View};
 use crate::app::pictures::Art;
-use crate::app::tiles::TileView;
+use crate::app::tiles::{self, TileView};
 use crate::app::tray::{self, Look, MenuItem, Spec};
 use crate::app::ui::{PAGE_CONNECTION, PAGE_POPUP, PAGE_UPDATES};
 use crate::app::ui_queue::{push, Cmd};
@@ -15,12 +15,13 @@ use crate::{CountdownWindow, SettingsWindow};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use windowsill::core::demo::Demo;
 use windowsill::core::glyph;
-use windowsill::core::home::{from_level, short_name, stepped, Home};
+use windowsill::core::home::{badge, from_level, short_name, stepped, Home};
 use windowsill::core::notice::{self, History, Notice, Used};
 use windowsill::core::pc::{self as pc_core, Facts, PcAction};
 use windowsill::core::protocol::{self, Action, Device, FromHome, Room};
-use windowsill::core::settings::Settings;
+use windowsill::core::settings::{Pin, Settings};
 use windowsill::core::shortcut::Shortcut;
 use windowsill::core::tiles::Tile;
 use windowsill::core::{risk, watch};
@@ -53,6 +54,8 @@ enum Screen {
     Notices,
     /// A room, mostly a pinned one.
     Room(String),
+    /// A pinned device, from its own icon.
+    Pinned(String),
 }
 
 enum Online {
@@ -129,7 +132,7 @@ pub struct App {
 
 impl App {
     pub fn new(rt: Arc<tokio::runtime::Runtime>, args: Args) -> App {
-        let settings = Settings::load(&sys::config_dir().join("settings.json"));
+        let settings = if sys::is_demo() { Demo::default().settings() } else { Settings::load(&sys::config_dir().join("settings.json")) };
         theme::set_appearance(&settings.appearance);
         updater::tidy(settings.updates.bad.clone(), None);
         let now = sys::mono_ms();
@@ -162,14 +165,14 @@ impl App {
             facts: None,
             seen: HashMap::new(),
             did: HashMap::new(),
-            history: History::load(&history_file()),
+            history: if sys::is_demo() { History::default() } else { History::load(&history_file()) },
             unsent: vec![],
             sent: HashSet::new(),
             told: String::new(),
             countdown: None,
             countdown_win: None,
         };
-        a.set_shortcut();
+        a.set_shortcuts();
         a.refresh();
         a
     }
@@ -189,6 +192,10 @@ impl App {
         self.forget_plans();
         self.online = Online::Connecting;
         if !self.settings.paired() {
+            return;
+        }
+        if sys::is_demo() {
+            self.link = Some(net::demo(&self.rt, self.runs));
             return;
         }
         let c = &self.settings.connection;
@@ -390,7 +397,9 @@ impl App {
         c.key.clear();
         c.home.clear();
         c.certificates.clear();
+        self.free_shortcuts();
         self.settings.pins.clear();
+        self.set_shortcuts();
         self.settings.popup = Default::default();
         self.settings.watched.clear();
         self.unsent.clear();
@@ -405,6 +414,11 @@ impl App {
         self.screen = Screen::Grid;
         self.save();
         self.refresh();
+    }
+
+    /// Test hook: as if the connection had broken off.
+    pub fn pretend_offline(&mut self) {
+        self.on_net(NetMsg::Offline("Home Assistant cannot be reached".into()));
     }
 
     fn on_net(&mut self, m: NetMsg) {
@@ -440,10 +454,15 @@ impl App {
                 self.home.set_rooms(rooms, devices);
                 let mut changed = false;
                 for p in &mut self.settings.pins {
-                    if let Some(r) = self.home.room(&p.room) {
-                        changed |= p.name != r.name || p.icon != r.icon;
-                        (p.name, p.icon) = (r.name.clone(), r.icon.clone());
-                    }
+                    let new = match self.home.device(&p.device) {
+                        Some(d) => (d.name.clone(), Some(cards::device_icon(&d).to_string())),
+                        None => match self.home.room(&p.room) {
+                            Some(r) => (r.name.clone(), r.icon.clone()),
+                            None => continue,
+                        },
+                    };
+                    changed |= (&p.name, &p.icon) != (&new.0, &new.1);
+                    (p.name, p.icon) = new;
                 }
                 self.seen = self.home.known().filter_map(|(id, d)| Some((id.clone(), watch::settled(d)?))).collect();
                 for t in self.settings.popup.tiles_mut() {
@@ -543,7 +562,7 @@ impl App {
     }
 
     /// What the user calls it, or its own name.
-    fn name_of(&self, id: &str, d: &Device) -> String {
+    pub(super) fn name_of(&self, id: &str, d: &Device) -> String {
         self.settings.popup.tile(id).map(|t| t.own_name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| d.name.clone())
     }
 
@@ -551,10 +570,6 @@ impl App {
         let lit = !self.home.on_ids(r).is_empty();
         let icon = glyph::known(r.icon.as_deref(), tray::DEFAULT_ROOM).to_string();
         RoomRow { id: r.id.clone(), name: r.name.clone(), icon, sub: self.home.summary(r), lit, pinned: self.settings.is_pinned(&r.id) }
-    }
-
-    pub fn room_rows(&self) -> Vec<RoomRow> {
-        self.home.rooms.iter().map(|r| self.row(r)).collect()
     }
 
     /// The room of a pinned icon, before Home Assistant has told about it.
@@ -570,6 +585,18 @@ impl App {
         Some(RoomRow { id: id.clone(), name: p.name.clone(), icon, sub: String::new(), lit: false, pinned: true })
     }
 
+    /// The panel of a device that has an icon of its own.
+    fn alone(&self, id: &str) -> Option<View> {
+        let pin = self.settings.pins.iter().find(|p| p.device == id);
+        let device = match self.device(id) {
+            Some(d) => d,
+            // (before Home Assistant has told about it)
+            None if self.home.rooms.is_empty() => Device { name: pin?.name.clone(), icon: pin?.icon.clone(), available: true, ..Default::default() },
+            None => return None,
+        };
+        Some(View::Page { id: id.into(), name: self.name_of(id, &device), alone: Some(self.icon_of(id, &device)), device, pinned: pin.is_some() })
+    }
+
     fn panel_state(&self) -> State {
         let (light, status) = self.status();
         let view = match &self.screen {
@@ -582,9 +609,10 @@ impl App {
                 },
             },
             Screen::Page(id) => match self.device(id) {
-                Some(device) => View::Page { id: id.clone(), name: self.name_of(id, &device), device },
+                Some(device) => View::Page { id: id.clone(), name: self.name_of(id, &device), device, pinned: self.settings.is_device_pinned(id), alone: None },
                 None => self.grid(),
             },
+            Screen::Pinned(id) => self.alone(id).unwrap_or_else(|| self.grid()),
             Screen::Notices => View::Notices(self.notice_rows()),
             Screen::Grid => self.grid(),
         };
@@ -633,9 +661,27 @@ impl App {
         self.history.all().iter().map(row).collect()
     }
 
-    fn icon_of(&self, id: &str, d: &Device) -> String {
-        let own = self.settings.popup.tile(id).map(|t| t.own_icon.as_str()).filter(|i| !i.is_empty());
-        glyph::known(own, cards::device_icon(d)).to_string()
+    fn own_icon(&self, id: &str) -> Option<&str> {
+        self.settings.popup.tile(id).map(|t| t.own_icon.as_str()).filter(|i| !i.is_empty())
+    }
+
+    pub(super) fn icon_of(&self, id: &str, d: &Device) -> String {
+        glyph::known(self.own_icon(id), cards::device_icon(d)).to_string()
+    }
+
+    /// The icon of a pinned device. None: it is no longer shared; the pin waits in case it comes back.
+    fn device_spec(&self, p: &Pin, status: &str) -> Option<Spec> {
+        let here = pc_core::is_own(&p.device);
+        let Some(d) = self.device(&p.device) else {
+            let known = !self.home.rooms.is_empty() || self.is_online();
+            let icon = p.icon.clone().unwrap_or_default();
+            return (!known).then(|| Spec { id: p.id, look: Look::Device { icon, badge: None, color: None, reachable: false }, tip: format!("{}\n{status}", p.name) });
+        };
+        let online = here || self.is_online();
+        let (icon, color) = tiles::tray_look(&theme::palette(), &p.device, &d, self.own_icon(&p.device));
+        let sub = if online { cards::sub(&d) } else { status.to_string() };
+        let look = Look::Device { icon, badge: badge(&d), color, reachable: online && d.available };
+        Some(Spec { id: p.id, look, tip: format!("{}\n{sub}", self.name_of(&p.device, &d)) })
     }
 
     pub(super) fn tile_view(&self, t: &Tile) -> TileView {
@@ -678,7 +724,7 @@ impl App {
     fn shown_devices(&self) -> Vec<String> {
         match &self.screen {
             Screen::Room(id) => self.home.room(id).map(|r| r.devices.clone()).unwrap_or_default(),
-            Screen::Page(id) => vec![id.clone()],
+            Screen::Page(id) | Screen::Pinned(id) => vec![id.clone()],
             Screen::Notices => vec![],
             Screen::Grid => self.settings.popup.tiles().map(|t| t.device.clone()).collect(),
         }
@@ -703,7 +749,8 @@ impl App {
     /// Brings icons, panel and Settings up to date.
     pub fn refresh(&mut self) {
         // (this PC is looked at for Home Assistant, and for its volume on the popup)
-        let own = self.settings.popup.tile("pc:volume").is_some() && (panel::is_open() || self.settings_open());
+        let volume = "pc:volume";
+        let own = self.settings.is_device_pinned(volume) || self.settings.popup.tile(volume).is_some() && (panel::is_open() || self.settings_open());
         pc::watch(self.is_online() || own);
         let (light, status) = self.status();
         let dot = match light {
@@ -715,6 +762,10 @@ impl App {
         if self.settings.paired() {
             let known = !self.home.rooms.is_empty() || self.is_online();
             for p in &self.settings.pins {
+                if !p.device.is_empty() {
+                    icons.extend(self.device_spec(p, &status));
+                    continue;
+                }
                 let room = self.home.room(&p.room);
                 // (no longer shared; its pin waits in case the room comes back)
                 if room.is_none() && known {
@@ -742,8 +793,12 @@ impl App {
         self.refresh();
     }
 
-    fn room_of_icon(&self, icon: u32) -> Option<String> {
-        self.settings.pins.iter().find(|p| p.id == icon).map(|p| p.room.clone())
+    fn screen_of_icon(&self, icon: u32) -> Screen {
+        match self.settings.pin(icon) {
+            Some(p) if !p.device.is_empty() => Screen::Pinned(p.device.clone()),
+            Some(p) => Screen::Room(p.room.clone()),
+            None => Screen::Grid,
+        }
     }
 
     /// Brings back the popup that was left open somewhere.
@@ -765,7 +820,7 @@ impl App {
     fn open_panel(&mut self, icon: u32) {
         self.close_panel();
         self.page = self.page.min(self.settings.popup.pages.len() - 1);
-        self.screen = self.room_of_icon(icon).map_or(Screen::Grid, Screen::Room);
+        self.screen = self.screen_of_icon(icon);
         (self.note, self.ask) = (None, None);
         self.want_covers();
         panel::show(self.panel_state(), icon, None);
@@ -774,10 +829,63 @@ impl App {
 
     pub fn pin(&mut self, room: &str, on: bool) {
         if let Some(r) = self.home.room(room).cloned() {
+            self.free_shortcuts();
             self.settings.set_pinned(&r.id, &r.name, r.icon.as_deref(), on);
-            self.save();
-            self.refresh();
+            self.pins_changed();
         }
+    }
+
+    pub fn pin_device(&mut self, id: &str, on: bool) {
+        if let Some(d) = self.device(id) {
+            self.free_shortcuts();
+            self.settings.set_device_pinned(id, &d.name, cards::device_icon(&d), on);
+            self.pins_changed();
+        }
+    }
+
+    /// Takes an icon away, also one whose room or device is no longer shared.
+    pub(super) fn unpin(&mut self, icon: u32) {
+        self.free_shortcuts();
+        self.settings.pins.retain(|p| p.id != icon);
+        self.pins_changed();
+    }
+
+    fn pins_changed(&mut self) {
+        self.set_shortcuts();
+        self.save();
+        self.refresh();
+    }
+
+    /// Whether a click on the icon of a pinned device can do something at once.
+    pub(super) fn click_does(&self, device: &str) -> Option<Act> {
+        tiles::tap(device, &self.device(device).filter(|d| d.available)?)
+    }
+
+    /// A click on an icon beside the clock, or its shortcut.
+    fn clicked(&mut self, icon: u32, right: bool) {
+        let at_once = self.settings.pin(icon).filter(|p| p.click_acts && !right).map(|p| p.device.clone());
+        if let Some(device) = at_once.filter(|d| self.is_online() || pc_core::is_own(d)) {
+            if let Some(Act::Do { device, action }) = self.click_does(&device) {
+                if self.asks(&device, &action) {
+                    self.open_panel(icon);
+                    self.ask = Some((device, action));
+                } else {
+                    self.act(&device, action);
+                }
+                return self.refresh();
+            }
+        }
+        // a second click on the icon closes its panel
+        if panel::open_for() == Some(icon) {
+            self.close_panel();
+        } else {
+            self.open_panel(icon);
+        }
+    }
+
+    /// Whether the user wants to be asked before this.
+    fn asks(&self, device: &str, action: &Action) -> bool {
+        self.settings.popup.tile(device).is_none_or(|t| !t.at_once) && self.device(device).is_some_and(|d| risk::question(&d, "", action).is_some())
     }
 
     // ---------------------------------------------------------------- commands
@@ -803,9 +911,29 @@ impl App {
         slint::Timer::single_shot(std::time::Duration::from_millis(wait), move || pc::act(a, false, tray::window(), None));
     }
 
-    /// Registers the shortcut with Windows. False: another program has it.
-    pub(super) fn set_shortcut(&self) -> bool {
-        tray::set_hotkey(Shortcut::parse(&self.settings.shortcut))
+    /// The shortcut of an icon, as text.
+    pub(super) fn shortcut_mut(&mut self, icon: u32) -> Option<&mut String> {
+        if icon == tray::MAIN {
+            Some(&mut self.settings.shortcut)
+        } else {
+            self.settings.pin_mut(icon).map(|p| &mut p.shortcut)
+        }
+    }
+
+    fn shortcuts(&self) -> Vec<(u32, &str)> {
+        std::iter::once((tray::MAIN, self.settings.shortcut.as_str())).chain(self.settings.pins.iter().map(|p| (p.id, p.shortcut.as_str()))).collect()
+    }
+
+    /// Gives the shortcuts back to Windows: while a new one is being pressed, and before a pin goes away.
+    pub(super) fn free_shortcuts(&self) {
+        for (icon, _) in self.shortcuts() {
+            tray::set_hotkey(icon, None);
+        }
+    }
+
+    /// Registers the shortcuts with Windows. Returns the icons whose shortcut something else has.
+    pub(super) fn set_shortcuts(&self) -> Vec<u32> {
+        self.shortcuts().into_iter().filter(|(icon, text)| !tray::set_hotkey(*icon, Shortcut::parse(text))).map(|s| s.0).collect()
     }
 
     fn act(&mut self, device: &str, action: Action) {
@@ -931,13 +1059,14 @@ impl App {
                 self.open_settings(Some(PAGE_POPUP));
             }
             Act::Moved(x, y) => {
-                // (a room's panel stays too, but only the popup itself comes back after a restart)
-                if !matches!(self.screen, Screen::Room(_)) {
+                // (a panel of another icon stays too, but only the popup itself comes back after a restart)
+                if !matches!(self.screen, Screen::Room(_) | Screen::Pinned(_)) {
                     self.settings.popup_at = Some((x, y));
                     self.save();
                 }
             }
             Act::PinRoom(id) => self.pin(&id, !self.settings.is_pinned(&id)),
+            Act::PinDevice(id) => self.pin_device(&id, !self.settings.is_device_pinned(&id)),
             Act::AllOff(id) => self.all_off(&id),
             Act::Yes => {
                 if let Some((device, action)) = asked {
@@ -945,8 +1074,7 @@ impl App {
                 }
             }
             Act::Do { device, action } => {
-                let asks = self.settings.popup.tile(&device).is_none_or(|t| !t.at_once);
-                if asks && self.device(&device).is_some_and(|d| risk::question(&d, "", &action).is_some()) {
+                if self.asks(&device, &action) {
                     self.ask = Some((device, action));
                     return self.refresh();
                 }
@@ -980,14 +1108,7 @@ impl App {
 
     pub fn handle(&mut self, c: Cmd) {
         match c {
-            Cmd::TrayClick(icon) => {
-                // a second click on the icon closes its panel
-                if panel::open_for() == Some(icon) {
-                    self.close_panel();
-                } else {
-                    self.open_panel(icon);
-                }
-            }
+            Cmd::TrayClick { icon, right } => self.clicked(icon, right),
             Cmd::Mode { device, mode } => {
                 self.act(&device, Action::Mode(mode));
                 self.refresh();
@@ -1001,13 +1122,7 @@ impl App {
             Cmd::Balloon { title, text } => tray::notify(&title, &text),
             Cmd::Toast { used, typed } => self.used(used, typed),
             Cmd::MenuClosed => panel::after_menu(),
-            Cmd::Shortcut => {
-                if panel::is_open() && panel::open_for() == Some(tray::MAIN) {
-                    self.close_panel();
-                } else {
-                    self.open_panel(tray::MAIN);
-                }
-            }
+            Cmd::Shortcut(icon) => self.clicked(icon, false),
             Cmd::BalloonClick => self.open_settings(self.update.available.is_some().then_some(PAGE_UPDATES)),
             Cmd::ShowSettings => self.open_settings(None),
             Cmd::ThemeChanged => {
@@ -1030,7 +1145,7 @@ impl App {
                     self.facts = Some(f);
                 }
                 self.tell_pc();
-                if new && self.settings.popup.tile("pc:volume").is_some() {
+                if new && (self.settings.popup.tile("pc:volume").is_some() || self.settings.is_device_pinned("pc:volume")) {
                     self.refresh();
                 }
             }
@@ -1138,7 +1253,7 @@ impl App {
             Err(e) => format!("Update failed: {e:#}"),
         };
         tray::create();
-        self.set_shortcut();
+        self.set_shortcuts();
         // (the new version may have taken over the connection)
         self.connect();
         self.reopen();
@@ -1194,7 +1309,7 @@ impl App {
             }
         }
         let u = &self.settings.updates;
-        if u.mode != 2 && now >= self.update.next_check {
+        if u.mode != 2 && !sys::is_demo() && now >= self.update.next_check {
             self.update.next_check = now + 6 * 3600 * 1000;
             self.start_update_check(self.settings.updates.mode == 0);
         }

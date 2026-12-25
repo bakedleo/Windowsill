@@ -3,6 +3,7 @@
 pub mod core {
     pub mod address;
     pub mod appearance;
+    pub mod demo;
     pub mod glyph;
     pub mod home;
     pub mod icon;
