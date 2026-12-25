@@ -129,6 +129,8 @@ pub struct NoticeRow {
 pub struct Talk {
     pub lines: Vec<Line>,
     pub doing: Doing,
+    /// What was understood so far of what is being said.
+    pub hearing: String,
     /// It understands speech.
     pub voice: bool,
     /// What could be asked.
@@ -354,14 +356,26 @@ impl Maker {
             }
             y += bh + 8.0;
         }
+        if !talk.hearing.is_empty() {
+            // (paler and without a filling: it is not final)
+            let lines = text::wrap(&talk.hearing, f, self.px(most - 26.0), 200);
+            let wide = lines.iter().map(|t| measure(t, f)).max().unwrap_or(0) as f32 / self.s;
+            let (bw, bh) = ((wide + 28.0).min(most), LINE * lines.len() as f32 + 16.0);
+            let x = 14.0 + w - bw;
+            self.put(x, y, bw, bh, Draw::Box { color: p.bg, border: Some(mine), radius: 15.0, hot: None }, None);
+            for (i, t) in lines.iter().enumerate() {
+                self.text(x + 13.0, y + 8.0 + LINE * i as f32, bw - 20.0, LINE, t, BUBBLE, 400, p.text_dim);
+            }
+            y += bh + 8.0;
+        }
         match talk.doing {
-            Doing::Listening => {
+            Doing::Listening if talk.hearing.is_empty() => {
                 let bw = 96.0;
                 self.put(14.0 + w - bw, y, bw, 35.0, Draw::Box { color: p.bg, border: Some(mine), radius: 15.0, hot: None }, None);
                 self.put(14.0 + w - bw, y, bw, 35.0, Draw::Text { text: "Listening".into(), font: f, color: p.text_dim, align: Align::Center }, None);
                 y += 43.0;
             }
-            Doing::Thinking if talk.lines.last().is_none_or(|l| l.mine) => {
+            Doing::Thinking if !talk.hearing.is_empty() || talk.lines.last().is_none_or(|l| l.mine) => {
                 self.put(14.0, y, 58.0, 35.0, Draw::Box { color: p.card, border: Some(p.line), radius: 15.0, hot: None }, None);
                 for i in 0..3 {
                     self.put(29.0 + 11.0 * i as f32, y + 14.0, 6.0, 6.0, Draw::Dot { color: p.text_dim }, None);
@@ -1059,8 +1073,11 @@ pub fn update(state: State) {
         if let (View::Assistant(new), old) = (&state.view, &p.state.view) {
             let same = matches!(old, View::Assistant(old) if old.lines == new.lines && old.doing == new.doing);
             if !same {
+                p.level = 0;
+            }
+            if !same || matches!(old, View::Assistant(old) if old.hearing != new.hearing) {
                 // (what was said last is in view)
-                (p.scroll, p.level) = (i32::MAX / 4, 0);
+                p.scroll = i32::MAX / 4;
             }
         }
         // (not while it is dragged: it would jump back)

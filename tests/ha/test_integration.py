@@ -1153,6 +1153,17 @@ async def test_assistant_typed_and_spoken(s, pc):
     assert events[-1]["event"] == "answer", events
     await s.home.wait_state("switch.heater", "on")
     await s.home.call("switch.turn_off", "switch.heater")
+    # what was understood so far comes while somebody is still speaking
+    await pc.ws.send_json({"type": "assist", "seq": 77})
+    await pc.ws.send_bytes(bytes(range(100)) * 32)
+    early = await pc.read("assist_event", 5)
+    assert (early["event"], early["text"], early["seq"]) == ("hearing", "Turn on the heater", 77)
+    await pc.ws.send_bytes(b"")
+    events = await until_over(pc)
+    assert events[-1]["event"] == "answer", events
+    assert "hearing" not in [e["event"] for e in events]
+    await s.home.wait_state("switch.heater", "on")
+    await s.home.call("switch.turn_off", "switch.heater")
     # nothing was said
     await pc.ws.send_json({"type": "assist", "seq": 8})
     await pc.ws.send_bytes(bytes(3200))

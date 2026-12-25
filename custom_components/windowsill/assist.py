@@ -10,6 +10,7 @@ from typing import Any
 
 from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.helpers import chat_session
+from homeassistant.loader import IntegrationNotLoaded, async_get_loaded_integration
 
 from .const import LOGGER
 
@@ -18,6 +19,10 @@ LONGEST_QUESTION = 2000
 TIMEOUT = 180
 # 16-bit numbers, 16000 a second. Nobody gives a command for longer than this.
 MOST_SOUND = 60 * 32_000
+# While somebody speaks, what was said so far is turned into text again and again, with such a pause. One
+# that takes longer than SLOW seconds was the last: this Home Assistant has enough to do with the question.
+PAUSE = 0.7
+SLOW = 1.5
 
 _TROUBLE = {
     "stt-no-text-recognized": "Nothing was understood",
@@ -48,6 +53,27 @@ def offers(hass: HomeAssistant) -> tuple[bool, bool]:
         return False, False
 
 
+@callback
+def _local_engine(hass: HomeAssistant, engine_id: str) -> Any:
+    """Return what turns speech into text, unless it works on the internet: each try may cost money there."""
+    from homeassistant.components import stt  # noqa: PLC0415
+
+    engine = stt.async_get_speech_to_text_engine(hass, engine_id)
+    platform = getattr(engine, "platform", None)
+    # (an old-style one goes by the name of its integration)
+    domain = engine_id if platform is None else platform.platform_name
+    try:
+        works = async_get_loaded_integration(hass, domain).iot_class or ""
+    except IntegrationNotLoaded:
+        return None
+    return engine if works.startswith("local") else None
+
+
+async def _pieces(sound: bytes) -> AsyncGenerator[bytes]:
+    for at in range(0, len(sound), 32_000):
+        yield sound[at : at + 32_000]
+
+
 class Talk:
     """What a connected PC says to the assistant. One question at a time: a new one ends the one before."""
 
@@ -59,7 +85,7 @@ class Talk:
         self._seq = 0
         self._task: asyncio.Task[None] | None = None
         self._sound: asyncio.Queue[bytes] | None = None
-        self._heard = 0
+        self._heard = bytearray()
 
     @callback
     def ask(self, seq: int, text: str | None, device_id: str | None, fresh: bool) -> None:
@@ -71,7 +97,7 @@ class Talk:
         sound = None
         if text is None:
             sound = self._sound = asyncio.Queue()
-            self._heard = 0
+            self._heard = bytearray()
         self._task = self._hass.async_create_background_task(
             self._run(seq, text, sound, device_id), "windowsill assistant"
         )
@@ -81,8 +107,8 @@ class Talk:
         """Take a piece of what is spoken. An empty one is the end."""
         if self._sound is None:
             return
-        self._heard += len(data)
-        if self._heard > MOST_SOUND:
+        self._heard += data
+        if len(self._heard) > MOST_SOUND:
             data = b""
         self._sound.put_nowait(data)
         if not data:
@@ -118,6 +144,34 @@ class Talk:
             LOGGER.exception("The assistant failed")
             say("failed", text=_NO_ANSWER)
 
+    async def _hear(self, say: Callable[..., None], heard: bytearray, engine_id: str, metadata: Any) -> None:
+        """Say what was understood so far, until this is cancelled. The pipeline says it only at the end."""
+        engine = _local_engine(self._hass, engine_id)
+        if engine is None:
+            return
+        loop = self._hass.loop
+        known, last, pause = 0, "", PAUSE
+        while True:
+            await asyncio.sleep(pause)
+            if len(heard) == known:
+                continue
+            known = len(heard)
+            begun = loop.time()
+            try:
+                result = await engine.async_process_audio_stream(metadata, _pieces(bytes(heard)))
+            except Exception as err:  # noqa: BLE001 - the question itself goes on
+                LOGGER.debug("No text while somebody speaks: %s", err)
+                return
+            took = loop.time() - begun
+            text = (result.text or "").strip()
+            if text and text != last:
+                last = text
+                say("hearing", text=text)
+            if took > SLOW:
+                LOGGER.debug("Text while somebody speaks takes too long: %.1f s", took)
+                return
+            pause = max(PAUSE, took * 2)
+
     async def _pipeline(
         self,
         say: Callable[..., None],
@@ -140,14 +194,22 @@ class Talk:
             while sound is not None and (piece := await sound.get()):
                 yield piece
 
+        hearing: asyncio.Task[None] | None = None
+
+        @callback
+        def listened() -> None:
+            self._sound = None
+            if hearing is not None:
+                hearing.cancel()
+
         @callback
         def happened(event: PipelineEvent) -> None:
             data = event.data or {}
             if event.type is Event.STT_VAD_END:
-                self._sound = None
+                listened()
                 say("listened")
             elif event.type is Event.STT_END:
-                self._sound = None
+                listened()
                 say("heard", text=data["stt_output"]["text"])
             elif event.type is Event.INTENT_PROGRESS:
                 delta = data.get("chat_log_delta") or {}
@@ -167,27 +229,33 @@ class Talk:
         pipeline = async_get_pipeline(self._hass)
         spoken: dict[str, Any] = {"intent_input": text}
         if text is None:
-            spoken = {
-                "stt_stream": stream(),
-                "stt_metadata": stt.SpeechMetadata(
-                    language=pipeline.stt_language or pipeline.language,
-                    format=stt.AudioFormats.WAV,
-                    codec=stt.AudioCodecs.PCM,
-                    bit_rate=stt.AudioBitRates.BITRATE_16,
-                    sample_rate=stt.AudioSampleRates.SAMPLERATE_16000,
-                    channel=stt.AudioChannels.CHANNEL_MONO,
-                ),
-            }
-        with chat_session.async_get_chat_session(self._hass, self._conversation, context=None) as session:
-            run = PipelineRun(
-                self._hass,
-                context=Context(),
-                pipeline=pipeline,
-                start_stage=PipelineStage.INTENT if text is not None else PipelineStage.STT,
-                end_stage=PipelineStage.INTENT,
-                event_callback=happened,
-                audio_settings=AudioSettings(),
+            metadata = stt.SpeechMetadata(
+                language=pipeline.stt_language or pipeline.language,
+                format=stt.AudioFormats.WAV,
+                codec=stt.AudioCodecs.PCM,
+                bit_rate=stt.AudioBitRates.BITRATE_16,
+                sample_rate=stt.AudioSampleRates.SAMPLERATE_16000,
+                channel=stt.AudioChannels.CHANNEL_MONO,
             )
-            await PipelineInput(run=run, session=session, device_id=device_id, **spoken).execute(
-                validate=True
-            )
+            spoken = {"stt_stream": stream(), "stt_metadata": metadata}
+            if pipeline.stt_engine is not None:
+                hearing = self._hass.async_create_background_task(
+                    self._hear(say, self._heard, pipeline.stt_engine, metadata), "windowsill hearing"
+                )
+        try:
+            with chat_session.async_get_chat_session(self._hass, self._conversation, context=None) as session:
+                run = PipelineRun(
+                    self._hass,
+                    context=Context(),
+                    pipeline=pipeline,
+                    start_stage=PipelineStage.INTENT if text is not None else PipelineStage.STT,
+                    end_stage=PipelineStage.INTENT,
+                    event_callback=happened,
+                    audio_settings=AudioSettings(),
+                )
+                await PipelineInput(run=run, session=session, device_id=device_id, **spoken).execute(
+                    validate=True
+                )
+        finally:
+            if hearing is not None:
+                hearing.cancel()

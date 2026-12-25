@@ -65,8 +65,9 @@ The page of such a sensor (right-click its tile) has a graph of the last 24 hour
 Assistant keeps. Point at it to see the number at that time.
 
 The speech bubble at the top of the popup opens Home Assistant's assistant: type what you want
-to know or have done, or press the microphone and speak. The microphone goes off when you stop talking. Answers to
-spoken questions are read aloud. See [Assistant](#assistant) for how to turn it on.
+to know or have done, or press the microphone and speak. Your words appear while you speak, and the microphone
+goes off when you stop. Answers to spoken questions are read aloud, and if the assistant asks something back, the
+microphone goes on again. See [Assistant](#assistant) for how to turn it on.
 
 <p><img src="docs/assistant.png" alt="The assistant: questions on the right, answers on the left, a field to type in and a microphone below" width="280"></p>
 
@@ -211,7 +212,8 @@ everything that is exposed to assistants there, also devices that are not shared
 ask before it unlocks a door.
 
 For speaking, that assistant needs speech-to-text, for example the *Whisper* app. The PC only records, and Home
-Assistant turns the sound into text.
+Assistant turns the sound into text. If that works at home and is fast enough, the words appear while you speak; the last
+one or two may still change. With a service on the internet they come when you are done.
 
 Answers and announcements are read out with the voice that the assistant has in Home Assistant, for example from the
 *Piper* app. If it has none, or it does not come in time, the voice that is set in Windows takes over. *Settings >

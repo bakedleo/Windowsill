@@ -58,7 +58,7 @@ impl App {
         } else {
             vec![]
         };
-        Talk { lines: self.chat.lines.clone(), doing: self.chat.doing, voice: self.assistant().1, ideas }
+        Talk { lines: self.chat.lines.clone(), doing: self.chat.doing, hearing: self.chat.hearing.clone(), voice: self.assistant().1, ideas }
     }
 
     /// Turns the listening for the words on or off, after anything it depends on has changed.

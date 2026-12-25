@@ -63,6 +63,8 @@ pub enum Then {
 pub struct Chat {
     pub lines: Vec<Line>,
     pub doing: Doing,
+    /// What was understood so far of what is being said. The end of it may still change.
+    pub hearing: String,
     seq: u64,
     /// The next question has nothing to do with what was said before.
     fresh: bool,
@@ -79,6 +81,7 @@ impl Chat {
         self.spoken = spoken;
         self.growing = false;
         self.asked = false;
+        self.hearing.clear();
         self.doing = if spoken { Doing::Listening } else { Doing::Thinking };
         std::mem::take(&mut self.fresh)
     }
@@ -127,6 +130,7 @@ impl Chat {
         }
         self.doing = Doing::Nothing;
         self.growing = false;
+        self.hearing.clear();
         Some(json!({"type": "assist", "seq": self.seq, "stop": true}).to_string())
     }
 
@@ -139,6 +143,7 @@ impl Chat {
     pub fn fail(&mut self, why: &str) {
         self.doing = Doing::Nothing;
         self.growing = false;
+        self.hearing.clear();
         self.put(false, why, true);
     }
 
@@ -152,8 +157,13 @@ impl Chat {
                 self.listened();
                 Then::MicOff
             }
+            "hearing" => {
+                self.hearing = n.text.trim().into();
+                Then::Nothing
+            }
             "heard" => {
                 self.listened();
+                self.hearing.clear();
                 self.put(true, &n.text, false);
                 Then::MicOff
             }
@@ -184,6 +194,7 @@ impl Chat {
             }
             "failed" if self.asked && n.text == SILENCE => {
                 self.doing = Doing::Nothing;
+                self.hearing.clear();
                 Then::Over { spoken: self.spoken, answer: None, more: false }
             }
             "failed" => {
@@ -261,8 +272,14 @@ mod tests {
         c.clear();
         assert_eq!(c.listen(), json!({"type": "assist", "seq": 1, "fresh": true}).to_string());
         assert_eq!(c.doing, Doing::Listening);
+        c.came(news(1, "hearing", "Lights "));
+        c.came(news(1, "hearing", "Lights of"));
+        assert_eq!((c.doing, c.hearing.as_str(), c.lines.len()), (Doing::Listening, "Lights of", 0));
         assert_eq!(c.came(news(1, "listened", "")), Then::MicOff);
+        // (it stays until the final words are there)
+        assert_eq!(c.hearing, "Lights of");
         assert_eq!(c.came(news(1, "heard", " Lights off.")), Then::MicOff);
+        assert_eq!((c.hearing.as_str(), c.lines.len()), ("", 1));
         assert_eq!(c.came(News { more: true, ..news(1, "answer", "Which ones?") }), Then::Over { spoken: true, answer: Some("Which ones?".into()), more: true });
         // the next one belongs to it
         assert!(c.listen().contains(r#""fresh":false"#));
