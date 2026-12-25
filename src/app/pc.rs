@@ -346,6 +346,8 @@ pub fn wish(w: Wish, seq: Option<i64>) {
         let result = match &w {
             Wish::Picture(m, way, data) => picture::set(m.as_deref(), *way, data),
             Wish::PictureNormal(m, way) => picture::normal(m.as_deref(), *way),
+            Wish::Preset(m, way, name, Some(levels)) => picture::preset(m.as_deref(), *way, name, *levels),
+            Wish::Preset(_, _, name, None) => Err(format!("There is no preset called {name}")),
             _ if dry() => {
                 log::info!("would do {w:?}");
                 Ok(())

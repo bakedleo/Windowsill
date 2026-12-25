@@ -10,6 +10,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
+from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import (
     PERCENTAGE,
     EntityCategory,
@@ -23,7 +24,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
 from .const import CONF_PC_ID, DOMAIN
-from .hub import WindowsillConfigEntry
+from .hub import Hub, WindowsillConfigEntry
 from .pc import DISK, PcEntity, Report, follow_pcs
 
 
@@ -62,6 +63,11 @@ SENSORS = {
         ),
     )
 }
+PROGRAM = SensorEntityDescription(key="program", translation_key="program")
+MEDIA = SensorEntityDescription(key="media", translation_key="media")
+COUNTDOWN = SensorEntityDescription(
+    key="countdown", translation_key="countdown", device_class=SensorDeviceClass.TIMESTAMP
+)
 VOLUME = _percent("volume")
 TIMERS = SensorEntityDescription(
     key="timers", translation_key="timers", device_class=SensorDeviceClass.TIMESTAMP
@@ -83,6 +89,9 @@ def _disk(key: str) -> SensorEntityDescription:
 def _wanted(report: Report) -> Mapping[str, SensorEntityDescription]:
     offers = {key: d for key, d in SENSORS.items() if key in report.facts}
     offers |= {key: _disk(key) for key in report.facts if key.startswith(DISK)}
+    offers |= {d.key: d for d in (PROGRAM, MEDIA) if d.key in report.facts}
+    if "cancel" in report.can:
+        offers[COUNTDOWN.key] = COUNTDOWN
     # (a slider shows it already where the volume can be set)
     if "volume" in report.facts and "volume" not in report.can:
         offers["volume"] = VOLUME
@@ -93,7 +102,7 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: WindowsillConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     """Add the sensors of each PC."""
-    follow_pcs(hass, entry, async_add_entities, Platform.SENSOR, _wanted, PcSensor)
+    follow_pcs(hass, entry, async_add_entities, Platform.SENSOR, _wanted, _make)
     hub = entry.runtime_data
     registry = er.async_get(hass)
     here: set[str] = set()
@@ -124,6 +133,46 @@ class PcSensor(PcEntity, SensorEntity):
     def native_value(self) -> StateType:
         """What the PC told."""
         return self.fact
+
+
+class ProgramSensor(PcSensor):
+    """The program in front, and those that have a window."""
+
+    # (the list is long and changes often)
+    _unrecorded_attributes = frozenset({"programs"})
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """All of them by name."""
+        report = self._hub.report(self._pc)
+        return {"programs": report.facts.get("programs", [])} if report else {}
+
+
+class MediaSensor(PcSensor):
+    """What plays."""
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Who made it, and whether it is paused."""
+        facts = report.facts if (report := self._hub.report(self._pc)) else {}
+        return {"artist": facts.get("media_artist"), "playing": facts.get("media_playing", False)}
+
+
+class CountdownSensor(PcSensor):
+    """When a shutdown or the like happens, unless somebody cancels it."""
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """What happens then."""
+        report = self._hub.report(self._pc)
+        return {"action": report.facts.get("countdown_action") if report else None}
+
+
+KINDS = {"program": ProgramSensor, "media": MediaSensor, "countdown": CountdownSensor}
+
+
+def _make(hub: Hub, pc: ConfigSubentry, description: SensorEntityDescription) -> PcSensor:
+    return KINDS.get(description.key, PcSensor)(hub, pc, description)
 
 
 class TimersSensor(PcEntity, SensorEntity):

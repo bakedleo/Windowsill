@@ -1,17 +1,68 @@
 {
   "services": {
-    "send_notification": { "service": "mdi:message-badge" },
-    "clear_notification": { "service": "mdi:message-off" },
-    "announce": { "service": "mdi:bullhorn" },
-    "shut_down": { "service": "mdi:power" },
-    "lock": { "service": "mdi:monitor-lock" },
-    "sleep": { "service": "mdi:power-sleep" },
-    "restart": { "service": "mdi:restart" },
-    "hibernate": { "service": "mdi:snowflake" },
-    "sign_out": { "service": "mdi:logout" },
-    "monitors": { "service": "mdi:monitor" },
-    "mute": { "service": "mdi:volume-off" },
-    "set_volume": { "service": "mdi:volume-high" }
+    "send_notification": {
+      "service": "mdi:message-badge"
+    },
+    "clear_notification": {
+      "service": "mdi:message-off"
+    },
+    "announce": {
+      "service": "mdi:bullhorn"
+    },
+    "shut_down": {
+      "service": "mdi:power"
+    },
+    "lock": {
+      "service": "mdi:monitor-lock"
+    },
+    "sleep": {
+      "service": "mdi:power-sleep"
+    },
+    "restart": {
+      "service": "mdi:restart"
+    },
+    "hibernate": {
+      "service": "mdi:snowflake"
+    },
+    "sign_out": {
+      "service": "mdi:logout"
+    },
+    "monitors": {
+      "service": "mdi:monitor"
+    },
+    "mute": {
+      "service": "mdi:volume-off"
+    },
+    "set_volume": {
+      "service": "mdi:volume-high"
+    },
+    "wake": {
+      "service": "mdi:power-on"
+    },
+    "cancel": {
+      "service": "mdi:cancel"
+    },
+    "media": {
+      "service": "mdi:play-pause"
+    },
+    "set_sound_device": {
+      "service": "mdi:speaker"
+    },
+    "show_camera": {
+      "service": "mdi:cctv"
+    },
+    "set_nvidia_picture": {
+      "service": "mdi:monitor-shimmer"
+    },
+    "set_windows_picture": {
+      "service": "mdi:monitor-shimmer"
+    },
+    "reset_picture": {
+      "service": "mdi:restore"
+    },
+    "set_picture_preset": {
+      "service": "mdi:monitor-star"
+    }
   },
   "entity": {
     "binary_sensor": {
@@ -26,13 +77,26 @@
       "shut_down": { "default": "mdi:power" },
       "restart": { "default": "mdi:restart" },
       "hibernate": { "default": "mdi:snowflake" },
-      "sign_out": { "default": "mdi:logout" }
+      "sign_out": { "default": "mdi:logout" },
+      "cancel": { "default": "mdi:cancel" },
+      "play_pause": { "default": "mdi:play-pause" },
+      "next": { "default": "mdi:skip-next" },
+      "previous": { "default": "mdi:skip-previous" },
+      "reset_picture": { "default": "mdi:restore" },
+      "wake": { "default": "mdi:power-on" }
     },
     "notify": {
       "notify": { "default": "mdi:message-badge" }
     },
     "number": {
-      "volume": { "default": "mdi:volume-high" }
+      "volume": { "default": "mdi:volume-high" },
+      "nvidia_brightness": { "default": "mdi:brightness-6" },
+      "nvidia_contrast": { "default": "mdi:contrast-box" },
+      "nvidia_gamma": { "default": "mdi:gamma" },
+      "nvidia_vibrance": { "default": "mdi:palette" },
+      "windows_brightness": { "default": "mdi:brightness-6" },
+      "windows_contrast": { "default": "mdi:contrast-box" },
+      "windows_gamma": { "default": "mdi:gamma" }
     },
     "sensor": {
       "idle": { "default": "mdi:timer-sand" },
@@ -43,11 +107,20 @@
       "boot": { "default": "mdi:clock-start" },
       "disk": { "default": "mdi:harddisk" },
       "timers": { "default": "mdi:timer-outline" },
-      "volume": { "default": "mdi:volume-high" }
+      "volume": { "default": "mdi:volume-high" },
+      "program": { "default": "mdi:application" },
+      "media": { "default": "mdi:music" },
+      "countdown": { "default": "mdi:timer-sand" }
     },
     "switch": {
       "monitors": { "default": "mdi:monitor", "state": { "off": "mdi:monitor-off" } },
       "muted": { "default": "mdi:volume-high", "state": { "on": "mdi:volume-off" } }
+    },
+    "select": {
+      "output": { "default": "mdi:speaker" },
+      "output_calls": { "default": "mdi:headset" },
+      "input": { "default": "mdi:microphone" },
+      "input_calls": { "default": "mdi:headset" }
     }
   }
 }

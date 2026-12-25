@@ -8,7 +8,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from .const import CONF_ASSISTANT, CONF_KEY_HASH, CONF_PC_ID, DOMAIN, SUBENTRY_PC
+from .const import CONF_ADAPTERS, CONF_ASSISTANT, CONF_KEY_HASH, CONF_PC_ID, DOMAIN, SUBENTRY_PC
 from .names import list_well, name_of, title_of
 from .notifications import EVENT_ACTION, MAX_REPLY, Sent
 from .pairing import Pairing, PairingCode, PairResult, hash_key, key_matches, new_key
@@ -135,7 +135,24 @@ class Hub:
     def reported(self, connection: Connection) -> None:
         """Pass on that a PC told something new."""
         if self.connections.get(connection.pc) is connection:
+            self._note_adapters(connection)
             self._tell()
+
+    @callback
+    def _note_adapters(self, connection: Connection) -> None:
+        """Keep how to wake a PC: once it is off it cannot be asked."""
+        pc, report = self.entry.subentries.get(connection.pc), connection.report
+        if pc is None or report is None:
+            return
+        known = pc.data.get(CONF_ADAPTERS)
+        told = report.facts.get("adapters") if "wake" in report.can else None
+        # (a PC that has just started may not know them yet)
+        if told == known or ("wake" in report.can and not told):
+            return
+        data = {key: value for key, value in pc.data.items() if key != CONF_ADAPTERS}
+        if told:
+            data[CONF_ADAPTERS] = told
+        self.hass.config_entries.async_update_subentry(self.entry, pc, data=data)
 
     @callback
     def listen(self, listener: Callable[[], None]) -> Callable[[], None]:

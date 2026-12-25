@@ -8,7 +8,7 @@ use serde_json::{json, Map, Value};
 const FORMAT: u64 = 1;
 const LARGEST: usize = 4_000_000;
 /// What goes over, as settings.json calls it.
-const PARTS: [&str; 11] = ["popup", "pins", "buttons", "lastButton", "lastPinId", "shortcut", "watched", "limits", "appearance", "quiet", "autos"];
+const PARTS: [&str; 13] = ["popup", "pins", "buttons", "lastButton", "lastPinId", "shortcut", "watched", "limits", "appearance", "quiet", "autos", "presets", "lastPreset"];
 
 pub const NOT_ONE: &str = "This is not a Windowsill setup file";
 
@@ -48,6 +48,7 @@ pub fn read(file: &[u8], now: &Settings) -> Result<Settings, &'static str> {
     let mut s: Settings = serde_json::from_value(all).map_err(|_| "Something in this file cannot be read")?;
     // (a number that was given out here must not come again: Windows remembers icons by it)
     s.last_pin_id = s.last_pin_id.max(now.last_pin_id).max(s.pins.iter().map(|p| p.id).max().unwrap_or(0));
+    s.last_preset = s.last_preset.max(now.last_preset).max(s.presets.iter().map(|p| p.id).max().unwrap_or(0));
     s.last_button = s.last_button.max(now.last_button);
     s.popup.tidy();
     s.assistant.take_old();
@@ -69,6 +70,7 @@ mod tests {
         from.assistant.shortcut = "Ctrl+Alt+Q".into();
         from.pc.force = true;
         from.door = crate::core::settings::Door { camera: "camera.x".into(), on: Some(true), ..Default::default() };
+        from.presets.push(crate::core::picture::Preset { id: 4, name: "Night".into(), way: crate::core::picture::Way::Nvidia, levels: Default::default() });
         let file = write(&from);
         for private in ["SECRETKEY", "PCID", "connection", "wake", "force"] {
             assert!(!file.contains(private), "{private}");
@@ -78,6 +80,7 @@ mod tests {
         here.last_pin_id = 900;
         let got = read(file.as_bytes(), &here).unwrap();
         assert_eq!((&got.popup, &got.pins, &got.buttons), (&from.popup, &from.pins, &from.buttons));
+        assert_eq!(got.presets, from.presets);
         assert_eq!((got.door.camera.as_str(), got.door.on), ("camera.x", None));
         assert_eq!(got.assistant.bar, crate::core::settings::Bar::Top);
         assert_eq!((got.connection.key.as_str(), got.assistant.shortcut.as_str(), got.assistant.wake, got.pc.force, got.last_pin_id), ("mine", "Ctrl+Alt+Q", false, false, 900));

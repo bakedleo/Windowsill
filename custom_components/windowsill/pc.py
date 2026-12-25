@@ -5,7 +5,8 @@ Entities follow: they appear with the first value, and go when the PC no longer 
 """
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+import re
 from typing import Any
 
 from homeassistant.config_entries import ConfigSubentry
@@ -27,8 +28,19 @@ ACTIONS = frozenset(
     {
         *("lock", "sleep", "shut_down", "restart", "hibernate", "sign_out"),
         *("monitors", "volume", "notify", "speak", "force"),
+        *("sound", "media", "picture", "show_camera", "cancel", "wake"),
     }
 )
+
+
+@dataclass(frozen=True)
+class Control:
+    """A slider for the picture of a monitor."""
+
+    monitor: str
+    name: str
+    way: str
+    what: str
 
 
 @dataclass(frozen=True)
@@ -37,6 +49,16 @@ class Report:
 
     facts: Mapping[str, Any]
     can: frozenset[str]
+    pictures: Mapping[str, Control] = field(default_factory=dict)
+    # the lists of presets, one for each way of each monitor
+    presets: Mapping[str, Control] = field(default_factory=dict)
+    monitors: frozenset[str] = frozenset()
+
+    def waits(self, key: str) -> bool:
+        """Return whether something is only away: a monitor that is off or unplugged comes back."""
+        if "picture" not in self.can or not key.startswith("picture_"):
+            return False
+        return not any(key.startswith(f"picture_{monitor}_") for monitor in self.monitors)
 
 
 def _flag(value: Any) -> bool | None:
@@ -77,8 +99,96 @@ _FACTS: dict[str, Callable[[Any], Any]] = {
     "muted": _flag,
 }
 DISK = "disk_"
+# The sound devices that Windows tells apart, and the list each is chosen from
+SOUND_USES = {
+    "output": "outputs",
+    "output_calls": "outputs",
+    "input": "inputs",
+    "input_calls": "inputs",
+}
+PICTURE = "picture_"
+# How a picture can be set, with what. Windows has no vibrance.
+WAYS = {
+    "nvidia": ("brightness", "contrast", "gamma", "vibrance"),
+    "windows": ("brightness", "contrast", "gamma"),
+}
+_GAMMA = _number(0.3, 2.8)
+# Of a program in front, or something that plays, when there is none
+NOTHING = "Nothing"
+MAX_LISTED = 100
+_ADAPTER = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
+_MONITOR = re.compile(r"[a-z0-9_]{1,100}")
 # What Home Assistant knows about a PC by itself
-NOT_TOLD = {"connected", "timers"}
+NOT_TOLD = {"connected", "timers", "wake"}
+
+
+def _texts(value: Any) -> list[str]:
+    texts = [_text(item) for item in value] if isinstance(value, list) else []
+    return list(dict.fromkeys(text for text in texts if text))[:MAX_LISTED]
+
+
+def _dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _pictures(
+    screens: Any,
+) -> tuple[dict[str, Any], dict[str, Control], dict[str, Control], frozenset[str]]:
+    """Return the values, the sliders, the lists of presets and the monitors.
+
+    A slider is only for what the PC can follow: NVIDIA's may also be moved in its own Control Panel.
+    """
+    facts: dict[str, Any] = {}
+    controls: dict[str, Control] = {}
+    presets: dict[str, Control] = {}
+    monitors = set()
+    for screen in (screens if isinstance(screens, list) else [])[:16]:
+        screen = _dict(screen)
+        monitor, name = screen.get("id"), _text(screen.get("name"))
+        if not isinstance(monitor, str) or not _MONITOR.fullmatch(monitor) or name is None:
+            continue
+        monitors.add(monitor)
+        for way, settings in WAYS.items():
+            levels = screen.get(way)
+            if not isinstance(levels, dict):
+                continue
+            key = f"{PICTURE}{monitor}_{way}_preset"
+            presets[key] = Control(monitor, name, way, "preset")
+            # (none of them is set: that is known too)
+            if (preset := _text(_dict(screen.get("presets")).get(way))) is not None:
+                facts[key] = preset
+            if way == "nvidia" and screen.get("followed") is not True:
+                continue
+            for what in settings:
+                key = f"{PICTURE}{monitor}_{way}_{what}"
+                facts[key] = (_GAMMA if what == "gamma" else _PERCENT)(levels.get(what))
+                controls[key] = Control(monitor, name, way, what)
+    return facts, controls, presets, frozenset(monitors)
+
+
+def _more(told: dict[str, Any]) -> dict[str, Any]:
+    """Read what consists of several values."""
+    facts: dict[str, Any] = {}
+    if "program" in told:
+        facts["program"] = _text(told["program"]) or NOTHING
+        facts["programs"] = _texts(told.get("programs"))
+    if "media" in told:
+        media = _dict(told["media"])
+        facts["media"] = _text(media.get("title")) or NOTHING
+        facts["media_artist"] = _text(media.get("artist"))
+        facts["media_playing"] = media.get("playing") is True
+    if isinstance(sound := told.get("sound"), dict):
+        facts |= {key: _texts(sound.get(key)) for key in ("outputs", "inputs")}
+        facts |= {key: _text(sound.get(key)) for key in SOUND_USES}
+    if "presets" in told:
+        facts |= {f"presets_{way}": _texts(_dict(told["presets"]).get(way)) for way in WAYS}
+    if "adapters" in told:
+        facts["adapters"] = [a for a in _texts(told["adapters"])[:8] if _ADAPTER.fullmatch(a)]
+    countdown = _dict(told.get("countdown"))
+    if (ends := _number(0, 2**33)(countdown.get("ends"))) is not None:
+        facts["countdown"] = dt_util.utc_from_timestamp(ends)
+        facts["countdown_action"] = _text(countdown.get("action"))
+    return facts
 
 
 def read_report(message: Mapping[str, Any]) -> Report:
@@ -91,7 +201,8 @@ def read_report(message: Mapping[str, Any]) -> Report:
         if len(letter) == 1 and "A" <= letter <= "Z":
             facts[DISK + letter.lower()] = _number(0, 10_000_000)(free)
     offered = {a for a in can if isinstance(a, str)} if isinstance(can, list) else set()
-    return Report(facts, ACTIONS & offered)
+    pictures, controls, presets, monitors = _pictures(told.get("screens"))
+    return Report(facts | _more(told) | pictures, ACTIONS & offered, controls, presets, monitors)
 
 
 class PcEntity(Entity):
@@ -173,7 +284,7 @@ def follow_pcs(
                 if item.domain != platform or not item.unique_id.startswith(prefix):
                     continue
                 key = item.unique_id.removeprefix(prefix)
-                if key not in NOT_TOLD and key not in offers:
+                if key not in NOT_TOLD and key not in offers and not report.waits(key):
                     registry.async_remove(item.entity_id)
                     here.discard(key)
             # (without a first value there may never be one: a PC without a GPU to measure)

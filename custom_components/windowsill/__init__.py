@@ -23,6 +23,7 @@ PLATFORMS = [
     Platform.BUTTON,
     Platform.NOTIFY,
     Platform.NUMBER,
+    Platform.SELECT,
     Platform.SENSOR,
     Platform.SWITCH,
 ]

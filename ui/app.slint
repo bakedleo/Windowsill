@@ -15,7 +15,9 @@ export struct LimitRow { id: string, name: string, about: string, icon: image, b
 export struct AutoRow { icon: string, title: string, about: string, on: bool, back: bool, back-label: string, minutes: int, devices: string, none: bool, open: bool }
 export struct AutoDevice { name: string, on: bool }
 // A monitor and its picture. Gamma in hundredths.
-export struct PictureLevels { brightness: int, contrast: int, gamma: int, vibrance: int }
+// preset: its place in the list (0: none of them). chosen: the one that was chosen last, also if a slider was moved since.
+export struct PictureLevels { brightness: int, contrast: int, gamma: int, vibrance: int, preset: int, chosen: string }
+export struct PresetRow { id: int, name: string, nvidia: bool, text: string }
 export struct ScreenRow { id: string, name: string, problem: string, changed: bool, has-nvidia: bool, has-windows: bool, nvidia: PictureLevels, windows: PictureLevels }
 
 // A slider that shows what it is given, and tells every step while it is moved.
@@ -77,6 +79,89 @@ component Slide inherits HorizontalLayout {
         }
     }
     Text { width: 46px; text: root.shown; horizontal-alignment: right; vertical-alignment: center; color: root.enabled ? Look.text : Look.text-faint; }
+}
+
+component PresetChoice inherits HorizontalLayout {
+    in property <string> of;
+    in property <int> now;
+    in property <[string]> names;
+    callback chosen(int);
+    changed now => { box.current-index = root.now; }
+    box := ComboBox {
+        width: 220px;
+        model: root.names;
+        current-index: root.now;
+        accessible-label: root.of + " preset";
+        selected => {
+            root.chosen(self.current-index);
+            // (it moves once that is so)
+            self.current-index = root.now;
+        }
+    }
+}
+
+// The presets below the sliders, and saving what is set as one.
+component Presets inherits HorizontalLayout {
+    in property <string> of;
+    in property <PictureLevels> now;
+    in property <[string]> names;
+    callback chosen(int);
+    callback save(string);
+    // 0: free, 1: there is one, 2: cannot be used
+    pure callback name-is(string) -> int;
+    property <bool> naming;
+    height: 40px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+    spacing: 12px;
+    Text { width: 140px; text: root.of + " preset"; vertical-alignment: center; color: Look.text; }
+    if !root.naming: PresetChoice { of: root.of; now: root.now.preset; names: root.names; chosen(i) => { root.chosen(i); } }
+    if !root.naming: Button { text: "Save as preset"; accessible-label: "Save as " + root.of + " preset"; clicked => { root.typed = root.now.chosen; root.naming = true; } }
+    if root.naming: LineEdit {
+        horizontal-stretch: 1;
+        text: root.now.chosen;
+        placeholder-text: "Name";
+        accessible-label: "Name of the preset";
+        init => { self.focus(); self.select-all(); }
+        accepted => { if (root.name-is(self.text) != 2) { root.save(self.text); root.done(); } }
+        edited => { root.typed = self.text; }
+    }
+    property <string> typed;
+    function done() { root.naming = false; }
+    if root.naming: Button { text: root.name-is(root.typed) == 1 ? "Replace" : "Save"; enabled: root.name-is(root.typed) != 2; clicked => { root.save(root.typed); root.done(); } }
+    if root.naming: Button { text: "Cancel"; clicked => { root.done(); } }
+    Rectangle { horizontal-stretch: root.naming ? 0 : 1; }
+}
+
+component PresetLine inherits HorizontalLayout {
+    in property <PresetRow> preset;
+    callback rename(string);
+    callback delete();
+    pure callback name-is(string) -> int;
+    property <int> doing; // 1: renaming, 2: deleting
+    property <string> typed;
+    spacing: 8px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: 2px;
+        if root.doing != 1: Text { text: root.preset.name; color: Look.text; font-weight: 600; overflow: elide; }
+        if root.doing != 1: Text { text: root.preset.text; color: Look.text-dim; font-size: 12px; overflow: elide; }
+        if root.doing == 1: LineEdit {
+            text: root.preset.name;
+            accessible-label: "New name of " + root.preset.name;
+            init => { self.focus(); self.select-all(); }
+            edited => { root.typed = self.text; }
+            accepted => { if (root.name-is(self.text) == 0) { root.rename(self.text); root.doing = 0; } }
+        }
+    }
+    if root.doing == 0: VerticalLayout { alignment: center; Button { text: "Rename"; accessible-label: "Rename " + root.preset.name; clicked => { root.typed = root.preset.name; root.doing = 1; } } }
+    if root.doing == 0: VerticalLayout { alignment: center; Button { text: "Delete"; accessible-label: "Delete " + root.preset.name; clicked => { root.doing = 2; } } }
+    if root.doing == 1: VerticalLayout { alignment: center; Button { text: "Save"; enabled: root.name-is(root.typed) == 0; clicked => { root.rename(root.typed); root.doing = 0; } } }
+    if root.doing == 2: VerticalLayout { alignment: center; Button { text: "Delete this preset"; clicked => { root.doing = 0; root.delete(); } } }
+    if root.doing != 0: VerticalLayout { alignment: center; Button { text: "Cancel"; clicked => { root.doing = 0; } } }
 }
 
 export struct SwitchRow { icon: string, title: string, text: string, on: bool }
@@ -398,9 +483,20 @@ export component SettingsWindow inherits Window {
     in property <int> icon-index;
     in property <image> tray-preview;
     callback pick-icon(int);
+    in-out property <bool> wake;
+    in property <string> wake-text;
+    callback set-wake(bool);
     in property <[ScreenRow]> screens;
     callback picture(string, int, int);
     callback picture-back(string);
+    in property <[string]> nvidia-presets;
+    in property <[string]> windows-presets;
+    in property <[PresetRow]> presets;
+    callback choose-preset(string, bool, int);
+    callback save-preset(string, bool, string);
+    callback rename-preset(int, string);
+    callback delete-preset(int);
+    pure callback preset-name(bool, int, string) -> int;
     in property <[SwitchRow]> pc-see;
     in property <[SwitchRow]> pc-do;
     callback share-pc(bool, int, bool);
@@ -1018,6 +1114,13 @@ export component SettingsWindow inherits Window {
                         Switch { checked: r.on; accessible-label: r.title; toggled => { root.share-pc(true, i, self.checked); } }
                     }
                     SettingCard {
+                        icon: "\u{E839}";
+                        title: "Wake this PC";
+                        description: root.wake-text;
+                        control-width: 120px;
+                        Switch { checked <=> root.wake; accessible-label: "Wake this PC"; toggled => { root.set-wake(self.checked); } }
+                    }
+                    SettingCard {
                         icon: "\u{E916}";
                         title: "Wait before it happens";
                         description: "Before a shutdown, restart, sleep, hibernation or sign-out that Home Assistant asks for, so that you can cancel. A shutdown with a warning has its own time";
@@ -1026,7 +1129,7 @@ export component SettingsWindow inherits Window {
                     }
                     Rectangle { height: 10px; }
                     SectionTitle { text: "Copy my setup"; }
-                    Hint { text: "A file with your popup, pins, buttons, notifications, shortcuts and look. Keep it as a backup, or load it on another PC of your home. The connection is not in it, so that PC is paired as usual. It shows a device once Home Assistant shares it with that PC."; }
+                    Hint { text: "A file with your popup, pins, buttons, notifications, shortcuts, look and picture presets. Keep it as a backup, or load it on another PC of your home. The connection is not in it, so that PC is paired as usual. It shows a device once Home Assistant shares it with that PC."; }
                     Rectangle { height: 2px; }
                     SettingCard {
                         icon: "\u{E8C8}";
@@ -1047,7 +1150,7 @@ export component SettingsWindow inherits Window {
                     }
                     Rectangle { height: 10px; }
                     SectionTitle { text: "Never shared"; }
-                    Hint { text: "Which app is in front and window titles, what this PC is playing, and whether the microphone or camera is in use."; }
+                    Hint { text: "What windows are called, and whether the microphone or camera is in use."; }
                 }
             }
 
@@ -1086,10 +1189,22 @@ export component SettingsWindow inherits Window {
                             if m.has-nvidia: Slide { title: "NVIDIA contrast"; value: m.nvidia.contrast; shown: m.nvidia.contrast + "%"; moved(v) => { root.picture(m.id, 1, v); } }
                             if m.has-nvidia: Slide { title: "NVIDIA gamma"; value: m.nvidia.gamma; least: 30; most: 280; middle: 100; shown: (m.nvidia.gamma / 100).to-fixed(2); moved(v) => { root.picture(m.id, 2, v); } }
                             if m.has-nvidia: Slide { title: "NVIDIA vibrance"; value: m.nvidia.vibrance; shown: m.nvidia.vibrance + "%"; moved(v) => { root.picture(m.id, 3, v); } }
+                            if m.has-nvidia: Presets { of: "NVIDIA"; now: m.nvidia; names: root.nvidia-presets; chosen(i) => { root.choose-preset(m.id, true, i); } save(name) => { root.save-preset(m.id, true, name); } name-is(name) => { root.preset-name(true, -1, name) } }
                             if m.has-nvidia && m.has-windows: Rectangle { height: 10px; }
                             if m.has-windows: Slide { title: "Windows brightness"; value: m.windows.brightness; shown: m.windows.brightness + "%"; moved(v) => { root.picture(m.id, 4, v); } }
                             if m.has-windows: Slide { title: "Windows contrast"; value: m.windows.contrast; shown: m.windows.contrast + "%"; moved(v) => { root.picture(m.id, 5, v); } }
                             if m.has-windows: Slide { title: "Windows gamma"; value: m.windows.gamma; least: 30; most: 280; middle: 100; shown: (m.windows.gamma / 100).to-fixed(2); moved(v) => { root.picture(m.id, 6, v); } }
+                            if m.has-windows: Presets { of: "Windows"; now: m.windows; names: root.windows-presets; chosen(i) => { root.choose-preset(m.id, false, i); } save(name) => { root.save-preset(m.id, false, name); } name-is(name) => { root.preset-name(false, -1, name) } }
+                        }
+                    }
+                    if root.presets.length > 0: Rectangle { height: 10px; }
+                    if root.presets.length > 0: SectionTitle { text: "Presets"; }
+                    if root.presets.length > 0: Card {
+                        VerticalLayout {
+                            padding: 18px;
+                            padding-top: 10px;
+                            padding-bottom: 10px;
+                            for p in root.presets: PresetLine { preset: p; rename(name) => { root.rename-preset(p.id, name); } delete => { root.delete-preset(p.id); } name-is(name) => { root.preset-name(p.nvidia, p.id, name) } }
                         }
                     }
                 }

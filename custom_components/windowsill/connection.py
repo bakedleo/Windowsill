@@ -153,6 +153,12 @@ class Connection:
             self._say(self._hub.timers.message(self.pc, done))
 
     @callback
+    def camera(self, entity_id: str) -> str | None:
+        """Return what the PC calls a camera, if it is shared with it."""
+        shared = (d for d in self._devices.values() if d.kind == "camera" and d.entity_id == entity_id)
+        return next((d.ref for d in shared), None)
+
+    @callback
     def refresh(self) -> None:
         """Look again at what is shared with this PC."""
         if self._closing is None:

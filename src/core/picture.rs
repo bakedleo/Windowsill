@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Who changes the picture.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Way {
     /// As NVIDIA Control Panel does. Only on NVIDIA cards.
     Nvidia,
@@ -21,6 +22,18 @@ impl Way {
             _ => None,
         }
     }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Way::Nvidia => "NVIDIA",
+            Way::Windows => "Windows",
+        }
+    }
+}
+
+/// (as it is, 1.4 would go out as 1.399999976)
+fn two_places<S: serde::Serializer>(v: &f32, to: S) -> Result<S::Ok, S::Error> {
+    to.serialize_f64((*v as f64 * 100.0).round() / 100.0)
 }
 
 /// 50, 50 and 1.00 change nothing. Vibrance is for NVIDIA cards only: 50 as well.
@@ -28,6 +41,7 @@ impl Way {
 pub struct Levels {
     pub brightness: u8,
     pub contrast: u8,
+    #[serde(serialize_with = "two_places")]
     pub gamma: f32,
     pub vibrance: u8,
 }
@@ -85,6 +99,15 @@ impl Levels {
             }
         }
         out
+    }
+
+    /// All of them, as what is asked for.
+    pub fn values(&self, way: Way) -> Value {
+        let mut v = serde_json::to_value(self).unwrap_or_default();
+        if let (Way::Windows, Some(v)) = (way, v.as_object_mut()) {
+            v.remove("vibrance");
+        }
+        v
     }
 
     /// What is asked for: what it does not name stays. None: that is no such thing.
@@ -160,6 +183,60 @@ pub fn serial(edid: &[u8]) -> Option<String> {
     }
 }
 
+/// Settings under a name, for any monitor.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Preset {
+    /// Never given out twice: what uses a preset still finds it under another name.
+    pub id: u32,
+    pub name: String,
+    pub way: Way,
+    pub levels: Levels,
+}
+
+/// Always there: the settings that change nothing.
+pub const STANDARD: &str = "Standard";
+const LONGEST: usize = 40;
+
+fn same(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+pub fn preset<'a>(all: &'a [Preset], way: Way, name: &str) -> Option<&'a Preset> {
+    all.iter().find(|p| p.way == way && same(&p.name, name))
+}
+
+/// What a name stands for.
+pub fn named(all: &[Preset], way: Way, name: &str) -> Result<Levels, String> {
+    if same(name, STANDARD) {
+        return Ok(Levels::default());
+    }
+    preset(all, way, name).map(|p| p.levels).ok_or_else(|| format!("There is no {} preset called {}", way.name(), name.trim()))
+}
+
+/// All that can be chosen.
+pub fn names(all: &[Preset], way: Way) -> Vec<String> {
+    std::iter::once(STANDARD.to_string()).chain(all.iter().filter(|p| p.way == way).map(|p| p.name.clone())).collect()
+}
+
+/// A name as it is kept. None: it cannot be one.
+pub fn usable(name: &str) -> Option<String> {
+    let name: String = name.trim().chars().filter(|c| !c.is_control()).take(LONGEST).collect();
+    let name = name.trim();
+    (!name.is_empty() && !same(name, STANDARD)).then(|| name.to_string())
+}
+
+/// Which preset is set now. Of several that are the same, the one that was chosen.
+pub fn matching(all: &[Preset], way: Way, now: Levels, chosen: Option<&str>) -> Option<String> {
+    let is = |l: Levels| l.counts() == now.counts() && (way == Way::Windows || l.vibrance == now.vibrance);
+    if let Some(name) = chosen.filter(|n| named(all, way, n).is_ok_and(is)) {
+        return Some(preset(all, way, name).map(|p| p.name.clone()).unwrap_or(STANDARD.into()));
+    }
+    if is(Levels::default()) {
+        return Some(STANDARD.into());
+    }
+    all.iter().find(|p| p.way == way && is(p.levels)).map(|p| p.name.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,6 +280,8 @@ mod tests {
         let l = Levels { brightness: 40, contrast: 65, gamma: 1.5, vibrance: 80 };
         assert_eq!((l.counts(), Levels::default().counts()), ([96, 106, 150], [100, 100, 100]));
         assert_eq!((Levels::of_counts([96, 106, 150], 80), Levels::of_counts([79, 100, 100], 50)), (Some(l), None));
+        assert_eq!(serde_json::to_string(&Levels { gamma: 1.4, ..Default::default() }).unwrap(), r#"{"brightness":50,"contrast":50,"gamma":1.4,"vibrance":50}"#);
+        assert_eq!((l.values(Way::Nvidia), l.values(Way::Windows)), (json!({"brightness": 40, "contrast": 65, "gamma": 1.5, "vibrance": 80}), json!({"brightness": 40, "contrast": 65, "gamma": 1.5})));
         assert_eq!((curve([100, 100, 100], 0.3), curve([100, 120, 100], 0.5), curve([80, 100, 100], 0.1)), (0.3, 0.5, 0.0));
     }
 
@@ -217,5 +296,29 @@ mod tests {
     fn monitors_have_lasting_names() {
         assert_eq!(key(r"\\?\DISPLAY#DELA0B1#5&2d1a&0&UID4353#{e6f0}", r"\\.\DISPLAY2", None), "dela0b1_5_2d1a_0_uid4353");
         assert_eq!(key("", r"\\.\DISPLAY2", None), "display2");
+    }
+
+    #[test]
+    fn presets_go_by_name() {
+        let dark = Levels { gamma: 1.4, ..Default::default() };
+        let vivid = Levels { vibrance: 80, ..Default::default() };
+        let one = |id, name: &str, way, levels| Preset { id, name: name.into(), way, levels };
+        let all = [one(1, "Night", Way::Nvidia, dark), one(2, "Late", Way::Nvidia, dark), one(3, "Night", Way::Windows, vivid)];
+        assert_eq!(named(&all, Way::Nvidia, " night"), Ok(dark));
+        assert_eq!(named(&all, Way::Windows, "STANDARD"), Ok(Levels::default()));
+        assert_eq!(named(&all, Way::Windows, "Late"), Err("There is no Windows preset called Late".into()));
+        assert_eq!(names(&all, Way::Windows), ["Standard", "Night"]);
+        assert_eq!((usable("  Tarkov night "), usable(" "), usable("standard")), (Some("Tarkov night".into()), None, None));
+        let now = |way, l, chosen| matching(&all, way, l, chosen);
+        assert_eq!(now(Way::Nvidia, dark, None).as_deref(), Some("Night"));
+        assert_eq!(now(Way::Nvidia, dark, Some("Late")).as_deref(), Some("Late"));
+        // chosen, and moved since
+        assert_eq!(now(Way::Nvidia, vivid, Some("Late")), None);
+        assert_eq!(now(Way::Nvidia, Levels::default(), None).as_deref(), Some("Standard"));
+        // (Windows has no vibrance)
+        assert_eq!(now(Way::Windows, Levels::default(), Some("Night")).as_deref(), Some("Night"));
+        let text = serde_json::to_string(&all[2]).unwrap();
+        assert!(text.contains(r#""way":"windows""#));
+        assert_eq!(serde_json::from_str::<Preset>(&text).unwrap(), all[2]);
     }
 }

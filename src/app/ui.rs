@@ -5,15 +5,15 @@ use crate::app::auto::AutoAct;
 use crate::app::state::App;
 use crate::app::theme;
 use crate::app::ui_queue::{push, Cmd};
-use crate::app::{net, notes, pc, picture, shortcuts, sys, tray};
-use crate::{IconTile, Look, PictureLevels, ScreenRow, SettingsWindow, SwitchRow};
+use crate::app::{net, notes, pc, picture, shortcuts, sys, tray, wol};
+use crate::{IconTile, Look, PictureLevels, PresetRow, ScreenRow, SettingsWindow, SwitchRow};
 use serde_json::json;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use windows::Win32::Foundation::HWND;
 use windowsill::core::appearance::{ThemeMode, DEFAULT_SCHEME};
 use windowsill::core::icon::{render_icon, ICONS};
 use windowsill::core::pc::{Shared, Wish, DELAYS};
-use windowsill::core::picture::{Levels, Way};
+use windowsill::core::picture::{named, names, preset, usable, Levels, Preset, Way};
 use windowsill::core::settings::Notes;
 use windowsill::core::stack::Corner;
 use windowsill::core::{address, protocol};
@@ -47,9 +47,17 @@ pub enum UiAct {
     PickIcon(i32),
     /// Whether of "can do" (else "can see"), which row, on.
     SharePc(bool, i32, bool),
+    /// Whether Home Assistant may wake this PC.
+    Wake(bool),
     /// Which monitor, which slider, where to.
     Picture(String, i32, i32),
     PictureBack(String),
+    /// Which monitor, whether through NVIDIA, and which of the names.
+    Preset(String, bool, usize),
+    /// The same, to save what is set under a name.
+    PresetSave(String, bool, String),
+    PresetName(u32, String),
+    PresetGone(u32),
     SaveUpdates,
     CheckUpdates,
     InstallUpdate,
@@ -88,7 +96,7 @@ pub const PAGE_AUTO: i32 = 9;
 
 type Row = (&'static str, &'static str, &'static str, fn(&mut Shared) -> &mut bool);
 
-const SEE: [Row; 7] = [
+const SEE: [Row; 9] = [
     ("\u{E72E}", "Locked", "Whether this PC is locked", |s| &mut s.see_locked),
     ("\u{E916}", "Idle time", "Minutes since the last key press or mouse movement", |s| &mut s.see_idle),
     ("\u{E77B}", "Signed-in user", "The name of the Windows account", |s| &mut s.see_user),
@@ -96,15 +104,21 @@ const SEE: [Row; 7] = [
     ("\u{E740}", "Full screen", "Whether something fills the screen, never what it is", |s| &mut s.see_full_screen),
     ("\u{E9D9}", "Load and space", "CPU, GPU, memory, free disk space, battery and last boot", |s| &mut s.see_load),
     ("\u{E767}", "Volume and mute", "Of the sound device in use", |s| &mut s.see_volume),
+    ("\u{E7FC}", "Active program", "Which program is in front, and the list of those with a window. Only their names, never what a window is called", |s| &mut s.see_program),
+    ("\u{E8D6}", "Playing media", "Title and artist of what this PC plays", |s| &mut s.see_media),
 ];
 
-const DO: [Row; 7] = [
+const DO: [Row; 11] = [
     ("\u{E72E}", "Lock", "", |s| &mut s.do_lock),
     ("\u{E7E8}", "Shut down and sleep", "After the wait set below, in which you can cancel it here", |s| &mut s.do_power),
     ("\u{E777}", "Hibernate and restart", "After the wait set below, in which you can cancel it here", |s| &mut s.do_restart),
     ("\u{F3B1}", "Sign out", "After the wait set below, in which you can cancel it here", |s| &mut s.do_sign_out),
     ("\u{E7F4}", "Turn the monitors on and off", "", |s| &mut s.do_monitors),
     ("\u{E767}", "Set the volume", "And mute", |s| &mut s.do_volume),
+    ("\u{E7F5}", "Choose the sound devices", "For sound and microphone, and for calls", |s| &mut s.do_sound),
+    ("\u{E768}", "Play, pause and skip", "What this PC plays", |s| &mut s.do_media),
+    ("\u{E706}", "Set the picture of the monitors", "Everything on the page Picture", |s| &mut s.do_picture),
+    ("\u{E714}", "Show a camera", "Opens the window of a camera that is shared with this PC", |s| &mut s.do_camera),
     ("\u{E7BA}", "Shut down despite unsaved work", "Off: a program with unsaved work can hold up a shutdown. On: it is closed, and that work is lost. An action in Home Assistant can choose", |s| &mut s.force),
 ];
 
@@ -114,6 +128,10 @@ pub(super) fn q(a: UiAct) {
 
 pub(super) fn s(x: &str) -> SharedString {
     SharedString::from(x)
+}
+
+fn way(nvidia: bool) -> Way {
+    if nvidia { Way::Nvidia } else { Way::Windows }
 }
 
 impl App {
@@ -202,15 +220,48 @@ impl App {
         picture::later(id, way, data);
     }
 
+    fn presets_changed(&mut self) {
+        self.save();
+        self.tell_pc();
+        self.fill_picture();
+    }
+
+    fn fill_presets(&self, w: &SettingsWindow) {
+        let all = &self.settings.presets;
+        let rows: Vec<PresetRow> = all
+            .iter()
+            .map(|p| {
+                let l = p.levels;
+                let more = if p.way == Way::Nvidia { format!(", vibrance {}%", l.vibrance) } else { String::new() };
+                let text = format!("{}: brightness {}%, contrast {}%, gamma {:.2}{more}", p.way.name(), l.brightness, l.contrast, l.gamma);
+                PresetRow { id: p.id as i32, name: s(&p.name), nvidia: p.way == Way::Nvidia, text: s(&text) }
+            })
+            .collect();
+        // (a list made anew would close what is open in it)
+        if w.get_nvidia_presets().row_count() > 0 && w.get_presets().iter().eq(rows.iter().cloned()) {
+            return;
+        }
+        let list = |way| -> ModelRc<SharedString> {
+            let names = std::iter::once("Custom".to_string()).chain(names(all, way));
+            ModelRc::new(VecModel::from(names.map(|n| s(&n)).collect::<Vec<_>>()))
+        };
+        w.set_nvidia_presets(list(Way::Nvidia));
+        w.set_windows_presets(list(Way::Windows));
+        w.set_presets(ModelRc::new(VecModel::from(rows)));
+    }
+
     pub(super) fn fill_picture(&self) {
         let Some(w) = self.settings_win.as_ref().filter(|w| w.window().is_visible()) else { return };
+        self.fill_presets(w);
         let screens = self.facts.as_ref().map(|f| f.screens.as_slice()).unwrap_or_default();
         let rows: Vec<ScreenRow> = screens
             .iter()
             .map(|m| {
-                let levels = |l: Option<Levels>| {
+                let all = &self.settings.presets;
+                let levels = |l: Option<Levels>, way: Way| {
                     let l = l.unwrap_or_default();
-                    PictureLevels { brightness: l.brightness as i32, contrast: l.contrast as i32, gamma: (l.gamma * 100.0).round() as i32, vibrance: l.vibrance as i32 }
+                    let now = m.preset(all, way).and_then(|n| names(all, way).iter().position(|o| *o == n));
+                    PictureLevels { brightness: l.brightness as i32, contrast: l.contrast as i32, gamma: (l.gamma * 100.0).round() as i32, vibrance: l.vibrance as i32, preset: now.map_or(0, |i| i as i32 + 1), chosen: s(m.chosen[(way == Way::Windows) as usize].as_deref().filter(|n| preset(all, way, n).is_some()).unwrap_or_default()) }
                 };
                 ScreenRow {
                     id: s(&m.id),
@@ -219,8 +270,8 @@ impl App {
                     changed: m.changed,
                     has_nvidia: m.nvidia.is_some(),
                     has_windows: m.windows.is_some(),
-                    nvidia: levels(m.nvidia),
-                    windows: levels(m.windows),
+                    nvidia: levels(m.nvidia, Way::Nvidia),
+                    windows: levels(m.windows, Way::Windows),
                 }
             })
             .collect();
@@ -247,6 +298,8 @@ impl App {
         };
         w.set_pc_see(rows(&SEE));
         w.set_pc_do(rows(&DO));
+        w.set_wake(self.settings.pc.wake);
+        w.set_wake_text(s(&wol::state()));
         let delay = self.settings.pc.delay;
         w.set_pc_delay(DELAYS.iter().position(|d| *d >= delay).unwrap_or(DELAYS.len() - 1) as i32);
     }
@@ -413,13 +466,64 @@ impl App {
                 }
             }
             UiAct::SharePc(act, i, on) => {
-                if let Some(r) = if act { &DO } else { &SEE }.get(i.max(0) as usize) {
+                let rows: &[Row] = if act { &DO } else { &SEE };
+                if let Some(r) = rows.get(i.max(0) as usize) {
                     *(r.3)(&mut self.settings.pc) = on;
                     self.save();
                     self.tell_pc();
                 }
             }
+            UiAct::Wake(on) => {
+                self.settings.pc.wake = on;
+                self.save();
+                self.tell_pc();
+            }
             UiAct::Picture(id, which, to) => self.picture_moved(id, which, to),
+            UiAct::Preset(id, nvidia, i) => {
+                let (way, all) = (way(nvidia), &self.settings.presets);
+                // (the first line is "Custom")
+                let Some(name) = i.checked_sub(1).and_then(|i| names(all, way).into_iter().nth(i)) else { return };
+                let Ok(levels) = named(all, way, &name) else { return };
+                if let Some(s) = self.facts.as_mut().and_then(|f| f.screens.iter_mut().find(|s| s.id == id)) {
+                    *(if nvidia { &mut s.nvidia } else { &mut s.windows }) = Some(levels);
+                    s.chosen[!nvidia as usize] = Some(name.clone());
+                }
+                self.pictured_at = sys::mono_ms();
+                self.fill_picture();
+                pc::wish(Wish::Preset(Some(id), way, name, Some(levels)), None);
+            }
+            UiAct::PresetSave(id, nvidia, name) => {
+                let way = way(nvidia);
+                let screen = self.facts.as_mut().and_then(|f| f.screens.iter_mut().find(|s| s.id == id));
+                let (Some(s), Some(name)) = (screen, usable(&name)) else { return };
+                let Some(levels) = (if nvidia { s.nvidia } else { s.windows }) else { return };
+                s.chosen[!nvidia as usize] = Some(name.clone());
+                let set = &mut self.settings;
+                match set.presets.iter_mut().find(|p| p.way == way && p.name.to_lowercase() == name.to_lowercase()) {
+                    Some(p) => (p.name, p.levels) = (name.clone(), levels),
+                    None => {
+                        set.last_preset += 1;
+                        set.presets.push(Preset { id: set.last_preset, name: name.clone(), way, levels });
+                        set.presets.sort_by_key(|p| p.name.to_lowercase());
+                    }
+                }
+                self.presets_changed();
+                pc::wish(Wish::Preset(Some(id), way, name, Some(levels)), None);
+            }
+            UiAct::PresetName(id, name) => {
+                let all = &mut self.settings.presets;
+                let Some((at, name)) = all.iter().position(|p| p.id == id).zip(usable(&name)) else { return };
+                if preset(all, all[at].way, &name).is_some_and(|p| p.id != id) {
+                    return;
+                }
+                all[at].name = name;
+                all.sort_by_key(|p| p.name.to_lowercase());
+                self.presets_changed();
+            }
+            UiAct::PresetGone(id) => {
+                self.settings.presets.retain(|p| p.id != id);
+                self.presets_changed();
+            }
             UiAct::PictureBack(id) => pc::wish(Wish::PictureNormal(Some(id), None), None),
             UiAct::SaveUpdates => {
                 self.settings.updates.mode = w.get_update_mode().clamp(0, 2);
@@ -625,6 +729,17 @@ fn wire(w: &SettingsWindow) {
     w.on_set_autostart(|on| q(UiAct::SetAutostart(on)));
     w.on_save_appearance(|| q(UiAct::SaveAppearance));
     w.on_pick_icon(|i| q(UiAct::PickIcon(i)));
+    w.on_choose_preset(|id, nvidia, i| q(UiAct::Preset(id.to_string(), nvidia, i.max(0) as usize)));
+    w.on_save_preset(|id, nvidia, name| q(UiAct::PresetSave(id.to_string(), nvidia, name.to_string())));
+    w.on_rename_preset(|id, name| q(UiAct::PresetName(id as u32, name.to_string())));
+    w.on_delete_preset(|id| q(UiAct::PresetGone(id as u32)));
+    let win = w.as_weak();
+    w.on_preset_name(move |nvidia, id, name| {
+        let Some(name) = usable(&name) else { return 2 };
+        let taken = |p: PresetRow| p.nvidia == nvidia && p.id != id && p.name.to_lowercase() == name.to_lowercase();
+        win.upgrade().is_some_and(|w| w.get_presets().iter().any(taken)) as i32
+    });
+    w.on_set_wake(|on| q(UiAct::Wake(on)));
     w.on_picture(|id, which, to| q(UiAct::Picture(id.to_string(), which, to)));
     w.on_picture_back(|id| q(UiAct::PictureBack(id.to_string())));
     w.on_share_pc(|act, i, on| q(UiAct::SharePc(act, i, on)));

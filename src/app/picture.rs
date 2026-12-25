@@ -15,7 +15,7 @@ use windows::Win32::Graphics::Gdi::{CreateDCW, DeleteDC, EnumDisplayDevicesW, DI
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_BINARY};
 use windows::Win32::UI::ColorSystem::{GetDeviceGammaRamp, SetDeviceGammaRamp};
 use windowsill::core::pc::Screen;
-use windowsill::core::picture::{Way, alike, key, serial, straight, Levels, Ramp};
+use windowsill::core::picture::{alike, key, serial, straight, Levels, Ramp, Way};
 
 struct Now {
     levels: Levels,
@@ -29,6 +29,8 @@ struct State {
     windows: BTreeMap<String, Now>,
     /// What went wrong at the last change, by monitor.
     problems: BTreeMap<String, String>,
+    /// The presets chosen last, by name.
+    chosen: BTreeMap<(String, Way), String>,
     /// The monitors as last noted in the log.
     told: String,
     /// While trying things out: nothing is changed for real.
@@ -248,6 +250,7 @@ fn in_driver(m: &Monitor) -> Result<nvidia::Display, String> {
 impl State {
     fn screen(&self, m: &Monitor, before: &Before) -> Screen {
         let mut out = Screen { id: m.id.clone(), name: m.name.clone(), ..Default::default() };
+        out.chosen = [Way::Nvidia, Way::Windows].map(|way| self.chosen.get(&(m.id.clone(), way)).cloned());
         out.problem = self.problems.get(&m.id).cloned().unwrap_or_default();
         out.changed = before.nvidia.contains_key(&m.id) || self.windows.contains_key(&m.id) || self.dry.keys().any(|k| k.0 == m.id);
         if dry() {
@@ -393,7 +396,10 @@ fn each(monitor: Option<&str>, mut what: impl FnMut(&mut State, &Monitor) -> Res
     let is = |m: &Monitor, name: &str| m.id == name || m.name.eq_ignore_ascii_case(name);
     let all: Vec<Monitor> = monitors().into_iter().filter(|m| monitor.is_none_or(|n| is(m, n))).collect();
     if all.is_empty() {
-        return Err("That monitor is not connected to this PC".into());
+        return Err(match monitor {
+            Some(name) => format!("No monitor called {name} is connected to this PC"),
+            None => "No monitor is connected to this PC".into(),
+        });
     }
     let mut done = false;
     let mut error = None;
@@ -413,6 +419,15 @@ fn each(monitor: Option<&str>, mut what: impl FnMut(&mut State, &Monitor) -> Res
 /// `monitor` None: all of them.
 pub fn set(monitor: Option<&str>, way: Way, data: &Value) -> Result<(), String> {
     each(monitor, |s, m| s.set(m, way, data))
+}
+
+/// The same, with what is saved under a name.
+pub fn preset(monitor: Option<&str>, way: Way, name: &str, levels: Levels) -> Result<(), String> {
+    each(monitor, |s, m| {
+        s.set(m, way, &levels.values(way))?;
+        s.chosen.insert((m.id.clone(), way), name.to_string());
+        Ok(())
+    })
 }
 
 /// Back to what was set before the first change here.

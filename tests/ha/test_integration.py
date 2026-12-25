@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import socket
 import struct
 
 import aiohttp
@@ -471,6 +472,16 @@ async def test_what_a_camera_sees(s, pc):
         assert set(kinds) == {3} and 2 <= len(kinds) <= 5
         assert pc.video[0][2].startswith(b"\xff\xd8")
         await pc.ws.send_json({"type": "watch", "seq": seq, "stop": True})
+    # Home Assistant opens its window
+    await pc.ws.send_json({"type": "pc", "facts": {}, "can": ["show_camera"]})
+    await asyncio.sleep(0.3)
+    target = {"entity_id": "binary_sensor.test_pc_connected", "camera": "camera.driveway"}
+    shown = asyncio.create_task(s.home.call("windowsill.show_camera", **target))
+    asked = await pc.read("pc_command")
+    assert (asked["action"], asked["data"]) == ("show_camera", {"id": driveway})
+    await pc.ws.send_json({"type": "pc_result", "seq": asked["seq"], "ok": True})
+    await shown
+    await pc.ws.send_json({"type": "pc", "facts": {}, "can": []})
     # nothing but cameras that are shared
     for ref in (pc.device("Desk Light"), "camera.driveway", None, ["x"]):
         await pc.ws.send_json({"type": "watch", "seq": 9, "id": ref})
@@ -999,6 +1010,168 @@ async def test_pc_gone_while_asked(s, den):
     with pytest.raises(AssertionError):
         await asyncio.wait_for(pressed, 5)
     assert (await den_states(s))["button.lock"] == "unavailable"
+
+
+LEVELS = {"brightness": 50, "contrast": 60, "gamma": 1.25, "vibrance": 70}
+LEFT = {"id": "del_1", "name": "Left", "nvidia": LEVELS, "followed": True, "windows": LEVELS}
+LEFT["presets"] = {"nvidia": "Night", "windows": None}
+RIGHT = {"id": "del_2", "name": "Right", "nvidia": LEVELS, "followed": False, "windows": LEVELS}
+PRESETS = {"nvidia": ["Standard", "Night"], "windows": ["Standard"]}
+SOUND = {
+    "outputs": ["Speakers", "Headset"],
+    "inputs": ["Webcam"],
+    "output": "Speakers",
+    "output_calls": "Headset",
+    "input": "Webcam",
+    "input_calls": None,
+}
+MAC = "02:00:5e:10:00:01"
+
+
+async def test_what_runs_on_a_pc(s, den):
+    await den.connect()
+    now = await tell(s, den, [], program="Game", programs=["Browser", "Game", 7], media=None)
+    assert (now["sensor.active_program"], now["sensor.playing_media"]) == ("Game", "Nothing")
+    song = {"title": "Song", "artist": "Band", "playing": False}
+    now = await tell(s, den, [], program=None, programs=["Browser"], media=song)
+    # nothing is in front, and the list is still there
+    assert (now["sensor.active_program"], now["sensor.playing_media"]) == ("Nothing", "Song")
+    state = await s.home.get("/api/states/sensor.den_active_program")
+    assert state["attributes"]["programs"] == ["Browser"]
+    state = await s.home.get("/api/states/sensor.den_playing_media")
+    assert (state["attributes"]["artist"], state["attributes"]["playing"]) == ("Band", False)
+    # no longer shared
+    now = await tell(s, den, [])
+    assert not {"sensor.active_program", "sensor.playing_media"} & set(now)
+
+
+async def test_a_countdown_is_told(s, den):
+    await den.connect()
+    now = await tell(s, den, ["shut_down", "cancel"], countdown=None)
+    assert (now["sensor.countdown"], now["button.cancel_countdown"]) == ("unknown", "unknown")
+    now = await tell(s, den, ["shut_down", "cancel"], countdown={"action": "shut_down", "ends": 1798230000})
+    assert now["sensor.countdown"] == "2026-12-25T20:20:00+00:00"
+    state = await s.home.get("/api/states/sensor.den_countdown")
+    assert state["attributes"]["action"] == "shut_down"
+
+
+async def test_pc_controls(s, den):
+    await den.connect()
+    can = ["sound", "media", "picture", "cancel", "show_camera"]
+    now = await tell(s, den, can, sound=SOUND, presets=PRESETS, screens=[LEFT, RIGHT, {"id": "No good"}, 3])
+    assert (now["select.sound_output"], now["select.sound_output_for_calls"]) == ("Speakers", "Headset")
+    assert now["select.microphone"] == "Webcam"
+    # NVIDIA's sliders only where they show what happens in its Control Panel
+    assert {k: v for k, v in now.items() if k.startswith("number.")} == {
+        "number.left_nvidia_brightness": "50",
+        "number.left_nvidia_contrast": "60",
+        "number.left_nvidia_gamma": "1.25",
+        "number.left_nvidia_vibrance": "70",
+        "number.left_windows_brightness": "50",
+        "number.left_windows_contrast": "60",
+        "number.left_windows_gamma": "1.25",
+        "number.right_windows_brightness": "50",
+        "number.right_windows_contrast": "60",
+        "number.right_windows_gamma": "1.25",
+    }
+    assert {k: v for k, v in now.items() if k.endswith("_preset")} == {
+        "select.left_nvidia_preset": "Night",
+        "select.left_windows_preset": "unknown",
+        "select.right_nvidia_preset": "unknown",
+        "select.right_windows_preset": "unknown",
+    }
+    state = await s.home.get("/api/states/select.den_right_nvidia_preset")
+    assert state["attributes"]["options"] == ["Standard", "Night"]
+    devices = await s.home.ws(type="config/device_registry/list")
+    device = next(d["id"] for d in devices if d["name"] == "DEN")
+
+    async def asked(action: str, entity=(), **data) -> list:
+        call = asyncio.create_task(s.home.call(action, entity or [], **data))
+        command = await den.read("pc_command")
+        await den.ws.send_json({"type": "pc_result", "seq": command["seq"], "ok": True})
+        await call
+        return [command["action"], command["data"]]
+
+    assert await asked("select.select_option", "select.den_sound_output", option="Headset") == [
+        "sound",
+        {"use": "output", "device": "Headset"},
+    ]
+    assert await asked("select.select_option", "select.den_right_nvidia_preset", option="Night") == [
+        "picture",
+        {"monitor": "del_2", "way": "nvidia", "preset": "Night"},
+    ]
+    assert await asked("button.press", "button.den_next") == ["media", {"key": "next"}]
+    assert await asked("button.press", "button.den_cancel_countdown") == ["cancel", {}]
+    assert await asked("button.press", "button.den_reset_picture") == ["picture", {"normal": True}]
+    assert await asked("number.set_value", "number.den_left_nvidia_vibrance", value=80) == [
+        "picture",
+        {"monitor": "del_1", "way": "nvidia", "vibrance": 80},
+    ]
+    assert await asked("number.set_value", "number.den_right_windows_gamma", value=1.1) == [
+        "picture",
+        {"monitor": "del_2", "way": "windows", "gamma": 1.1},
+    ]
+
+    async def act(action: str, **data) -> list:
+        return await asked(f"windowsill.{action}", device_id=device, **data)
+
+    assert await act("cancel") == ["cancel", {}]
+    assert await act("media", command="play_pause") == ["media", {"key": "play_pause"}]
+    assert await act("set_sound_device", use="input_calls", device="Webcam") == [
+        "sound",
+        {"use": "input_calls", "device": "Webcam"},
+    ]
+    assert await act("set_nvidia_picture", monitor="Right", contrast=65, vibrance=80) == [
+        "picture",
+        {"monitor": "Right", "contrast": 65, "vibrance": 80, "way": "nvidia"},
+    ]
+    assert await act("set_windows_picture", gamma=1.4) == ["picture", {"gamma": 1.4, "way": "windows"}]
+    assert await act("set_picture_preset", way="nvidia", preset="Night", monitor="Left") == [
+        "picture",
+        {"monitor": "Left", "way": "nvidia", "preset": "Night"},
+    ]
+    assert await act("reset_picture", monitor="Left") == ["picture", {"monitor": "Left", "normal": True}]
+    for action, data in (
+        ("set_windows_picture", {"vibrance": 80}),
+        ("set_nvidia_picture", {"monitor": "Left"}),
+        ("set_nvidia_picture", {"gamma": 5}),
+        ("media", {"command": "stop"}),
+        ("show_camera", {"camera": "camera.not_shared"}),
+    ):
+        den.seen.clear()
+        with pytest.raises(AssertionError):
+            await s.home.call(f"windowsill.{action}", [], device_id=device, **data)
+        assert not [m for m in den.seen if m["type"] == "pc_command"]
+    # a monitor that is off comes back as it was
+    now = await tell(s, den, can, sound=SOUND, presets=PRESETS, screens=[RIGHT])
+    assert (now["number.left_nvidia_gamma"], now["number.right_windows_gamma"]) == ("unavailable", "1.25")
+    now = await tell(s, den, can, sound=SOUND, presets=PRESETS, screens=[LEFT, RIGHT])
+    assert now["number.left_nvidia_gamma"] == "1.25"
+    # taken back at the PC
+    now = await tell(s, den, [])
+    assert not [k for k in now if k.split(".")[0] in ("number", "select", "button")]
+
+
+async def test_waking(s, den):
+    await den.connect()
+    assert "button.wake" not in await tell(s, den, ["wake"], adapters=[])
+    await tell(s, den, ["wake"], adapters=[MAC, "nonsense"])
+    await den.close()
+    await s.home.wait_state("binary_sensor.den_connected", "off")
+    # the PC is off, and this is what it is for
+    assert (await den_states(s))["button.wake"] == "unknown"
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as ear:
+        ear.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        ear.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        ear.bind(("", 9))
+        ear.settimeout(3)
+        await s.home.call("button.press", "button.den_wake")
+        heard = await asyncio.to_thread(ear.recv, 1000)
+    assert heard == b"\xff" * 6 + bytes.fromhex(MAC.replace(":", "")) * 16
+    await den.connect()
+    await den.ws.send_json({"type": "pc", "facts": {}, "can": []})
+    await asyncio.sleep(0.6)
+    assert "button.wake" not in await den_states(s)
 
 
 NOTIFY = "notify.den_notifications"

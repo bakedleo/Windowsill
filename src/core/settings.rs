@@ -5,6 +5,7 @@ use crate::core::auto::Autos;
 use crate::core::button::Button;
 use crate::core::limit::Limit;
 use crate::core::live::Wish;
+use crate::core::picture::Preset;
 use crate::core::pc::Shared;
 use crate::core::stack::Corner;
 use crate::core::tiles::{Layout, Tile};
@@ -53,6 +54,9 @@ pub struct Settings {
     pub door: Door,
     /// How loud a camera is, 0 to 100. Missing: 100.
     pub volumes: BTreeMap<String, u32>,
+    /// Pictures of a monitor under a name.
+    pub presets: Vec<Preset>,
+    pub last_preset: u32,
 }
 
 /// Live video when somebody is at the door. All three are devices; empty: not chosen.

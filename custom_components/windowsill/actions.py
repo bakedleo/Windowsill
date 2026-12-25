@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Mapping
 from datetime import timedelta
 import math
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.auth.permissions.const import POLICY_CONTROL
 from homeassistant.core import HomeAssistant, ServiceCall, callback
@@ -16,7 +16,11 @@ import probatio
 from .const import CONF_PC_ID, DOMAIN
 from .hub import Hub
 from .names import name_of
-from .pc import Report
+from .pc import SOUND_USES, WAYS, Report
+from .wake import wake
+
+if TYPE_CHECKING:
+    from .connection import Connection
 
 # By what the PC has to allow for it: the switch under Settings > This PC in the app
 SWITCHES = {
@@ -29,10 +33,32 @@ SWITCHES = {
     "monitors": "Turn the monitors on and off",
     "volume": "Set the volume",
     "force": "Shut down despite unsaved work",
+    "sound": "Choose the sound devices",
+    "media": "Play, pause and skip",
+    "picture": "Set the picture of the monitors",
+    "show_camera": "Show a camera",
+    "cancel": "Shut down and sleep",
 }
 MUTE = "mute"
 SET_VOLUME = "set_volume"
-_NEEDS = {MUTE: "volume", SET_VOLUME: "volume"}
+WAKE = "wake"
+MEDIA = "media"
+SET_SOUND = "set_sound_device"
+SHOW_CAMERA = "show_camera"
+NVIDIA_PICTURE = "set_nvidia_picture"
+WINDOWS_PICTURE = "set_windows_picture"
+RESET_PICTURE = "reset_picture"
+PICTURE_PRESET = "set_picture_preset"
+_WAY = {NVIDIA_PICTURE: "nvidia", WINDOWS_PICTURE: "windows"}
+_NEEDS = {
+    MUTE: "volume",
+    SET_VOLUME: "volume",
+    SET_SOUND: "sound",
+    NVIDIA_PICTURE: "picture",
+    WINDOWS_PICTURE: "picture",
+    RESET_PICTURE: "picture",
+    PICTURE_PRESET: "picture",
+}
 _OF_VOLUME = ("level", "change")
 
 
@@ -49,6 +75,19 @@ def _one_of_them(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def _some_level(data: dict[str, Any]) -> dict[str, Any]:
+    if not any(what in data for what in WAYS["nvidia"]):
+        raise probatio.Invalid("Give at least one value to set")
+    return data
+
+
+def _levels(way: str) -> dict[Any, Any]:
+    percent = probatio.All(probatio.Coerce(float), probatio.Range(min=0, max=100), probatio.Coerce(round))
+    gamma = probatio.All(probatio.Coerce(float), probatio.Range(min=0.3, max=2.8))
+    return {probatio.Optional(what): gamma if what == "gamma" else percent for what in WAYS[way]}
+
+
+_MONITOR = {probatio.Optional("monitor"): cv.string}
 _WARNING = {
     probatio.Optional("warning", default=timedelta(minutes=10)): probatio.All(
         cv.time_period, probatio.Range(min=timedelta(0), max=timedelta(hours=1))
@@ -69,7 +108,24 @@ _FIELDS: dict[str, dict[Any, Any]] = {
         probatio.Optional("level"): probatio.All(probatio.Coerce(float), probatio.Range(min=0, max=100)),
         probatio.Optional("change"): probatio.All(probatio.Coerce(float), probatio.Range(min=-100, max=100)),
     },
+    WAKE: {},
+    "cancel": {},
+    MEDIA: {probatio.Required("command"): probatio.In(["play_pause", "next", "previous"])},
+    SET_SOUND: {
+        probatio.Required("use"): probatio.All(cv.ensure_list, [probatio.In(list(SOUND_USES))]),
+        probatio.Required("device"): cv.string,
+    },
+    SHOW_CAMERA: {probatio.Required("camera"): cv.entity_domain("camera")},
+    NVIDIA_PICTURE: _MONITOR | _levels("nvidia"),
+    WINDOWS_PICTURE: _MONITOR | _levels("windows"),
+    RESET_PICTURE: _MONITOR,
+    PICTURE_PRESET: _MONITOR
+    | {
+        probatio.Required("way"): probatio.In(list(WAYS)),
+        probatio.Required("preset"): cv.string,
+    },
 }
+_CHECKS = {SET_VOLUME: _one_of_them, NVIDIA_PICTURE: _some_level, WINDOWS_PICTURE: _some_level}
 
 
 @callback
@@ -81,8 +137,8 @@ def register(hass: HomeAssistant) -> None:
 
     for name, fields in _FIELDS.items():
         schema: Any = cv.make_entity_service_schema(fields)
-        if name == SET_VOLUME:
-            schema = probatio.All(schema, _one_of_them)
+        if name in _CHECKS:
+            schema = probatio.All(schema, _CHECKS[name])
         hass.services.async_register(DOMAIN, name, handle, schema=schema)
 
 
@@ -94,6 +150,10 @@ async def _handle(hass: HomeAssistant, call: ServiceCall) -> None:
     chosen = await _chosen(hass, hub, call)
     if not chosen:
         raise ServiceValidationError("Choose a PC that has Windowsill")
+    if call.service == WAKE:
+        for pc in chosen:
+            await wake(hass, hub, pc)
+        return
     asked, refused = [], []
     for pc, name in chosen.items():
         report, connection = hub.report(pc), hub.connections.get(pc)
@@ -101,11 +161,13 @@ async def _handle(hass: HomeAssistant, call: ServiceCall) -> None:
         if report is None or connection is None:
             continue
         try:
-            action, data = request(call.service, call.data, name, report)
+            requests = request(call.service, call.data, name, report)
+            if call.service == SHOW_CAMERA:
+                requests = [(SHOW_CAMERA, {"id": _camera(connection, call.data["camera"], name)})]
         except ServiceValidationError as err:
             refused.append(err)
         else:
-            asked.append(connection.ask(action, data))
+            asked.extend(connection.ask(action, data) for action, data in requests)
     if not asked and refused:
         raise refused[0]
     for answer in await asyncio.gather(*asked, return_exceptions=True):
@@ -115,7 +177,15 @@ async def _handle(hass: HomeAssistant, call: ServiceCall) -> None:
             raise HomeAssistantError("The PC did not answer") from answer
 
 
-def request(service: str, data: Mapping[str, Any], name: str, report: Report) -> tuple[str, dict[str, Any]]:
+def _camera(connection: Connection, entity_id: str, name: str) -> str:
+    if (ref := connection.camera(entity_id)) is None:
+        raise ServiceValidationError(f"{entity_id} is not in a room that is shared with {name}")
+    return ref
+
+
+def request(
+    service: str, data: Mapping[str, Any], name: str, report: Report
+) -> list[tuple[str, dict[str, Any]]]:
     """Return what to ask a PC for."""
     needs = [_NEEDS.get(service, service), *(["force"] if data.get("force") else [])]
     for need in needs:
@@ -124,12 +194,21 @@ def request(service: str, data: Mapping[str, Any], name: str, report: Report) ->
                 f'{name} does not allow that. Turn on "{SWITCHES[need]}" on the PC, in Windowsill under'
                 " Settings > This PC"
             )
+    if service == MEDIA:
+        return [(MEDIA, {"key": data["command"]})]
+    if service == SET_SOUND:
+        return [("sound", {"use": use, "device": data["device"]}) for use in data["use"]]
+    if service == PICTURE_PRESET:
+        return [("picture", {key: data[key] for key in ("monitor", "way", "preset") if key in data})]
+    if service in (*_WAY, RESET_PICTURE):
+        asked = {key: data[key] for key in ("monitor", *WAYS["nvidia"]) if key in data}
+        return [("picture", asked | ({"way": _WAY[service]} if service in _WAY else {"normal": True}))]
     if service == SET_VOLUME:
         if "level" in data:
-            return "volume", {"level": round(data["level"])}
+            return [("volume", {"level": round(data["level"])})]
         if (now := report.facts.get("volume")) is None:
             raise ServiceValidationError(f"{name} does not tell how loud it is, so give the volume itself")
-        return "volume", {"level": max(0, min(100, round(now + data["change"])))}
+        return [("volume", {"level": max(0, min(100, round(now + data["change"])))})]
     if service in ("monitors", MUTE):
         fact = "muted" if service == MUTE else service
         on = data["state"] == "on"
@@ -137,14 +216,14 @@ def request(service: str, data: Mapping[str, Any], name: str, report: Report) ->
             if (now := report.facts.get(fact)) is None:
                 raise ServiceValidationError(f"{name} does not tell whether it is on, so choose on or off")
             on = not now
-        return fact, {"on": on}
-    asked: dict[str, Any] = {}
+        return [(fact, {"on": on})]
+    asked = {}
     if "warning" in data:
         # (whole minutes, and only nothing at all is at once)
         asked["warn"] = math.ceil(data["warning"].total_seconds() / 60)
     if "force" in data:
         asked["force"] = data["force"]
-    return service, asked
+    return [(service, asked)]
 
 
 async def _chosen(hass: HomeAssistant, hub: Hub, call: ServiceCall) -> dict[str, str]:

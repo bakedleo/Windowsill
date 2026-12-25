@@ -251,3 +251,165 @@ set_volume:
           max: 100
           unit_of_measurement: "%"
           mode: slider
+wake:
+  target:
+    entity:
+      - integration: windowsill
+cancel:
+  target:
+    entity:
+      - integration: windowsill
+media:
+  target:
+    entity:
+      - integration: windowsill
+  fields:
+    command:
+      required: true
+      default: play_pause
+      selector:
+        select:
+          translation_key: command
+          options:
+            - play_pause
+            - next
+            - previous
+set_sound_device:
+  target:
+    entity:
+      - integration: windowsill
+  fields:
+    use:
+      required: true
+      default:
+        - output
+      selector:
+        select:
+          multiple: true
+          translation_key: use
+          options:
+            - output
+            - output_calls
+            - input
+            - input_calls
+    device:
+      required: true
+      example: Headset
+      selector:
+        text:
+show_camera:
+  target:
+    entity:
+      - integration: windowsill
+  fields:
+    camera:
+      required: true
+      selector:
+        entity:
+          domain: camera
+set_nvidia_picture:
+  target:
+    entity:
+      - integration: windowsill
+  fields:
+    monitor:
+      example: DELL U2720Q
+      selector:
+        text:
+    brightness:
+      example: 50
+      selector:
+        number:
+          min: 0
+          max: 100
+          unit_of_measurement: "%"
+          mode: slider
+    contrast:
+      example: 50
+      selector:
+        number:
+          min: 0
+          max: 100
+          unit_of_measurement: "%"
+          mode: slider
+    gamma:
+      example: 1
+      selector:
+        number:
+          min: 0.3
+          max: 2.8
+          step: 0.01
+          mode: slider
+    vibrance:
+      example: 50
+      selector:
+        number:
+          min: 0
+          max: 100
+          unit_of_measurement: "%"
+          mode: slider
+set_windows_picture:
+  target:
+    entity:
+      - integration: windowsill
+  fields:
+    monitor:
+      example: DELL U2720Q
+      selector:
+        text:
+    brightness:
+      example: 50
+      selector:
+        number:
+          min: 0
+          max: 100
+          unit_of_measurement: "%"
+          mode: slider
+    contrast:
+      example: 50
+      selector:
+        number:
+          min: 0
+          max: 100
+          unit_of_measurement: "%"
+          mode: slider
+    gamma:
+      example: 1
+      selector:
+        number:
+          min: 0.3
+          max: 2.8
+          step: 0.01
+          mode: slider
+reset_picture:
+  target:
+    entity:
+      - integration: windowsill
+  fields:
+    monitor:
+      example: DELL U2720Q
+      selector:
+        text:
+set_picture_preset:
+  target:
+    entity:
+      - integration: windowsill
+  fields:
+    monitor:
+      example: DELL U2720Q
+      selector:
+        text:
+    way:
+      required: true
+      default: nvidia
+      selector:
+        select:
+          translation_key: way
+          options:
+            - nvidia
+            - windows
+    preset:
+      required: true
+      example: Standard
+      selector:
+        text:

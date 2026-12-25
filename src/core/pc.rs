@@ -2,7 +2,7 @@
 //! lets it (Settings > This PC). The program in front and what plays are told only once that is turned on.
 //! Never told, whatever the settings: window titles, and whether microphone or camera are in use.
 
-use crate::core::picture::{Levels, Way};
+use crate::core::picture::{matching, names, Levels, Preset, Way};
 use crate::core::protocol::{Action, Device};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -107,6 +107,7 @@ pub struct Facts {
     pub muted: Option<bool>,
     pub sound: Option<Sound>,
     pub screens: Vec<Screen>,
+    pub presets: Vec<Preset>,
     /// The program in front, and all that have a window. By name only.
     pub program: Option<String>,
     pub programs: Vec<String>,
@@ -144,6 +145,29 @@ pub struct Screen {
     /// There is something to go back to.
     #[serde(skip)]
     pub changed: bool,
+    /// The presets that were chosen last: through NVIDIA, through Windows.
+    #[serde(skip)]
+    pub chosen: [Option<String>; 2],
+}
+
+impl Screen {
+    /// The preset that is set now.
+    pub fn preset(&self, all: &[Preset], way: Way) -> Option<String> {
+        let (now, chosen) = match way {
+            Way::Nvidia => (self.nvidia?, &self.chosen[0]),
+            Way::Windows => (self.windows?, &self.chosen[1]),
+        };
+        matching(all, way, now, chosen.as_deref())
+    }
+
+    /// For Home Assistant.
+    fn told(&self, all: &[Preset]) -> Value {
+        let mut v = json!(self);
+        // (one that cannot be followed may be out of date)
+        let nvidia = self.preset(all, Way::Nvidia).filter(|_| self.followed);
+        v["presets"] = json!({"nvidia": nvidia, "windows": self.preset(all, Way::Windows)});
+        v
+    }
 }
 
 /// What plays. Without a title: nothing does.
@@ -164,6 +188,8 @@ pub enum Wish {
     Picture(Option<String>, Way, Value),
     /// Back to what it was before. Without a way: both.
     PictureNormal(Option<String>, Option<Way>),
+    /// What is saved under a name. What that is, is added when it has been looked up.
+    Preset(Option<String>, Way, String, Option<Levels>),
     Camera(String),
     /// Not to shut down after all.
     Cancel,
@@ -208,6 +234,7 @@ impl Wish {
                 None => Wish::PictureNormal(text("monitor"), None),
                 Some(w) => Wish::PictureNormal(text("monitor"), Some(Way::read(&w)?)),
             },
+            "picture" if data.get("preset").is_some() => Wish::Preset(text("monitor"), Way::read(&text("way")?)?, text("preset")?, None),
             "picture" => {
                 Levels::default().changed(data)?;
                 Wish::Picture(text("monitor"), Way::read(&text("way")?)?, data.clone())
@@ -376,7 +403,7 @@ impl Shared {
         match w {
             Wish::Sound(..) => self.do_sound,
             Wish::Media(_) => self.do_media,
-            Wish::Picture(..) | Wish::PictureNormal(..) => self.do_picture,
+            Wish::Picture(..) | Wish::PictureNormal(..) | Wish::Preset(..) => self.do_picture,
             Wish::Camera(_) => self.do_camera,
             Wish::Cancel => self.counts_down(),
         }
@@ -414,7 +441,9 @@ impl Shared {
         tell(self.see_program, &[("program", json!(f.program)), ("programs", json!(f.programs))]);
         tell(self.see_media, &[("media", json!(f.media))]);
         tell(self.do_sound, &[("sound", json!(f.sound))]);
-        tell(self.do_picture, &[("screens", json!(f.screens))]);
+        let screens: Vec<Value> = f.screens.iter().map(|s| s.told(&f.presets)).collect();
+        let presets = json!({"nvidia": names(&f.presets, Way::Nvidia), "windows": names(&f.presets, Way::Windows)});
+        tell(self.do_picture, &[("screens", json!(screens)), ("presets", presets)]);
         tell(self.wake, &[("adapters", json!(f.adapters))]);
         let plan = plan.map(|p| json!({"action": p.action.name(), "ends": p.ends}));
         tell(self.counts_down(), &[("countdown", json!(plan))]);
@@ -522,7 +551,8 @@ mod tests {
         let f = Facts { program: Some("Game".into()), media: Some(media), screens, ..Default::default() };
         let quiet = told(&Shared::default(), &f);
         assert!(!quiet.to_string().contains("Game") && !quiet.to_string().contains("Song"));
-        assert_eq!(quiet["facts"]["screens"][0], json!({"id": "a", "name": "Left", "nvidia": null, "followed": false, "windows": {"brightness": 50, "contrast": 50, "gamma": 1.0, "vibrance": 50}}));
+        assert_eq!(quiet["facts"]["screens"][0], json!({"id": "a", "name": "Left", "nvidia": null, "followed": false, "windows": {"brightness": 50, "contrast": 50, "gamma": 1.0, "vibrance": 50}, "presets": {"nvidia": null, "windows": "Standard"}}));
+        assert_eq!(quiet["facts"]["presets"], json!({"nvidia": ["Standard"], "windows": ["Standard"]}));
         let open = told(&Shared { see_program: true, see_media: true, ..Default::default() }, &f);
         assert_eq!((&open["facts"]["program"], &open["facts"]["media"]["title"]), (&json!("Game"), &json!("Song")));
     }
@@ -544,6 +574,8 @@ mod tests {
         assert_eq!(read("sound", json!({"use": "input_calls", "device": "Headset"})), Some(Wish::Sound(SoundUse::InputCalls, "Headset".into())));
         assert_eq!(read("media", json!({"key": "next"})), Some(Wish::Media(MediaKey::Next)));
         assert_eq!(read("picture", json!({"monitor": "a", "normal": true})), Some(Wish::PictureNormal(Some("a".into()), None)));
+        assert_eq!(read("picture", json!({"way": "windows", "preset": "Night"})), Some(Wish::Preset(None, Way::Windows, "Night".into(), None)));
+        assert_eq!(read("picture", json!({"way": "windows", "preset": 3})), None);
         assert!(matches!(read("picture", json!({"way": "nvidia", "vibrance": 60})), Some(Wish::Picture(None, Way::Nvidia, _))));
         assert_eq!((read("picture", json!({"gamma": 1.2})), read("picture", json!({"way": "x", "normal": true}))), (None, None));
         assert_eq!((read("picture", json!({"way": "windows", "gamma": 7})), read("sound", json!({"use": "x", "device": "y"})), read("run", json!({}))), (None, None, None));

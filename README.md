@@ -198,8 +198,53 @@ take the whole PC as their target, or an area with its PCs:
 | **Lock** | at once |
 | **Monitors**, **Mute** | `state`: `on`, `off` or `toggle` |
 | **Set volume** | `level`: 0 to 100, or `change`: `10` or `-10` |
+| **Choose sound device** | `device`: its name, `use`: `output`, `output_calls`, `input`, `input_calls`, or several of them |
+| **Play, pause or skip** | `command`: `play_pause`, `next` or `previous` |
+| **Set NVIDIA picture** | `brightness`, `contrast` and `vibrance`: 0 to 100, `gamma`: 0.3 to 2.8, `monitor`: its name, or all without one |
+| **Set Windows picture** | the same without `vibrance` |
+| **Set picture preset** | `preset`: its name, `way`: `nvidia` or `windows`, `monitor` as above |
+| **Reset picture** | back to what it was before Windowsill changed it |
+| **Show a camera** | `camera`: one that is shared with the PC |
+| **Cancel the countdown** | of a shutdown, restart, sleep, hibernation or sign-out |
+| **Wake** | also while the PC is off |
 
 What is turned off on the PC stays off: the action then fails, and names the switch. A PC that is not connected is passed over.
+
+## The picture of the monitors
+
+*Settings > Picture* has sliders for each monitor, and Home Assistant gets the same. There are two ways to choose from, and
+Windowsill never takes one for the other:
+
+- **NVIDIA** brightness, contrast, gamma and vibrance are those of *Adjust desktop color settings* in NVIDIA Control Panel.
+  They need a monitor on an NVIDIA card, and fail on any other. NVIDIA does not document how to set them, so a new driver
+  may end it.
+- **Windows** brightness, contrast and gamma work with any graphics card, but not in HDR. They end when Windowsill does.
+
+*Save as preset* keeps what is set under a name, as an NVIDIA or a Windows preset. A preset can be set on any monitor; saving it again under
+the same name replaces it. *Standard* is always there: 50 %, 50 %, 1.00 and 50 %. *Undo changes* goes back to what was set before
+Windowsill changed anything. In Home Assistant every monitor has a list of the NVIDIA and one of the Windows presets. Their names are also in
+its attribute `options`.
+
+Home Assistant has a slider for each setting that Windowsill can follow. NVIDIA's have none on a monitor for which NVIDIA
+Control Panel has not saved anything yet; the action works there all the same.
+
+## Waking a PC
+
+While *Wake this PC* is on under *Settings > This PC*, Home Assistant remembers the address of the PC's network adapter, and
+the PC gets a button *Wake* that also works while it is off. Home Assistant sends the wake-up packet itself and needs no other
+integration for it, but has to be in the same network as the PC. The app says there if something in Windows gets in the way.
+Waking also has to be on in the PC's own setup (BIOS), and works best with a cable.
+
+## Which programs run
+
+*Active program* and *Playing media* are off until you turn them on under *Settings > This PC*. The sensor *Active program* has the
+name of the program in front, and in its attribute `programs` the names of all that have a window. To know whether one of them runs:
+
+```yaml
+{{ 'Elden Ring' in (state_attr('sensor.my_pc_active_program', 'programs') or []) }}
+```
+
+The names are those of the Task Manager.
 
 ## Shutting down with a warning
 
@@ -261,8 +306,8 @@ Each PC that may use the assistant also has a sensor *Timers* with the time when
 - With its key a PC sees only the rooms shared with it, and can only do to their devices what the panel
   offers. It has no access to anything else in Home Assistant, unless you let it use the
   [assistant](#assistant). This is checked in Home Assistant, not in the app.
-- The PC never tells which app is in front, window titles, what it is playing, or whether the microphone or
-  camera is in use. What is turned off under *This PC* is not sent, and the app refuses requests for it.
+- The PC never tells what windows are called, or whether the microphone or camera is in use. It tells which programs
+  have a window, and what it plays, only after you have turned that on. What is turned off under *This PC* is not sent, and the app refuses requests for it.
 - Home Assistant keeps only a fingerprint of the key. On the PC it is encrypted for your Windows account.
 - To take the key back, remove the PC on the Windowsill page.
 - Over `http://` the connection is not encrypted, as with every other use of Home Assistant that way.

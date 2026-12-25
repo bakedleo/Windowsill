@@ -31,6 +31,7 @@ use windowsill::core::glyph;
 use windowsill::core::home::{badge, from_level, group_volumes, short_name, song_at, stepped, Home, TOGETHER};
 use windowsill::core::limit::Side;
 use windowsill::core::notice::{self, History, Notice, Used};
+use windowsill::core::picture::named;
 use windowsill::core::pc::{self as pc_core, Facts, PcAction, Plan, Wish};
 use windowsill::core::protocol::{self, Action, Device, FromHome, Room};
 use windowsill::core::settings::{Pin, Settings};
@@ -293,6 +294,11 @@ impl App {
 
     /// Tells Home Assistant about this PC, if something it may see is new.
     pub fn tell_pc(&mut self) {
+        if let Some(f) = &mut self.facts {
+            if f.presets != self.settings.presets {
+                f.presets = self.settings.presets.clone();
+            }
+        }
         let (Online::Yes, Some(l), Some(f)) = (&self.online, &self.link, &self.facts) else {
             return;
         };
@@ -470,9 +476,17 @@ impl App {
         self.answer(seq, Some(error));
     }
 
-    fn wished(&mut self, seq: i64, w: Wish) {
+    fn wished(&mut self, seq: i64, mut w: Wish) {
+        let mut unknown = String::new();
+        if let Wish::Preset(_, way, name, levels) = &mut w {
+            match named(&self.settings.presets, *way, name) {
+                Ok(l) => *levels = Some(l),
+                Err(e) => unknown = e,
+            }
+        }
         let error = match &w {
             w if !self.settings.pc.grants(w) => "This PC does not allow that",
+            _ if !unknown.is_empty() => &unknown,
             Wish::Cancel => {
                 self.end_countdown(false);
                 return self.answer(seq, None);

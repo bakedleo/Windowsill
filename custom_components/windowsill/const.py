@@ -16,6 +16,7 @@ SUBENTRY_ROOM = "room"
 CONF_PC_ID = "pc_id"
 CONF_KEY_HASH = "key_hash"
 CONF_ASSISTANT = "assistant"
+CONF_ADAPTERS = "adapters"
 
 # A room's subentry
 CONF_AREA = "area"

@@ -12,19 +12,10 @@
   },
   "config_subentries": {
     "pc": {
-      "initiate_flow": {
-        "user": "Add PC",
-        "reconfigure": "Change PC"
-      },
+      "initiate_flow": { "user": "Add PC", "reconfigure": "Change PC" },
       "entry_type": "PC",
       "step": {
-        "reconfigure": {
-          "title": "Change PC",
-          "data": { "name": "Name", "assistant": "Use the assistant on this PC" },
-          "data_description": {
-            "assistant": "Whoever sits at the PC can then ask Home Assistant's assistant, and have it do everything it can do. That includes devices you have not shared with the PC. What the assistant can reach is under Settings > Voice assistants > Expose."
-          }
-        }
+        "reconfigure": { "title": "Change PC", "data": { "name": "Name", "assistant": "Use the assistant on this PC" }, "data_description": { "assistant": "Whoever sits at the PC can then ask Home Assistant's assistant, and have it do everything it can do. That includes devices you have not shared with the PC. What the assistant can reach is under Settings > Voice assistants > Expose." } }
       },
       "progress": {
         "wait_for_pc": "Open Windowsill on the PC and enter this code.\n\n# {code}\n\nIt works once and expires in 10 minutes. Waiting for the PC."
@@ -40,52 +31,31 @@
       }
     },
     "room": {
-      "initiate_flow": {
-        "user": "Share a room",
-        "reconfigure": "Change room"
-      },
+      "initiate_flow": { "user": "Share a room", "reconfigure": "Change room" },
       "entry_type": "Room",
       "step": {
-        "user": {
-          "title": "Share a room",
-          "description": "Choose the area to start from, or leave it empty and pick every device yourself.",
-          "data": { "area": "Area" }
-        },
-        "room": {
-          "title": "Share a room",
-          "description": "Only what you tick here is shared. Devices you add to the area later are not shared until you tick them too.",
-          "data": {
-            "name": "Name",
-            "icon": "Icon",
-            "devices": "Devices to share",
-            "more_devices": "Devices from other places",
-            "pcs": "Show this room on",
-            "position": "Position in the list"
-          }
-        }
+        "user": { "title": "Share a room", "description": "Choose the area to start from, or leave it empty and pick every device yourself.", "data": { "area": "Area" } },
+        "room": { "title": "Share a room", "description": "Only what you tick here is shared. Devices you add to the area later are not shared until you tick them too.", "data": { "name": "Name", "icon": "Icon", "devices": "Devices to share", "more_devices": "Devices from other places", "pcs": "Show this room on", "position": "Position in the list" } }
       },
-      "error": {
-        "no_name": "Give the room a name.",
-        "no_devices": "Choose at least one device."
-      },
-      "abort": {
-        "no_pcs": "Add a PC first. Then you can choose which rooms it shows.",
-        "reconfigure_successful": "The room was changed."
-      }
+      "error": { "no_name": "Give the room a name.", "no_devices": "Choose at least one device." },
+      "abort": { "no_pcs": "Add a PC first. Then you can choose which rooms it shows.", "reconfigure_successful": "The room was changed." }
     }
   },
   "selector": {
     "sound": {
-      "options": {
-        "default": "Windows default",
-        "message": "Message",
-        "mail": "Mail",
-        "reminder": "Reminder",
-        "none": "No sound"
-      }
+      "options": { "default": "Windows default", "message": "Message", "mail": "Mail", "reminder": "Reminder", "none": "No sound" }
     },
     "state": {
       "options": { "on": "On", "off": "Off", "toggle": "The other way around" }
+    },
+    "command": {
+      "options": { "play_pause": "Play or pause", "next": "Next", "previous": "Previous" }
+    },
+    "way": {
+      "options": { "nvidia": "NVIDIA", "windows": "Windows" }
+    },
+    "use": {
+      "options": { "output": "Sound", "output_calls": "Sound of calls", "input": "Microphone", "input_calls": "Microphone in calls" }
     }
   },
   "services": {
@@ -128,9 +98,7 @@
     "sleep": {
       "name": "Sleep with a warning",
       "description": "The PC shows for a while that it will go to sleep. Whoever sits there can delay it by 30 minutes, cancel it, or have it at once.",
-      "fields": {
-        "warning": { "name": "Warning time", "description": "How long before it goes to sleep, up to 1 hour. 0: at once." }
-      }
+      "fields": { "warning": { "name": "Warning time", "description": "How long before it goes to sleep, up to 1 hour. 0: at once." } }
     },
     "restart": {
       "name": "Restart with a warning",
@@ -143,9 +111,7 @@
     "hibernate": {
       "name": "Hibernate with a warning",
       "description": "The PC shows for a while that it will hibernate. Whoever sits there can delay it by 30 minutes, cancel it, or have it at once.",
-      "fields": {
-        "warning": { "name": "Warning time", "description": "How long before it hibernates, up to 1 hour. 0: at once." }
-      }
+      "fields": { "warning": { "name": "Warning time", "description": "How long before it hibernates, up to 1 hour. 0: at once." } }
     },
     "sign_out": {
       "name": "Sign out with a warning",
@@ -162,16 +128,12 @@
     "monitors": {
       "name": "Monitors",
       "description": "Turns the picture of all monitors of a PC on or off. The PC itself keeps running, and a moved mouse turns them on again.",
-      "fields": {
-        "state": { "name": "State", "description": "On, off, or the other way around." }
-      }
+      "fields": { "state": { "name": "State", "description": "On, off, or the other way around." } }
     },
     "mute": {
       "name": "Mute",
       "description": "Turns the sound of a PC off or on again.",
-      "fields": {
-        "state": { "name": "Muted", "description": "On: no sound. Off: sound again. Or the other way around." }
-      }
+      "fields": { "state": { "name": "Muted", "description": "On: no sound. Off: sound again. Or the other way around." } }
     },
     "set_volume": {
       "name": "Set volume",
@@ -193,8 +155,69 @@
     "clear_notification": {
       "name": "Clear notification",
       "description": "Takes a notification away again, on the PCs you choose.",
+      "fields": { "tag": { "name": "Tag", "description": "The tag it was sent with." } }
+    },
+    "wake": {
+      "name": "Wake",
+      "description": "Wakes a PC that is off or asleep, through the network. The PC has to have told Home Assistant how, which it does while it is connected."
+    },
+    "cancel": {
+      "name": "Cancel the countdown",
+      "description": "Stops a shutdown, restart, sleep, hibernation or sign-out that a PC is counting down to."
+    },
+    "media": {
+      "name": "Play, pause or skip",
+      "description": "Does what the media keys of a keyboard do, with whatever plays on the PC.",
+      "fields": { "command": { "name": "Command", "description": "What to do." } }
+    },
+    "set_sound_device": {
+      "name": "Choose sound device",
+      "description": "Sets which sound device Windows uses. Sound for calls is what Windows calls the default communications device.",
       "fields": {
-        "tag": { "name": "Tag", "description": "The tag it was sent with." }
+        "use": { "name": "For", "description": "What the device is used for. You can choose more than one." },
+        "device": { "name": "Device", "description": "The name of the device, as in the lists of the PC in Home Assistant." }
+      }
+    },
+    "show_camera": {
+      "name": "Show a camera",
+      "description": "Opens the window of a camera on the PC. The camera has to be in a room that is shared with that PC.",
+      "fields": { "camera": { "name": "Camera", "description": "Which camera." } }
+    },
+    "set_nvidia_picture": {
+      "name": "Set NVIDIA picture",
+      "description": "Sets the picture of a monitor the way NVIDIA Control Panel does. Only what you give changes. On a monitor that is not connected to an NVIDIA card it fails.",
+      "fields": {
+        "monitor": { "name": "Monitor", "description": "The name of the monitor, as in Windowsill under Settings > Picture. Without one: every monitor of the PC." },
+        "brightness": { "name": "NVIDIA brightness", "description": "50 changes nothing." },
+        "contrast": { "name": "NVIDIA contrast", "description": "50 changes nothing." },
+        "gamma": { "name": "NVIDIA gamma", "description": "1 changes nothing." },
+        "vibrance": { "name": "NVIDIA vibrance", "description": "50 changes nothing." }
+      }
+    },
+    "set_windows_picture": {
+      "name": "Set Windows picture",
+      "description": "Sets the picture of a monitor through Windows, with any graphics card. Only what you give changes.",
+      "fields": {
+        "monitor": { "name": "Monitor", "description": "The name of the monitor, as in Windowsill under Settings > Picture. Without one: every monitor of the PC." },
+        "brightness": { "name": "Windows brightness", "description": "50 changes nothing." },
+        "contrast": { "name": "Windows contrast", "description": "50 changes nothing." },
+        "gamma": { "name": "Windows gamma", "description": "1 changes nothing." }
+      }
+    },
+    "set_picture_preset": {
+      "name": "Set picture preset",
+      "description": "Sets the picture of a monitor to a preset that was saved in Windowsill.",
+      "fields": {
+        "monitor": { "name": "Monitor", "description": "The name of the monitor, as in Windowsill under Settings > Picture. Without one: every monitor of the PC." },
+        "way": { "name": "Settings", "description": "Whether it is an NVIDIA or a Windows preset." },
+        "preset": { "name": "Preset", "description": "Its name. Standard is always there: 50% brightness and contrast, 1.00 gamma, and 50% vibrance with NVIDIA." }
+      }
+    },
+    "reset_picture": {
+      "name": "Reset picture",
+      "description": "Sets the picture of a monitor back to what it was before Windowsill changed it.",
+      "fields": {
+        "monitor": { "name": "Monitor", "description": "The name of the monitor, as in Windowsill under Settings > Picture. Without one: every monitor of the PC." }
       }
     }
   },
@@ -213,13 +236,26 @@
       "shut_down": { "name": "Shut down" },
       "restart": { "name": "Restart" },
       "hibernate": { "name": "Hibernate" },
-      "sign_out": { "name": "Sign out" }
+      "sign_out": { "name": "Sign out" },
+      "cancel": { "name": "Cancel countdown" },
+      "play_pause": { "name": "Play or pause" },
+      "next": { "name": "Next" },
+      "previous": { "name": "Previous" },
+      "reset_picture": { "name": "Reset picture" },
+      "wake": { "name": "Wake" }
     },
     "notify": {
       "notify": { "name": "Notifications" }
     },
     "number": {
-      "volume": { "name": "Volume" }
+      "volume": { "name": "Volume" },
+      "nvidia_brightness": { "name": "{monitor} NVIDIA brightness" },
+      "nvidia_contrast": { "name": "{monitor} NVIDIA contrast" },
+      "nvidia_gamma": { "name": "{monitor} NVIDIA gamma" },
+      "nvidia_vibrance": { "name": "{monitor} NVIDIA vibrance" },
+      "windows_brightness": { "name": "{monitor} Windows brightness" },
+      "windows_contrast": { "name": "{monitor} Windows contrast" },
+      "windows_gamma": { "name": "{monitor} Windows gamma" }
     },
     "sensor": {
       "idle": { "name": "Idle time" },
@@ -231,11 +267,22 @@
       "boot": { "name": "Last boot" },
       "disk": { "name": "Free space {drive}" },
       "timers": { "name": "Timers" },
-      "volume": { "name": "Volume" }
+      "volume": { "name": "Volume" },
+      "program": { "name": "Active program" },
+      "media": { "name": "Playing media" },
+      "countdown": { "name": "Countdown" }
     },
     "switch": {
       "monitors": { "name": "Monitors" },
       "muted": { "name": "Mute" }
+    },
+    "select": {
+      "output": { "name": "Sound output" },
+      "output_calls": { "name": "Sound output for calls" },
+      "input": { "name": "Microphone" },
+      "input_calls": { "name": "Microphone for calls" },
+      "nvidia_preset": { "name": "{monitor} NVIDIA preset" },
+      "windows_preset": { "name": "{monitor} Windows preset" }
     }
   }
 }
