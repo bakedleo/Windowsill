@@ -289,12 +289,17 @@ impl App {
         self.auto.follow.forget(id);
     }
 
-    /// It was changed while it was at work: with its new steps, if it still would be.
-    pub(super) fn auto_again(&mut self, r: &Rule) {
-        let so = self.with_now(false, |f, _, now| f.is_so(r, now)) == Some(true);
+    /// It was changed or turned on. One that was at work goes on with its new steps, if it still would be.
+    /// `kept`: how things were before all that.
+    pub(super) fn auto_again(&mut self, r: &Rule, was_at_work: bool, kept: Vec<Kept>) {
+        let so = self.with_now(false, |f, _, now| if was_at_work { f.is_so(r, now) } else { f.at_once(r, now) }) == Some(true);
         if r.on && so {
             self.auto.follow.start(r);
             self.auto_begins(r.clone(), true);
+            if let Some(a) = self.auto.active.iter_mut().find(|a| a.rule.id == r.id && a.over.is_none()).filter(|_| r.end == End::Back) {
+                a.kept = kept;
+                self.save_active();
+            }
         }
     }
 
@@ -373,14 +378,14 @@ impl App {
         }
     }
 
-    /// Steps that belong to none of them.
-    pub(super) fn auto_put_back(&mut self, steps: Vec<Part>) {
-        self.auto_job(&Rule { id: u32::MAX, ..Default::default() }, steps, false, true);
+    /// How the picture was before the sliders moved. `r` waits for it, if there is one.
+    pub(super) fn auto_put_back(&mut self, r: Option<&Rule>, kept: Vec<Kept>) {
+        self.auto_job(r.unwrap_or(&Rule { id: u32::MAX, ..Default::default() }), undo::over(kept, &mut []), false, true);
     }
 
     /// What one has changed so far.
-    pub(super) fn auto_keeps(&self, id: u32) -> Vec<String> {
-        self.auto.active.iter().filter(|a| a.rule.id == id && a.over.is_none()).flat_map(|a| a.kept.iter().map(|k| k.key.clone())).collect()
+    pub(super) fn auto_keeps(&self, id: u32) -> Vec<Kept> {
+        self.auto.active.iter().filter(|a| a.rule.id == id && a.over.is_none()).flat_map(|a| a.kept.clone()).collect()
     }
 
     pub(super) fn auto_try_stop(&mut self) {

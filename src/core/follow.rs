@@ -96,6 +96,13 @@ impl Follow {
         r.when.iter().any(|p| p.lasts() && self.is(p, now, None) == Some(true))
     }
 
+    /// Whether one that was just made or turned on is at work from now on: its program is there already.
+    pub fn at_once(&mut self, r: &Rule, now: &Now) -> bool {
+        // (nothing is followed while there are none)
+        self.view(now);
+        r.when.iter().any(|p| p.kind == "program" && p.lasts() && self.is(p, now, None) == Some(true)) && self.allows(r, now)
+    }
+
     pub fn start(&mut self, r: &Rule) {
         self.follow(r).at_work = true;
     }
@@ -489,5 +496,20 @@ mod tests {
         assert_eq!(pc.wait(&r, 5), [OVER]);
         pc.f.resume(&r[0]);
         assert_eq!(pc.wait(&r, 1), [OVER]);
+    }
+
+    #[test]
+    fn a_new_one_begins_if_its_program_is_there_already() {
+        let mut pc = Pc::new();
+        pc.programs = Some(vec!["Game".into()]);
+        let mut r = Rule { id: 1, on: true, when: vec![p("program", "Game", "running")], ..Default::default() };
+        assert!(pc.look_with(|f, now| f.at_once(&r, now)));
+        r.ifs = vec![p("pc", "", "locked")];
+        assert!(!pc.look_with(|f, now| f.at_once(&r, now)));
+        // the end of another one, or the lock, are things that happen
+        for when in [p("program", "Other", "closes"), p("locked", "", "off")] {
+            let r = Rule { id: 1, on: true, when: vec![when], ..Default::default() };
+            assert!(!pc.look_with(|f, now| f.at_once(&r, now)));
+        }
     }
 }

@@ -288,16 +288,18 @@ impl App {
             AutoAct::On(i, on) => {
                 if let Some(r) = self.settings.rules.get_mut(i) {
                     r.on = on;
-                    let id = r.id;
+                    let (id, r) = (r.id, r.clone());
                     self.auto.results.remove(&id);
                     self.auto_leave(id);
                     self.save();
+                    self.auto_again(&r, false, vec![]);
                 }
             }
             AutoAct::Undo => {
                 if let Some((i, r)) = self.auto.editor.gone.take() {
-                    self.settings.rules.insert(i.min(self.settings.rules.len()), r);
+                    self.settings.rules.insert(i.min(self.settings.rules.len()), r.clone());
                     self.save();
+                    self.auto_again(&r, false, vec![]);
                 }
             }
             AutoAct::Back => {
@@ -376,13 +378,12 @@ impl App {
             r.name = c.next().map(|f| f.to_uppercase().chain(c).take(60).collect()).unwrap_or_default();
         }
         r.name = r.name.trim().to_string();
+        let mut kept = self.auto_keeps(r.id);
         let was_at_work = self.auto_at_work(r.id) && r.id != 0;
         match self.settings.rules.iter().position(|o| o.id == r.id) {
             Some(i) => {
                 // (what is on or off may have been changed in the list only)
                 r.on = self.settings.rules[i].on;
-                let covered = self.auto_keeps(r.id);
-                self.auto.editor.preview.retain(|k| !covered.contains(&k.key));
                 self.auto_leave(r.id);
                 self.settings.rules[i] = r.clone();
             }
@@ -392,10 +393,14 @@ impl App {
         }
         self.auto.results.remove(&r.id);
         self.save();
-        self.close_editor();
-        if was_at_work {
-            self.auto_again(&r);
+        let mut preview = std::mem::take(&mut self.auto.editor.preview);
+        preview.retain(|p| !kept.iter().any(|k| k.key == p.key));
+        if !preview.is_empty() {
+            self.auto_put_back(Some(&r), preview.clone());
+            kept.extend(preview);
         }
+        self.auto_again(&r, was_at_work, kept);
+        self.close_editor();
     }
 
     fn edit_rule(&mut self, a: AutoAct, world: &World) {
@@ -512,7 +517,7 @@ impl App {
         let (Some(way), Some(levels)) = (p.way(), p.levels) else { return };
         undo::keep(&mut self.auto.editor.preview, undo::before(p, self.facts.as_deref(), None));
         let screens = self.facts.as_ref().map(|f| f.screens.as_slice()).unwrap_or_default();
-        for m in screens.iter().filter(|m| p.id.is_empty() || m.id == p.id) {
+        for m in screens.iter().filter(|m| if p.id.is_empty() { way == Way::Windows || m.nvidia.is_some() } else { m.id == p.id }) {
             picture::later(m.id.clone(), way, levels.values(way));
         }
         self.pictured_at = sys::mono_ms();
@@ -527,7 +532,7 @@ impl App {
         let looking = e.draft.is_some() && self.settings_open() && self.settings_win.as_ref().is_some_and(|w| w.get_page() == PAGE_AUTO);
         if !looking {
             let kept = std::mem::take(&mut self.auto.editor.preview);
-            self.auto_put_back(undo::over(kept, &mut []));
+            self.auto_put_back(None, kept);
         }
     }
 
