@@ -1072,10 +1072,11 @@ pub fn update(state: State) {
         }
         if let (View::Assistant(new), old) = (&state.view, &p.state.view) {
             let same = matches!(old, View::Assistant(old) if old.lines == new.lines && old.doing == new.doing);
+            let grown = matches!(old, View::Assistant(old) if old.hearing != new.hearing);
             if !same {
                 p.level = 0;
             }
-            if !same || matches!(old, View::Assistant(old) if old.hearing != new.hearing) {
+            if !same || grown {
                 // (what was said last is in view)
                 p.scroll = i32::MAX / 4;
             }
