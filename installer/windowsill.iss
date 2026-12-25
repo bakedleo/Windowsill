@@ -34,7 +34,7 @@ DefaultGroupName=Windowsill
 OutputDir={#OutDir}
 OutputBaseFilename=windowsill-setup-x64
 SetupIconFile=..\assets\windowsill.ico
-UninstallDisplayIcon={app}\windowsill.exe
+UninstallDisplayIcon={app}\Windowsill.exe
 UninstallDisplayName=Windowsill
 Compression=lzma2/max
 SolidCompression=yes
@@ -51,29 +51,29 @@ Name: "startup"; Description: "Start Windowsill when Windows starts"; GroupDescr
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Options:"; Flags: unchecked
 
 [Files]
-Source: "{#SrcDir}\windowsill.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SrcDir}\Windowsill.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcDir}\THIRD-PARTY.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcDir}\mdi-license.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{userprograms}\Windowsill"; Filename: "{app}\windowsill.exe"; Comment: "Rooms from Home Assistant"
-Name: "{userdesktop}\Windowsill"; Filename: "{app}\windowsill.exe"; Tasks: desktopicon
+Name: "{userprograms}\Windowsill"; Filename: "{app}\Windowsill.exe"; Comment: "Rooms from Home Assistant"
+Name: "{userdesktop}\Windowsill"; Filename: "{app}\Windowsill.exe"; Tasks: desktopicon
 
 [Registry]
 ; Same value the app writes from Settings > This PC > Start with Windows.
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Windowsill"; ValueData: """{app}\windowsill.exe"" --autostart"; Tasks: startup; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Windowsill"; ValueData: """{app}\Windowsill.exe"" --autostart"; Tasks: startup; Flags: uninsdeletevalue
 
 ; What the app registers for its Windows notifications (src/app/toast.rs) goes with it.
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Windowsill.App"; Flags: dontcreatekey uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\CLSID\{{7C0E6F0B-53A4-4D0E-9A5E-2F6B1A7D94C3}"; Flags: dontcreatekey uninsdeletekey
 
 [Run]
-Filename: "{app}\windowsill.exe"; Description: "Start Windowsill now"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Windowsill.exe"; Description: "Start Windowsill now"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
-Filename: "{sys}\taskkill.exe"; Parameters: "/IM windowsill.exe /F"; Flags: runhidden; RunOnceId: "StopWindowsill"
+Filename: "{sys}\taskkill.exe"; Parameters: "/IM Windowsill.exe /F"; Flags: runhidden; RunOnceId: "StopWindowsill"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\*.old"

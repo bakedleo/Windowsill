@@ -8,10 +8,11 @@ from homeassistant.components.camera import Camera, CameraEntityFeature
 
 SECONDS = 40
 FPS = 10
+RATE = 16000
 
 
 def make_video(path: Path) -> bytes:
-    """Write a film of a bar that moves, and return its first picture."""
+    """Write a film of a bar that moves, with a sound that comes and goes, and return its first picture."""
     import av  # noqa: PLC0415
     import numpy as np  # noqa: PLC0415
 
@@ -19,6 +20,11 @@ def make_video(path: Path) -> bytes:
     with av.open(str(path), "w", format="mpegts") as film:
         track = film.add_stream("libx264", rate=FPS, options={"g": str(FPS), "preset": "ultrafast"})
         track.width, track.height, track.pix_fmt = 320, 180, "yuv420p"
+        voice = film.add_stream("aac", rate=RATE)
+        voice.layout = "mono"
+        # a tone for the first half of each second
+        times = np.arange(RATE // FPS * SECONDS * FPS) / RATE
+        tone = np.where(times % 1 < 0.5, np.sin(times * 2 * np.pi * 440) * 9000, 0).astype(np.int16)
         for n in range(SECONDS * FPS):
             picture = np.full((180, 320, 3), (40, 90, 160), np.uint8)
             left = n * 4 % 300
@@ -29,7 +35,14 @@ def make_video(path: Path) -> bytes:
                 jpeg.width, jpeg.height, jpeg.pix_fmt, jpeg.time_base = 320, 180, "yuvj420p", Fraction(1)
                 first = b"".join(bytes(p) for p in jpeg.encode(frame.reformat(format="yuvj420p")))
             film.mux(track.encode(frame))
+            step = RATE // FPS
+            sound = av.AudioFrame.from_ndarray(
+                tone[None, n * step : (n + 1) * step], format="s16", layout="mono"
+            )
+            sound.sample_rate, sound.pts = RATE, n * step
+            film.mux(voice.encode(sound))
         film.mux(track.encode(None))
+        film.mux(voice.encode(None))
     return first
 
 

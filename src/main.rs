@@ -30,6 +30,7 @@ mod app {
     pub mod notes;
     pub mod notify;
     pub mod numbers;
+    pub mod out;
     pub mod paint;
     pub mod panel;
     pub mod pc;
@@ -126,6 +127,7 @@ fn main() {
     }
     if !app::sys::is_demo() {
         app::updater::cleanup_old();
+        app::sys::name_the_exe();
         app::shortcuts::update_uninstaller();
         app::sys::sync_installed_version();
     }

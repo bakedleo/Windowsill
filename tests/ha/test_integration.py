@@ -450,8 +450,11 @@ async def test_what_a_camera_sees(s, pc):
         return [v[1] for v in pc.video]
 
     kinds = await watch(1, driveway)
-    assert kinds[0] == 1 and kinds.count(1) == 1 and kinds.count(2) >= 2
+    # (with sound, Home Assistant begins each segment anew: the bitrate in its start is another one)
+    assert kinds[0] == 1 and kinds.count(2) >= 2
     assert pc.video[0][2][4:8] == b"ftyp" and b"avc1" in pc.video[0][2]
+    # (Home Assistant sends the sound along)
+    assert b"mp4a" in pc.video[0][2]
     assert b"moof" in pc.video[1][2][:200]
     if keep := os.environ.get("KEEP_VIDEO"):
         Path(keep).write_bytes(b"".join(struct.pack("<BI", k, len(d)) + d for _, k, d in pc.video))

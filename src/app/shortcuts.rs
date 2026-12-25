@@ -42,7 +42,7 @@ fn run(style: &IconStyle) -> anyhow::Result<usize> {
     if std::fs::read(&ico).ok().as_deref() != Some(&data[..]) {
         std::fs::write(&ico, &data)?;
     }
-    let exe = std::env::current_exe()?;
+    let exe = sys::exe_path()?;
     let mut changed = 0;
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -115,18 +115,27 @@ unsafe fn point_at(lnk: &Path, exe: &Path, ico: &Path, ours: &Path) -> windows::
     let text = |b: &[u16]| String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(b.len())]);
     let mut buf = [0u16; 1024];
     link.GetPath(&mut buf, std::ptr::null_mut(), 0)?;
-    if !same(&text(&buf), exe) {
+    let target = text(&buf);
+    if !same(&target, exe) {
         return Ok(false);
     }
+    // (one from before the file had a capital)
+    let renamed = Path::new(&target) != exe;
     let mut buf = [0u16; 1024];
     let mut index = 0;
     link.GetIconLocation(&mut buf, &mut index)?;
     let now = text(&buf);
     let from_us = now.is_empty() || same(&now, exe) || now.to_lowercase().starts_with(&ours.to_string_lossy().to_lowercase());
-    if !from_us || same(&now, ico) {
+    let other = from_us && !same(&now, ico);
+    if !other && !renamed {
         return Ok(false);
     }
-    link.SetIconLocation(PCWSTR(HSTRING::from(ico).as_ptr()), 0)?;
+    if renamed {
+        link.SetPath(PCWSTR(HSTRING::from(exe).as_ptr()))?;
+    }
+    if other {
+        link.SetIconLocation(PCWSTR(HSTRING::from(ico).as_ptr()), 0)?;
+    }
     file.Save(PCWSTR(path.as_ptr()), true)?;
     Ok(true)
 }

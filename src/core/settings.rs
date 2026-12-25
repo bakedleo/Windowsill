@@ -51,6 +51,8 @@ pub struct Settings {
     /// What happens when the PC is locked, and the like.
     pub autos: Autos,
     pub door: Door,
+    /// How loud a camera is, 0 to 100. Missing: 100.
+    pub volumes: BTreeMap<String, u32>,
 }
 
 /// Live video when somebody is at the door. All three are devices; empty: not chosen.

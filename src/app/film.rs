@@ -1,13 +1,16 @@
 //! Shows what a camera sees: a thread of its own that has the video decoded and keeps its time.
 
-use crate::app::decoder::{Decoder, Nv12};
+use crate::app::decoder::{Decoder, Ear, Nv12};
+use crate::app::out::Out;
 use crate::app::pictures::{self, Art, Look, Seen};
 use crate::app::ui_queue::{post, Cmd};
 use std::collections::VecDeque;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use windowsill::core::film::{self, Film, Shot};
+use windowsill::core::film::{self, Film, Shot, Tone};
+use windowsill::core::wav::Format;
 
 /// Kinds of what comes from Home Assistant (custom_components/windowsill/video.py).
 const INIT: u8 = 1;
@@ -21,6 +24,14 @@ const AHEAD: f64 = 2500.0;
 /// And with more than this waiting, it jumps.
 const MOST: usize = 60_000_000;
 
+/// Sound is handed to Windows so long before it is due.
+const EARLY: Duration = Duration::from_millis(250);
+/// Sound that is off by more than this many milliseconds is put right.
+const OFF: f64 = 120.0;
+/// With sound, so long is watched whether there is more in hand than needed, and so much of it is kept.
+const WATCH: Duration = Duration::from_secs(6);
+const KEEP: f64 = 500.0;
+
 /// A camera that is being looked at. Dropping it ends the thread.
 pub struct Player {
     tx: Sender<(u8, Vec<u8>)>,
@@ -30,7 +41,7 @@ impl Player {
     /// What it sees goes to `art`.
     pub fn new(seq: u32, art: Arc<Art>) -> Player {
         let (tx, rx) = channel();
-        std::thread::spawn(move || Thread { seq, art, film: None, decoder: None, waiting: VecDeque::new(), begin: Instant::now(), drawn: None }.run(rx));
+        std::thread::spawn(move || Thread::new(seq, art).run(rx));
         Player { tx }
     }
 
@@ -48,12 +59,44 @@ struct Thread {
     /// When the video would have been at its time 0.
     begin: Instant,
     drawn: Option<Instant>,
+    /// The least that was in hand since then, in milliseconds.
+    spare: (f64, Instant),
+    tone: Option<Tone>,
+    ear: Option<Ear>,
+    /// Sound that is not due yet.
+    moments: VecDeque<Shot>,
+    out: Option<Out>,
+    /// Playing did not work: not to be tried again before this.
+    mute: Option<Instant>,
 }
 
 impl Thread {
+    fn new(seq: u32, art: Arc<Art>) -> Thread {
+        let now = Instant::now();
+        Thread {
+            seq,
+            art,
+            film: None,
+            decoder: None,
+            waiting: VecDeque::new(),
+            begin: now,
+            drawn: None,
+            spare: (f64::MAX, now),
+            tone: None,
+            ear: None,
+            moments: VecDeque::new(),
+            out: None,
+            mute: None,
+        }
+    }
+
     fn run(mut self, rx: Receiver<(u8, Vec<u8>)>) {
         loop {
-            let wait = self.waiting.front().map_or(Duration::from_secs(3600), |s| self.due(s).saturating_duration_since(Instant::now()));
+            self.hear();
+            let picture = self.waiting.front().map(|s| self.due(s));
+            let sound = self.moments.front().map(|s| self.due(s).checked_sub(EARLY).unwrap_or(self.begin));
+            let next = picture.into_iter().chain(sound).min();
+            let wait = next.map_or(Duration::from_secs(3600), |t| t.saturating_duration_since(Instant::now()));
             match rx.recv_timeout(wait) {
                 Ok((kind, data)) => {
                     if !self.came(kind, data) {
@@ -61,8 +104,9 @@ impl Thread {
                         return;
                     }
                 }
+                // (it may have been the sound that was due)
                 Err(RecvTimeoutError::Timeout) => {
-                    if !self.step() {
+                    if self.waiting.front().is_some_and(|s| self.due(s) <= Instant::now()) && !self.step() {
                         post(Cmd::NoVideo(self.seq));
                         return;
                     }
@@ -80,8 +124,17 @@ impl Thread {
     fn came(&mut self, kind: u8, data: Vec<u8>) -> bool {
         match kind {
             INIT => {
+                let (film, tone) = (film::open(&data), film::tone(&data));
+                // (with sound, Home Assistant begins every few seconds anew, and nothing is different)
+                if film.is_some() && film == self.film && tone == self.tone {
+                    return true;
+                }
                 self.waiting.clear();
-                self.film = film::open(&data);
+                self.moments.clear();
+                (self.film, self.out) = (film, None);
+                self.ear = tone.as_ref().and_then(|t| Ear::new(t).map_err(|e| log::info!("no decoder for the sound: {e}")).ok());
+                self.tone = tone;
+                self.art.sound.there.store(self.ear.is_some(), Ordering::Relaxed);
                 self.decoder = self.film.as_ref().and_then(|f| Decoder::new(f).map_err(|e| log::info!("no decoder for {:?}: {e}", f.codec)).ok());
                 self.decoder.is_some()
             }
@@ -96,6 +149,9 @@ impl Thread {
                     }
                 }
                 self.waiting.extend(shots);
+                if let (Some(tone), true) = (&self.tone, self.ear.is_some()) {
+                    self.moments.extend(tone.moments(&data));
+                }
                 if self.waiting.iter().map(|s| s.data.len()).sum::<usize>() > MOST {
                     if let Some(i) = self.waiting.iter().rposition(|s| s.whole) {
                         self.waiting.drain(..i);
@@ -147,17 +203,105 @@ impl Thread {
             self.show(p, seen);
             self.drawn = Some(now);
         }
-        if let (Some(a), Some(b)) = (self.waiting.front(), self.waiting.back()) {
-            if b.at - a.at > AHEAD {
-                self.begin = self.begin.checked_sub(Duration::from_secs_f64(((a.at - shot.at) / 1000.0 * 0.25).clamp(0.0, 1.0))).unwrap_or(self.begin);
+        let hand = self.waiting.back().map_or(0.0, |b| b.at - shot.at);
+        let sooner = |from: Instant, ms: f64| from.checked_sub(Duration::from_secs_f64(ms.max(0.0) / 1000.0)).unwrap_or(from);
+        if self.out.is_none() {
+            if hand > AHEAD {
+                let step = self.waiting.front().map_or(0.0, |a| a.at - shot.at);
+                self.begin = sooner(self.begin, (step * 0.25).min(1000.0));
+            }
+            self.spare = (f64::MAX, now);
+        } else {
+            // (sound that goes faster is odd to listen to: rather one jump, and only when it helps for good)
+            self.spare.0 = self.spare.0.min(hand);
+            if now > self.spare.1 + WATCH {
+                if self.spare.0 > KEEP + 1000.0 {
+                    self.begin = sooner(self.begin, self.spare.0 - KEEP);
+                }
+                self.spare = (f64::MAX, now);
             }
         }
         true
     }
 
+    /// Hands on the sound that is due soon.
+    fn hear(&mut self) {
+        let now = Instant::now();
+        let on = self.art.sound.on.load(Ordering::Relaxed) && self.mute.is_none_or(|t| now >= t);
+        if !on {
+            self.out = None;
+        }
+        while let Some(m) = self.moments.front() {
+            let due = self.due(m);
+            if due > now + EARLY {
+                break;
+            }
+            let Some(m) = self.moments.pop_front() else { break };
+            // how long until it should be heard
+            let left = due.saturating_duration_since(now).as_secs_f64() * 1000.0 - now.saturating_duration_since(due).as_secs_f64() * 1000.0;
+            if !on || left < -OFF {
+                continue;
+            }
+            let Some(ear) = &mut self.ear else { continue };
+            let mut sound = match ear.decode(&m) {
+                Ok(s) => s,
+                Err(e) => {
+                    log::debug!("a moment of sound cannot be decoded: {e}");
+                    continue;
+                }
+            };
+            let format = ear.format;
+            if sound.is_empty() {
+                continue;
+            }
+            louder(&mut sound, self.art.sound.volume.load(Ordering::Relaxed));
+            if self.out.as_ref().is_none_or(|o| o.format != format) {
+                let again = self.mute.is_some();
+                self.out = Out::open(format).map_err(|e| (!again).then(|| log::info!("the sound of a camera cannot be played: {e}"))).ok();
+            }
+            let played = self.out.as_mut().is_some_and(|o| {
+                let Some(gap) = gap(left, o.ahead()) else {
+                    return true;
+                };
+                (gap == 0.0 || o.put(silence(format, gap))) && o.put(sound)
+            });
+            if !played {
+                (self.out, self.mute) = (None, Some(now + Duration::from_secs(3)));
+                return;
+            }
+        }
+    }
+
     fn show(&self, p: image::RgbaImage, seen: Option<Seen>) {
         self.art.put(p, seen);
         post(Cmd::Frame(self.art.clone()));
+    }
+}
+
+/// What is to be heard in `left` milliseconds, when so much is still to be heard before: how much silence comes
+/// first. None: it is too late for it.
+fn gap(left: f64, ahead: f64) -> Option<f64> {
+    match left - ahead {
+        // (nothing plays: from here on it is on time)
+        d if ahead <= 0.0 => Some(d.max(0.0)),
+        d if d > OFF => Some(d),
+        d if d < -OFF => None,
+        _ => Some(0.0),
+    }
+}
+
+fn silence(f: Format, ms: f64) -> Vec<u8> {
+    vec![0; (ms * f.rate as f64 / 1000.0) as usize * f.frame()]
+}
+
+/// `volume`: 0 to 100, as in Porchlight (whose video player has the ear in mind, too).
+fn louder(sound: &mut [u8], volume: u32) {
+    let k = (volume.min(100) as f32 / 100.0).powi(3);
+    if k < 1.0 {
+        for s in sound.chunks_exact_mut(2) {
+            let v = (i16::from_le_bytes([s[0], s[1]]) as f32 * k) as i16;
+            s.copy_from_slice(&v.to_le_bytes());
+        }
     }
 }
 
@@ -216,14 +360,56 @@ fn sample(p: &Nv12, (px, py, pw, ph): (usize, usize, usize, usize), w: usize, h:
 mod tests {
     use super::*;
 
+    fn recorded() -> Vec<(u8, &'static [u8])> {
+        let mut rest = &include_bytes!("../../tests/data/film.bin")[..];
+        let mut out = vec![];
+        while !rest.is_empty() {
+            let len = u32::from_le_bytes(rest[1..5].try_into().unwrap()) as usize;
+            out.push((rest[0], &rest[5..5 + len]));
+            rest = &rest[5 + len..];
+        }
+        out
+    }
+
+    #[test]
+    fn sound_stays_with_the_picture() {
+        // the first one waits for its time; then they follow each other, also when they are a little off
+        assert_eq!((gap(250.0, 0.0), gap(-30.0, 0.0), gap(250.0, 240.0), gap(200.0, 260.0)), (Some(250.0), Some(0.0), Some(0.0), Some(0.0)));
+        // something was missing, or it fell behind
+        assert_eq!((gap(250.0, 50.0), gap(50.0, 250.0)), (Some(200.0), None));
+        assert_eq!(silence(Format { channels: 2, rate: 48_000 }, 10.0).len(), 1920);
+        let mut s = [1000i16.to_le_bytes(), (-1000i16).to_le_bytes()].concat();
+        louder(&mut s, 50);
+        assert_eq!(s, [125i16.to_le_bytes(), (-125i16).to_le_bytes()].concat());
+    }
+
+    #[test]
+    fn recorded_sound_can_be_heard() {
+        let all = recorded();
+        let tone = film::tone(all[0].1).unwrap();
+        // (a Windows without its media parts has nothing to test)
+        let Ok(mut ear) = Ear::new(&tone) else {
+            return;
+        };
+        let mut heard: Vec<i16> = vec![];
+        let moments: Vec<Shot> = all[1..].iter().flat_map(|p| tone.moments(p.1)).collect();
+        for m in &moments {
+            heard.extend(ear.decode(m).unwrap().chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])));
+        }
+        assert_eq!(ear.format, Format { channels: 1, rate: 16_000 });
+        assert!(heard.len() + 4096 > moments.len() * 1024, "{} of {}", heard.len(), moments.len() * 1024);
+        // a tone for half of each second, and silence for the other half
+        let loud = |from: usize| heard[from..from + 1600].iter().map(|v| v.unsigned_abs() as u32).max().unwrap_or(0);
+        let tenths: Vec<u32> = (0..heard.len() / 1600).map(|i| loud(i * 1600)).collect();
+        let (on, off) = (tenths.iter().filter(|v| **v > 7000).count(), tenths.iter().filter(|v| **v < 300).count());
+        assert!(on * 10 > tenths.len() * 4 && off * 10 > tenths.len() * 3, "{tenths:?}");
+    }
+
     #[test]
     fn a_recorded_video_becomes_pictures() {
-        let all = include_bytes!("../../tests/data/film.bin");
-        let (mut at, mut film, mut decoder, mut pictures, mut parts) = (0, None, None, vec![], vec![]);
-        while at < all.len() {
-            let len = u32::from_le_bytes(all[at + 1..at + 5].try_into().unwrap()) as usize;
-            let data = &all[at + 5..at + 5 + len];
-            if all[at] == INIT {
+        let (mut film, mut decoder, mut pictures, mut parts) = (None, None, vec![], vec![]);
+        for (kind, data) in recorded() {
+            if kind == INIT {
                 film = film::open(data);
                 // (a Windows without its media parts, as some servers are, has nothing to test)
                 let Ok(d) = Decoder::new(film.as_ref().unwrap()) else {
@@ -242,7 +428,6 @@ mod tests {
                         .unwrap();
                 }
             }
-            at += 5 + len;
         }
         assert!(pictures.len() > 40, "{}", pictures.len());
         assert_eq!(pictures[0].dimensions(), (160, 90));

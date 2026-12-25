@@ -104,7 +104,8 @@ BEGIN
       VALUE "FileVersion", "{ver}"
       VALUE "ProductName", "Windowsill"
       VALUE "ProductVersion", "{ver}"
-      VALUE "OriginalFilename", "windowsill.exe"
+      VALUE "InternalName", "Windowsill"
+      VALUE "OriginalFilename", "Windowsill.exe"
       VALUE "LegalCopyright", "MIT licence"
     END
   END

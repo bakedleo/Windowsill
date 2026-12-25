@@ -8,11 +8,13 @@ use crate::app::panel;
 use crate::app::pictures::Art;
 use crate::app::state::{App, Screen};
 use crate::app::ui::s;
-use crate::app::{designer::model, sys};
+use crate::app::{camwin, designer::model, sys};
 use crate::SettingsWindow;
 use slint::Model;
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use windows::Win32::Foundation::HWND;
 use windowsill::core::home::short_name;
 use windowsill::core::notice::Used;
 use windowsill::core::protocol::{self, Action, Device};
@@ -71,6 +73,8 @@ pub struct Cameras {
     open: Vec<String>,
     /// One that is about to get one.
     opening: Option<String>,
+    /// Those whose sound is on. (Each window begins without it, as in Porchlight.)
+    loud: Vec<String>,
     /// How old the pictures in the popup are, as it says now.
     ages: Vec<(String, String)>,
     /// What Settings offers: doorbells, cameras, lights.
@@ -137,6 +141,7 @@ impl App {
         let now = sys::mono_ms();
         let opening = self.cameras.opening.clone();
         self.cameras.open.retain(|id| notes::has(&key(id)) || opening.as_ref() == Some(id));
+        self.cameras.loud.retain(|id| self.cameras.open.contains(id));
         let mut want: Vec<String> = vec![];
         if self.is_online() && !self.locked() {
             let door = notes::has(DOOR).then(|| self.settings.door.camera.clone());
@@ -165,6 +170,55 @@ impl App {
                 None => None,
             };
             self.watch_camera(&id, art);
+        }
+        self.set_sound();
+    }
+
+    fn set_sound(&self) {
+        for w in &self.cameras.watches {
+            w.art.sound.volume.store(self.volume(&w.id), Ordering::Relaxed);
+            w.art.sound.on.store(self.cameras.loud.contains(&w.id), Ordering::Relaxed);
+        }
+    }
+
+    fn volume(&self, id: &str) -> u32 {
+        self.settings.volumes.get(id).copied().unwrap_or(100)
+    }
+
+    /// The camera that this window shows.
+    fn camera_in(&self, h: HWND) -> Option<String> {
+        notes::note(h, |n| n.card.key.strip_prefix("camera:").map(String::from)).flatten()
+    }
+
+    /// Turns the sound of a window on or off.
+    pub(super) fn camera_sound(&mut self, h: HWND) {
+        let Some(id) = self.camera_in(h) else { return };
+        if self.cameras.loud.contains(&id) {
+            self.cameras.loud.retain(|l| *l != id);
+        } else if self.cameras.watches.iter().any(|w| w.id == id && w.live && !w.art.sound.there.load(Ordering::Relaxed)) {
+            return camwin::toast(h, "This camera sends no sound");
+        } else {
+            self.cameras.loud.push(id);
+        }
+        self.set_sound();
+        self.camera_cards();
+    }
+
+    /// Ten percent louder, which also turns it on, or less loud.
+    pub(super) fn camera_volume(&mut self, h: HWND, up: bool) {
+        let Some(id) = self.camera_in(h) else { return };
+        let was = self.volume(&id);
+        let new = if up { (was + 10).min(100) } else { was.saturating_sub(10) };
+        if new == 100 {
+            self.settings.volumes.remove(&id);
+        } else {
+            self.settings.volumes.insert(id.clone(), new);
+        }
+        self.save();
+        self.set_sound();
+        camwin::toast(h, &format!("Volume {new}%"));
+        if up && !self.cameras.loud.contains(&id) {
+            self.camera_sound(h);
         }
     }
 
@@ -315,6 +369,7 @@ impl App {
         c.picture = Some(w.art.clone());
         c.live = Some((w.shape, w.live));
         c.camera = key != DOOR;
+        c.loud = c.camera && self.cameras.loud.iter().any(|l| l == id);
         c.seconds = None;
         c.sound = Sound::None;
         if let Some(l) = self.lamp(id) {

@@ -1424,6 +1424,8 @@ impl App {
             Cmd::Notice(n, art) => self.notice_ready(*n, art),
             Cmd::Frame(art) => self.frame(art),
             Cmd::NoVideo(seq) => self.no_video(seq),
+            Cmd::Camera(h, camwin::Btn::Mute) => self.camera_sound(windows::Win32::Foundation::HWND(h as *mut _)),
+            Cmd::CameraVolume(h, up) => self.camera_volume(windows::Win32::Foundation::HWND(h as *mut _), up),
             Cmd::Camera(h, b) => camwin::press(windows::Win32::Foundation::HWND(h as *mut _), b),
             Cmd::Snapped(h, r) => camwin::snapped(h, r),
             Cmd::Tell(title, text) => self.report(&title, &text, ""),

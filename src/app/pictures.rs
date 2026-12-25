@@ -4,7 +4,7 @@ use base64::Engine;
 use image::imageops::FilterType;
 use image::RgbaImage;
 use std::io::Cursor;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The longer side of what is kept, in pixels: enough for the widest place it is shown in.
@@ -31,8 +31,20 @@ pub struct Seen {
 /// Gets the next picture as large as it comes.
 pub type Snap = Box<dyn FnOnce(RgbaImage) + Send>;
 
+/// What there is to hear with a camera's video, and whether anybody wants to.
+#[derive(Default)]
+pub struct Sound {
+    /// Somebody wants to hear it.
+    pub on: AtomicBool,
+    /// 0 to 100.
+    pub volume: AtomicU32,
+    /// It comes with the video.
+    pub there: AtomicBool,
+}
+
 pub struct Art {
     id: u64,
+    pub sound: Sound,
     now: Mutex<Now>,
 }
 
@@ -63,7 +75,7 @@ impl std::fmt::Debug for Art {
 impl Art {
     pub fn new(whole: RgbaImage) -> Art {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        Art { id: NEXT.fetch_add(1, Ordering::Relaxed), now: Mutex::new(Now { whole: Some(Arc::new(whole)), ..Now::default() }) }
+        Art { id: NEXT.fetch_add(1, Ordering::Relaxed), sound: Sound::default(), now: Mutex::new(Now { whole: Some(Arc::new(whole)), ..Now::default() }) }
     }
 
     /// One that changes: what a camera sees. There is nothing on it yet.

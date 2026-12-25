@@ -123,6 +123,8 @@ pub struct Card {
     pub counts: bool,
     /// It is the window of a camera, and not a notification.
     pub camera: bool,
+    /// Its sound is on.
+    pub loud: bool,
 }
 
 impl Card {
@@ -145,6 +147,7 @@ impl Card {
             live: None,
             counts: false,
             camera: false,
+            loud: false,
         }
     }
 }

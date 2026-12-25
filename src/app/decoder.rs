@@ -6,7 +6,8 @@ use windows::Win32::Foundation::{E_FAIL, E_NOTIMPL};
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_MULTITHREADED};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
-use windowsill::core::film::{Codec, Film, Shot};
+use windowsill::core::film::{Codec, Film, Shot, Tone};
+use windowsill::core::wav::Format;
 
 /// The functions of mfplat.dll that are needed here.
 struct Mf {
@@ -33,6 +34,36 @@ impl Mf {
                 buffer: std::mem::transmute::<unsafe extern "system" fn() -> isize, _>(find(s!("MFCreateMemoryBuffer"))?),
                 list: std::mem::transmute::<unsafe extern "system" fn() -> isize, _>(find(s!("MFTEnumEx"))?),
             })
+        }
+    }
+
+    /// The first program that takes this kind of thing.
+    fn find(&self, category: GUID, kind: GUID, subtype: GUID) -> Result<IMFTransform> {
+        unsafe {
+            let wanted = MFT_REGISTER_TYPE_INFO { guidMajorType: kind, guidSubtype: subtype };
+            let (mut all, mut n) = (std::ptr::null_mut(), 0);
+            let flags = MFT_ENUM_FLAG_SYNCMFT.0 | MFT_ENUM_FLAG_LOCALMFT.0 | MFT_ENUM_FLAG_SORTANDFILTER.0;
+            (self.list)(category, flags, &wanted, std::ptr::null(), &mut all, &mut n).ok()?;
+            let mut found = None;
+            for i in 0..n as usize {
+                // (each is taken out of the list, so that it is released)
+                if let Some(a) = (*all.add(i)).take() {
+                    found = found.or_else(|| a.ActivateObject::<IMFTransform>().ok());
+                }
+            }
+            CoTaskMemFree(Some(all as *const _));
+            found.ok_or(E_NOTIMPL.into())
+        }
+    }
+
+    fn new_type(&self, kind: GUID, subtype: GUID) -> Result<IMFMediaType> {
+        unsafe {
+            let mut t = None;
+            (self.media_type)(&mut t).ok()?;
+            let t = t.ok_or(E_FAIL)?;
+            t.SetGUID(&MF_MT_MAJOR_TYPE, &kind)?;
+            t.SetGUID(&MF_MT_SUBTYPE, &subtype)?;
+            Ok(t)
         }
     }
 
@@ -86,25 +117,9 @@ impl Decoder {
                 Codec::H264 => MFVideoFormat_H264,
                 Codec::H265 => MFVideoFormat_HEVC,
             };
-            let wanted = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: subtype };
-            let (mut all, mut n) = (std::ptr::null_mut(), 0);
-            let flags = MFT_ENUM_FLAG_SYNCMFT.0 | MFT_ENUM_FLAG_LOCALMFT.0 | MFT_ENUM_FLAG_SORTANDFILTER.0;
-            (mf.list)(MFT_CATEGORY_VIDEO_DECODER, flags, &wanted, std::ptr::null(), &mut all, &mut n).ok()?;
-            let mut found = None;
-            for i in 0..n as usize {
-                // (each is taken out of the list, so that it is released)
-                if let Some(a) = (*all.add(i)).take() {
-                    found = found.or_else(|| a.ActivateObject::<IMFTransform>().ok());
-                }
-            }
-            CoTaskMemFree(Some(all as *const _));
             // (H.265 is an extension from the Store)
-            let it = found.ok_or(E_NOTIMPL)?;
-            let mut kind = None;
-            (mf.media_type)(&mut kind).ok()?;
-            let kind = kind.ok_or(E_FAIL)?;
-            kind.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
-            kind.SetGUID(&MF_MT_SUBTYPE, &subtype)?;
+            let it = mf.find(MFT_CATEGORY_VIDEO_DECODER, MFMediaType_Video, subtype)?;
+            let kind = mf.new_type(MFMediaType_Video, subtype)?;
             kind.SetUINT64(&MF_MT_FRAME_SIZE, (film.width as u64) << 32 | film.height as u64)?;
             it.SetInputType(0, &kind, 0)?;
             let mut d = Decoder { mf, it, size: (film.width, film.height), stride: 0, rows: 0, full_range: false, gives: false, need: 0 };
@@ -193,5 +208,90 @@ impl Decoder {
             }
             buffer.Unlock()
         }
+    }
+}
+
+/// Turns AAC into plain sound of 16 bits.
+pub struct Ear {
+    mf: Mf,
+    it: IMFTransform,
+    pub format: Format,
+    need: u32,
+}
+
+impl Ear {
+    pub fn new(tone: &Tone) -> Result<Ear> {
+        let mf = Mf::load()?;
+        unsafe {
+            let it = mf.find(MFT_CATEGORY_AUDIO_DECODER, MFMediaType_Audio, MFAudioFormat_AAC)?;
+            let kind = mf.new_type(MFMediaType_Audio, MFAudioFormat_AAC)?;
+            kind.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, tone.rate)?;
+            kind.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, tone.channels as u32)?;
+            kind.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
+            // (what follows a WAVEFORMATEX in a HEAACWAVEFORMAT: plain AAC, and no profile given)
+            let mut more = vec![0u8, 0, 0xfe, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            more.extend(&tone.config);
+            kind.SetBlob(&MF_MT_USER_DATA, &more)?;
+            it.SetInputType(0, &kind, 0)?;
+            let mut e = Ear { mf, it, format: Format { channels: tone.channels, rate: tone.rate }, need: 0 };
+            e.output()?;
+            e.it.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
+            e.it.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
+            Ok(e)
+        }
+    }
+
+    fn output(&mut self) -> Result<()> {
+        unsafe {
+            for i in 0.. {
+                let kind = self.it.GetOutputAvailableType(0, i)?;
+                let (channels, bits) = (kind.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS)?, kind.GetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE)?);
+                if kind.GetGUID(&MF_MT_SUBTYPE)? != MFAudioFormat_PCM || bits != 16 || channels > 2 {
+                    continue;
+                }
+                self.it.SetOutputType(0, &kind, 0)?;
+                self.format = Format { channels: channels as u16, rate: kind.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)? };
+                self.need = self.it.GetOutputStreamInfo(0)?.cbSize.max(65_536);
+                return Ok(());
+            }
+            Err(E_FAIL.into())
+        }
+    }
+
+    /// What there is to hear of a moment (or of the one before it). Its `format` may change with it.
+    pub fn decode(&mut self, moment: &Shot) -> Result<Vec<u8>> {
+        let mut out = vec![];
+        unsafe {
+            let sample = self.mf.new_sample(Some(&moment.data), moment.data.len() as u32)?;
+            sample.SetSampleTime((moment.at * 10_000.0) as i64)?;
+            self.it.ProcessInput(0, &sample, 0)?;
+            for _ in 0..64 {
+                let own = Some(self.mf.new_sample(None, self.need)?);
+                let mut to = [MFT_OUTPUT_DATA_BUFFER { dwStreamID: 0, pSample: std::mem::ManuallyDrop::new(own), dwStatus: 0, pEvents: std::mem::ManuallyDrop::new(None) }];
+                let mut status = 0;
+                let done = self.it.ProcessOutput(0, &mut to, &mut status);
+                let [to] = to;
+                let sample = std::mem::ManuallyDrop::into_inner(to.pSample);
+                drop(std::mem::ManuallyDrop::into_inner(to.pEvents));
+                match done {
+                    Ok(()) => {
+                        let buffer = sample.ok_or(E_FAIL)?.ConvertToContiguousBuffer()?;
+                        let (mut at, mut len) = (std::ptr::null_mut(), 0);
+                        buffer.Lock(&mut at, None, Some(&mut len))?;
+                        if !at.is_null() {
+                            out.extend_from_slice(std::slice::from_raw_parts(at, len as usize));
+                        }
+                        buffer.Unlock()?;
+                    }
+                    Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => break,
+                    Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE => {
+                        out.clear();
+                        self.output()?;
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        Ok(out)
     }
 }

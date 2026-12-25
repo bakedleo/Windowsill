@@ -44,8 +44,9 @@ $dist = Join-Path $repo "dist"
 $stage = Join-Path $dist "stage"
 if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
 New-Item -ItemType Directory -Force $stage | Out-Null
-Copy-Item target\release\windowsill.exe $stage
-Set-CodeSignature (Join-Path $stage "windowsill.exe")
+# (with the capital: Task Manager shows the name of the file)
+Copy-Item target\release\windowsill.exe (Join-Path $stage "Windowsill.exe")
+Set-CodeSignature (Join-Path $stage "Windowsill.exe")
 Copy-Item README.md, LICENSE, THIRD-PARTY.md, assets\mdi-license.txt $stage
 # The uninstaller program goes into the zip too, so that an in-app update can replace the installed one
 $iscc = Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"

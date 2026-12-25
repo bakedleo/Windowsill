@@ -74,6 +74,39 @@ pub fn exe_dir() -> PathBuf {
     std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf())).unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// What the program file is called, which is also what Windows shows of it here and there (Task Manager). Up to
+/// 0.13.1 it had no capital.
+pub const EXE: &str = "Windowsill.exe";
+
+/// This program, spelled as it should be: it may have been started by its old name.
+pub fn exe_path() -> std::io::Result<PathBuf> {
+    let p = std::env::current_exe()?;
+    Ok(if p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(EXE)) { p.with_file_name(EXE) } else { p })
+}
+
+/// Gives the file and the start with Windows the capital that they lack after an update.
+/// (The shortcuts: `shortcuts::sync`.)
+pub fn name_the_exe() {
+    let Ok(exe) = exe_path() else { return };
+    let there = std::fs::read_dir(exe_dir()).into_iter().flatten().flatten().map(|e| e.file_name()).find(|n| n.eq_ignore_ascii_case(EXE));
+    if there.is_some_and(|n| n != EXE) {
+        match std::fs::rename(&exe, &exe) {
+            Ok(()) => log::info!("the program file is called {EXE} now"),
+            Err(e) => log::warn!("the program file keeps its old name: {e}"),
+        }
+    }
+    let (Some(now), want) = (reg_string(HKEY_CURRENT_USER, RUN_KEY, "Windowsill"), run_command(&exe)) else { return };
+    if now != want && now.eq_ignore_ascii_case(&want) {
+        if let Err(e) = set_autostart(true) {
+            log::warn!("start with Windows: {e:#}");
+        }
+    }
+}
+
+fn run_command(exe: &std::path::Path) -> String {
+    format!("\"{}\" --autostart", exe.display())
+}
+
 // ---------------------------------------------------------------- logging
 
 struct FileLog {
@@ -166,8 +199,7 @@ pub fn set_autostart(on: bool) -> Result<()> {
         let mut key = HKEY::default();
         RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(RUN_KEY), 0, KEY_SET_VALUE, &mut key).ok()?;
         let r = if on {
-            let exe = std::env::current_exe()?;
-            let v = wide(&format!("\"{}\" --autostart", exe.display()));
+            let v = wide(&run_command(&exe_path()?));
             let bytes = std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len() * 2);
             RegSetValueExW(key, &HSTRING::from("Windowsill"), 0, REG_SZ, Some(bytes))
         } else {

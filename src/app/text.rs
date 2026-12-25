@@ -1,5 +1,6 @@
 //! Fonts and text measuring for what is drawn with GDI.
 
+use crate::app::paint::G;
 use crate::app::sys::wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -19,15 +20,41 @@ pub fn font(size: f32, weight: u16, s: f32) -> Font {
     Font { px: (size * 1.33 * s).round().max(6.0) as i32, weight }
 }
 
+/// Fonts for what lies over video: `smooth`, as a video has no colored edges.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Face {
+    Plain,
+    Smooth,
+    /// Windows' own symbols, as Porchlight has them.
+    Symbols,
+}
+
+/// "Segoe Fluent Icons" is part of Windows 11, "Segoe MDL2 Assets" of Windows 10. Both have the same symbols.
+fn symbols() -> &'static str {
+    static FLUENT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    const FONTS: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts";
+    let fluent = || crate::app::sys::reg_string(windows::Win32::System::Registry::HKEY_LOCAL_MACHINE, FONTS, "Segoe Fluent Icons (TrueType)").is_some();
+    if *FLUENT.get_or_init(fluent) {
+        "Segoe Fluent Icons"
+    } else {
+        "Segoe MDL2 Assets"
+    }
+}
+
 pub fn colorref(c: u32) -> COLORREF {
     COLORREF((c & 0xff) << 16 | (c & 0xff00) | (c >> 16 & 0xff))
 }
 
 pub fn handle(f: Font) -> HFONT {
-    thread_local!(static FONTS: RefCell<HashMap<Font, HFONT>> = RefCell::new(HashMap::new()));
+    handle_of(f, Face::Plain)
+}
+
+fn handle_of(f: Font, kind: Face) -> HFONT {
+    thread_local!(static FONTS: RefCell<HashMap<(Font, Face), HFONT>> = RefCell::new(HashMap::new()));
     FONTS.with(|m| {
-        *m.borrow_mut().entry(f).or_insert_with(|| {
-            let face = wide("Segoe UI");
+        *m.borrow_mut().entry((f, kind)).or_insert_with(|| {
+            let face = wide(if kind == Face::Symbols { symbols() } else { "Segoe UI" });
+            let quality = if kind == Face::Plain { CLEARTYPE_QUALITY } else { ANTIALIASED_QUALITY };
             unsafe {
                 CreateFontW(
                     f.px,
@@ -41,7 +68,7 @@ pub fn handle(f: Font) -> HFONT {
                     DEFAULT_CHARSET.0 as u32,
                     OUT_DEFAULT_PRECIS.0 as u32,
                     CLIP_DEFAULT_PRECIS.0 as u32,
-                    CLEARTYPE_QUALITY.0 as u32,
+                    quality.0 as u32,
                     (DEFAULT_PITCH.0 | FF_DONTCARE.0) as u32,
                     PCWSTR(face.as_ptr()),
                 )
@@ -138,6 +165,70 @@ pub fn fitted(text: &str, size: u32) -> Vec<u8> {
     out
 }
 
+/// One line over video, as Porchlight's video player draws it: with smooth edges, and with a soft shadow where it
+/// has no ground of its own.
+pub fn over(g: &G, r: RECT, text: &str, f: Font, color: u32, align: Align, shadow: bool) {
+    draw_over(g, r, text, f, Face::Smooth, color, align, shadow);
+}
+
+/// One of Windows' symbols in the middle of `r`, `px` high.
+pub fn symbol(g: &G, r: RECT, sign: &str, px: i32, color: u32) {
+    draw_over(g, r, sign, Font { px, weight: 400 }, Face::Symbols, color, Align::Center, false);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_over(g: &G, r: RECT, text: &str, f: Font, face: Face, color: u32, align: Align, shadow: bool) {
+    let reach = if shadow { (f.px / 6).max(2) } else { 0 };
+    let (tw, th) = (r.right - r.left, r.bottom - r.top);
+    if text.is_empty() || tw <= 0 || th <= 0 {
+        return;
+    }
+    let (w, h) = (tw + 2 * reach, th + 2 * reach);
+    // (drawn larger and made smaller: Windows bends small letters to whole pixels, a video player does not)
+    const K: i32 = 4;
+    let px = crate::app::gdi::pixels(w * K, h * K, |dc| {
+        crate::app::gdi::fill(dc, RECT { left: 0, top: 0, right: w * K, bottom: h * K }, COLORREF(0));
+        let inner = RECT { left: reach * K, top: reach * K, right: (reach + tw) * K, bottom: (reach + th) * K };
+        draw_with(dc, inner, text, handle_of(Font { px: f.px * K, ..f }, face), 0xffffff, align);
+    });
+    let mut ink = vec![0.0f32; (w * h) as usize];
+    for (i, p) in px.iter().enumerate() {
+        let (x, y) = (i as i32 % (w * K) / K, i as i32 / (w * K) / K);
+        ink[(y * w + x) as usize] += (p >> 8 & 0xff) as f32 / (255 * K * K) as f32;
+    }
+    let dark = if shadow { blurred(&ink, w as usize, h as usize, reach as usize / 2) } else { vec![] };
+    let part = |shift: u32| (color >> shift & 0xff) as f32;
+    let out: Vec<u32> = ink
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            // (the shadow is black: it adds only to how much is covered)
+            let all = a + (1.0 - a) * dark.get(i).map_or(0.0, |d| (d * 1.6).min(1.0) * 0.56);
+            ((all * 255.0).round() as u32) << 24 | ((part(16) * a).round() as u32) << 16 | ((part(8) * a).round() as u32) << 8 | (part(0) * a).round() as u32
+        })
+        .collect();
+    g.image(&out, w, h, r.left - reach, r.top - reach);
+}
+
+/// The average of what is up to `by` away, twice.
+fn blurred(v: &[f32], w: usize, h: usize, by: usize) -> Vec<f32> {
+    let line = |v: &[f32], n: usize, m: usize, step: usize, next: usize| {
+        let mut out = vec![0.0; v.len()];
+        for j in 0..m {
+            for i in 0..n {
+                let (a, b) = (i.saturating_sub(by), (i + by).min(n - 1));
+                out[j * next + i * step] = (a..=b).map(|k| v[j * next + k * step]).sum::<f32>() / (2 * by + 1) as f32;
+            }
+        }
+        out
+    };
+    let mut v = v.to_vec();
+    for _ in 0..2 {
+        v = line(&line(&v, w, h, 1, w), h, w, w, 1);
+    }
+    v
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Align {
     Left,
@@ -151,13 +242,17 @@ pub fn draw(dc: HDC, r: RECT, text: &str, f: Font, color: u32, align: Align) {
     if text.is_empty() {
         return;
     }
+    draw_with(dc, r, text, handle(f), color, align);
+}
+
+fn draw_with(dc: HDC, r: RECT, text: &str, f: HFONT, color: u32, align: Align) {
     let flags = match align {
         Align::Left => DT_LEFT,
         Align::Center => DT_CENTER,
         Align::Right => DT_RIGHT,
     };
     unsafe {
-        let old = SelectObject(dc, handle(f));
+        let old = SelectObject(dc, f);
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, colorref(color));
         let mut w: Vec<u16> = text.encode_utf16().collect();

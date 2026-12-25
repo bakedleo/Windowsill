@@ -36,8 +36,9 @@ The window of a camera works like those of Porchlight and stacks up with them an
 anywhere to take it out of the stack, and next to the stack, or with *Back to stack*, to put it back. Drag an edge to
 resize it, scroll to zoom in and drag to look around, double-click for full screen, right-click for everything else. Its
 buttons show while the mouse moves over it. Keys, after a click on it: S snapshot, F full screen, T always on top,
-+ / - / 0 zoom, Esc, Ctrl+W close. Snapshots go to *Pictures\Windowsill* and to the clipboard. Up to three cameras can
-be live at once; a fourth takes the place of the oldest. There is no sound.
+M sound, Up / Down volume, + / - / 0 zoom, Esc, Ctrl+W close. Snapshots go to *Pictures\Windowsill* and to the clipboard.
+A window opens without sound, and the volume is remembered for each camera. Up to three cameras can be live at once; a
+fourth takes the place of the oldest.
 
 A button of your own runs several commands, one after the other. *New button* under the list of devices makes
 one: each step is a device and what it should do, or a wait of some seconds. Everything shared with the PC
@@ -101,7 +102,7 @@ of the same home. The connection is not in it, nor what Home Assistant may see a
 3. On the Windowsill page in Home Assistant, choose **Add PC**. Enter the code it shows in the app.
 4. Choose **Share a room**: an area, the devices to share from it, and which PCs get it.
 
-To look around first, start `windowsill.exe --demo`: it shows a made-up home, connects to nothing, and leaves your
+To look around first, start `Windowsill.exe --demo`: it shows a made-up home, connects to nothing, and leaves your
 settings and this PC alone.
 
 ## Notifications

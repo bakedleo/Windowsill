@@ -1,6 +1,7 @@
 //! Reads answers and announcements out: with the voice of Home Assistant's assistant, or with the one that is
 //! set in Windows when that does not come.
 
+use crate::app::out::Out;
 use crate::app::sys::wide;
 use crate::app::ui_queue::{post, Cmd};
 use std::collections::VecDeque;
@@ -12,7 +13,7 @@ use windows::Win32::Media::Audio::*;
 use windows::Win32::Media::Speech::{ISpVoice, SpVoice, SPF_ASYNC, SPF_IS_NOT_XML, SPF_PURGEBEFORESPEAK};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
 use windows::Win32::System::Threading::WaitForSingleObject;
-use windowsill::core::wav::{self, Format, Head};
+use windowsill::core::wav::{self, Head};
 
 /// So long the sound from Home Assistant may keep one waiting.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -178,7 +179,7 @@ impl Thread {
             Now::Home(out, given) => {
                 let late = w.over.is_none() && w.heard.elapsed() > PATIENCE;
                 let whole = w.over.is_some() || late;
-                let good = out.feed(&w.data, given, whole);
+                let good = feed(out, &w.data, given, whole);
                 !good || whole && out.is_done()
             }
         };
@@ -244,86 +245,18 @@ fn said(v: &ISpVoice) -> bool {
     unsafe { WaitForSingleObject(v.SpeakCompleteEvent(), 0) != WAIT_TIMEOUT }
 }
 
-/// Sound that is being played. Dropping it stops it.
-struct Out {
-    to: HWAVEOUT,
-    format: Format,
-    /// Windows reads them until it marks them as done: neither may move until then.
-    pieces: VecDeque<(Box<WAVEHDR>, Vec<u8>)>,
-}
-
-const HEADER: u32 = std::mem::size_of::<WAVEHDR>() as u32;
-
-impl Out {
-    fn open(format: Format) -> Result<Out, String> {
-        let frame = format.frame() as u32;
-        let f = WAVEFORMATEX {
-            wFormatTag: WAVE_FORMAT_PCM as u16,
-            nChannels: format.channels,
-            nSamplesPerSec: format.rate,
-            nAvgBytesPerSec: format.rate * frame,
-            nBlockAlign: frame as u16,
-            wBitsPerSample: 16,
-            cbSize: 0,
-        };
-        let mut to = HWAVEOUT::default();
-        match unsafe { waveOutOpen(Some(&mut to), WAVE_MAPPER, &f, 0, 0, CALLBACK_NULL) } {
-            0 => Ok(Out { to, format, pieces: VecDeque::new() }),
-            e => Err(format!("error {e}")),
+/// Hands on what there is of `data` from `given` on. `whole`: nothing more will come. False: it does not work any more.
+fn feed(out: &mut Out, data: &[u8], given: &mut usize, whole: bool) -> bool {
+    let piece = out.format.bytes(PIECE_MS);
+    loop {
+        let n = (data.len() - *given).min(piece);
+        let n = n - n % out.format.frame();
+        if n == 0 || n < piece && !whole {
+            return true;
         }
-    }
-
-    /// Hands on what is there from `given` on. `whole`: nothing more will come. False: it does not work any more.
-    fn feed(&mut self, data: &[u8], given: &mut usize, whole: bool) -> bool {
-        self.tidy();
-        let piece = self.format.bytes(PIECE_MS);
-        loop {
-            let n = (data.len() - *given).min(piece);
-            let n = n - n % self.format.frame();
-            if n == 0 || n < piece && !whole {
-                return true;
-            }
-            let mut sound = data[*given..*given + n].to_vec();
-            let mut head = Box::new(WAVEHDR { lpData: windows::core::PSTR(sound.as_mut_ptr()), dwBufferLength: n as u32, ..Default::default() });
-            unsafe {
-                if waveOutPrepareHeader(self.to, &mut *head, HEADER) != 0 {
-                    return false;
-                }
-                let e = waveOutWrite(self.to, &mut *head, HEADER);
-                if e != 0 {
-                    waveOutUnprepareHeader(self.to, &mut *head, HEADER);
-                    log::warn!("the sound broke off: error {e}");
-                    return false;
-                }
-            }
-            self.pieces.push_back((head, sound));
-            *given += n;
+        if !out.put(data[*given..*given + n].to_vec()) {
+            return false;
         }
-    }
-
-    fn tidy(&mut self) {
-        // (Windows changes it behind our back)
-        while self.pieces.front().is_some_and(|p| unsafe { std::ptr::read_volatile(std::ptr::addr_of!(p.0.dwFlags)) } & WHDR_DONE != 0) {
-            if let Some((mut head, _sound)) = self.pieces.pop_front() {
-                unsafe { waveOutUnprepareHeader(self.to, &mut *head, HEADER) };
-            }
-        }
-    }
-
-    fn is_done(&mut self) -> bool {
-        self.tidy();
-        self.pieces.is_empty()
-    }
-}
-
-impl Drop for Out {
-    fn drop(&mut self) {
-        unsafe {
-            waveOutReset(self.to);
-            for (head, _) in &mut self.pieces {
-                waveOutUnprepareHeader(self.to, &mut **head, HEADER);
-            }
-            waveOutClose(self.to);
-        }
+        *given += n;
     }
 }

@@ -2,7 +2,7 @@
 //! swap the files when the app is idle and restart. The old process waits for the new one to
 //! report a good start and puts the old files back if it does not.
 
-use crate::app::sys::{data_dir, exe_dir, wide};
+use crate::app::sys::{self, data_dir, exe_dir, wide};
 use crate::app::ui_queue::{post, Cmd};
 use anyhow::{anyhow, bail, Context, Result};
 use semver::Version;
@@ -107,8 +107,8 @@ async fn check_inner(pre: bool, bad: &[String], download: bool) -> Result<Update
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;
     extract(&zip, &dir)?;
-    if !dir.join("windowsill.exe").exists() {
-        bail!("the update has no windowsill.exe");
+    if !dir.join(sys::EXE).exists() {
+        bail!("the update has no Windowsill.exe");
     }
     std::fs::write(dir.join("verified"), &vs)?;
     log::info!("update {vs} staged in {}", dir.display());
@@ -229,7 +229,7 @@ pub fn install(version: &str, extra_args: &[String]) -> Result<bool> {
     let ev_name = wide(&format!("Local\\WindowsillUpdateOK-{pid}"));
     let ok = unsafe {
         let ev = CreateEventW(None, true, false, PCWSTR(ev_name.as_ptr()))?;
-        let mut cmd = std::process::Command::new(target.join("windowsill.exe"));
+        let mut cmd = std::process::Command::new(target.join(sys::EXE));
         cmd.arg("--after-update").arg(pid.to_string());
         cmd.args(extra_args);
         let child = cmd.spawn();

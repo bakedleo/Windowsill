@@ -38,6 +38,8 @@ pub enum Cmd {
     NoVideo(u32),
     /// Something was pressed on the window of a camera.
     Camera(isize, crate::app::camwin::Btn),
+    /// Its sound is to be louder, or not as loud.
+    CameraVolume(isize, bool),
     /// A snapshot of it was written, and is to be copied.
     Snapped(isize, Result<crate::app::camwin::Copied, String>),
     /// From another thread: title and text for a notification.

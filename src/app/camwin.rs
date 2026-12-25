@@ -6,7 +6,7 @@ use crate::app::notes::{self, Do, Note};
 use crate::app::paint::G;
 use crate::app::pictures::{Art, Seen};
 use crate::app::sys::{self, mono_ms, wide};
-use crate::app::text::{self, font, measure, Align};
+use crate::app::text::{self, measure, Align, Font};
 use crate::app::tray::{self, MenuItem};
 use crate::app::ui_queue::{post, push, Cmd};
 use crate::app::{slotmark, theme};
@@ -19,7 +19,6 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture, VK_CONTROL};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windowsill::core::appearance::mix;
 use windowsill::core::camwin::{fit_by_priority, keep_aspect, snap, Edge, Zoom};
 use windowsill::core::place::Rect;
 
@@ -34,6 +33,19 @@ const SNAP_MS: u64 = 4000;
 const TOAST_MS: u64 = 2500;
 const HOVER_TIMER: usize = 2;
 const CLASS: &str = "WindowsillCamera";
+/// Windows' symbols, the ones that Porchlight has on its buttons.
+mod sign {
+    pub const CLOSE: &str = "\u{E8BB}";
+    pub const PIN: &str = "\u{E718}";
+    pub const SOUND: &str = "\u{E767}";
+    pub const MUTE: &str = "\u{E74F}";
+    pub const CAMERA: &str = "\u{E722}";
+    pub const FULL: &str = "\u{E740}";
+    pub const WINDOW: &str = "\u{E73F}";
+    pub const BACK: &str = "\u{E90E}";
+    /// (it has none for a light)
+    pub const LAMP: &str = "\u{EA80}";
+}
 const RED: u32 = 0xdc2626;
 const WHITE: u32 = 0xffffff;
 
@@ -43,6 +55,8 @@ pub enum Btn {
     Back,
     Unzoom,
     Snapshot,
+    /// (`App::camera_sound`)
+    Mute,
     Lamp,
     OnTop,
     Full,
@@ -159,8 +173,13 @@ fn chrome() -> Chrome {
     if p.dark {
         Chrome { face: (p.bg, 0.55), hot: (p.hover, 0.9), pressed: p.line, ink: WHITE, accent: (p.accent, p.on_accent) }
     } else {
-        Chrome { face: (p.card, 0.88), hot: (p.hover, 1.0), pressed: mix(p.hover, p.text, 0.1), ink: p.text, accent: (p.accent, p.on_accent) }
+        Chrome { face: (p.card, 0.88), hot: (p.hover, 1.0), pressed: p.pressed, ink: p.text, accent: (p.accent, p.on_accent) }
     }
+}
+
+/// Of this height, as Porchlight counts it: with the room above and below the letters.
+fn letters(px: f32, weight: u16) -> Font {
+    Font { px: px.round().max(6.0) as i32, weight }
 }
 
 fn alpha(v: f32) -> u8 {
@@ -173,7 +192,7 @@ fn paint(n: &mut Note, dc: HDC, w: i32, h: i32) {
     let shape = shape(n) as f64;
     let live = n.card.live.is_some_and(|l| l.1);
     let lamp = !n.card.buttons.is_empty();
-    let (icon, title, out) = (n.card.icon.clone(), n.card.title.clone(), n.out);
+    let (lit, loud, title, out) = (n.card.icon == "lightbulb-on", n.card.loud, n.card.title.clone(), n.out);
     let waits = if n.card.text.is_empty() { "Waiting for the picture".to_string() } else { n.card.text.clone() };
     let art = n.card.picture.clone();
     let Some(v) = &mut n.cam else { return };
@@ -187,7 +206,7 @@ fn paint(n: &mut Note, dc: HDC, w: i32, h: i32) {
     let zoomed = v.zoom.is_zoomed();
     v.hits.clear();
     let rect = |l: i32, t: i32, r: i32, b: i32| RECT { left: l, top: t, right: r, bottom: b };
-    let button = |v: &mut View, b: Btn, x: i32, y: i32, icon: &str, on: bool| {
+    let button = |v: &mut View, b: Btn, x: i32, y: i32, sign: &str, on: bool| {
         let ((face, a), ink) = match () {
             _ if on => ((c.accent.0, if v.hot == Some(b) { 1.0 } else { 0.92 }), c.accent.1),
             _ if v.pressed == Some(b) => ((c.pressed, 1.0), c.ink),
@@ -196,40 +215,38 @@ fn paint(n: &mut Note, dc: HDC, w: i32, h: i32) {
         };
         g.round_rect(x, y, side, side, side as f32 / 2.0, face, alpha(a));
         let r = rect(x, y, x + side, y + side);
-        if icon.is_empty() {
-            text::draw(dc, r, "1\u{00D7}", font(15.0, 700, s), ink, Align::Center);
+        if b == Btn::Unzoom {
+            text::over(&g, r, sign, letters(side as f32 * 0.44, 700), ink, Align::Center, false);
         } else {
-            let size = (side as f32 * 0.56) as i32;
-            let dots = windowsill::core::glyph::premultiplied(icon, size as u32, 1.0, ink);
-            g.image(&dots, size, size, x + (side - size) / 2, y + (side - size) / 2);
+            text::symbol(&g, r, sign, (side as f32 * 0.5).round() as i32, ink);
         }
         v.hits.push((b, r));
     };
     if v.controls {
         g.shade(0, 0, w, px(78.0), 0.6, 0.0);
         g.shade(0, h - px(96.0), w, px(96.0), 0.0, 0.7);
-        button(v, Btn::Close, w - pad - side, pad, "close", false);
+        button(v, Btn::Close, w - pad - side, pad, sign::CLOSE, false);
     }
     if v.controls || zoomed {
-        let f = font(16.0, 600, s);
+        let f = letters(16.0 * s, 600);
         let end = if v.controls { w - pad - side - gap } else { w - pad };
         let x = pad + px(if v.controls { 4.0 } else { 10.0 });
-        let small = font(12.0, 600, s);
+        let small = letters(12.0 * s, 600);
         let chip = zoomed.then(|| format!("{:.1}\u{00D7}", v.zoom.z));
-        let cw = chip.as_ref().map_or(0, |t| measure(t, small) + px(16.0));
-        let tw = (measure(&title, f) + 2).min((end - x - if cw > 0 { cw + px(18.0) } else { 0 }).max(0));
+        let cw = chip.as_ref().map_or(0, |t| measure(t, small) + (12.0 * s * 1.3) as i32);
+        let tw = (measure(&title, f) + 2).min((end - x - if cw > 0 { cw + px(12.0) } else { 0 }).max(0));
         // (on the dark shade it is white, and on a ground of its own as the buttons are)
         let ink = if v.controls { WHITE } else { c.ink };
         if !v.controls {
-            let all = tw + px(20.0) + if cw > 0 { cw + px(10.0) } else { 0 };
+            let all = tw + px(20.0) + if cw > 0 { cw + px(12.0) } else { 0 };
             g.round_rect(pad, pad + px(3.0), all, side - px(6.0), side as f32, c.face.0, alpha(0.8));
         }
-        text::draw(dc, rect(x, pad, x + tw, pad + side), &title, f, ink, Align::Left);
+        text::over(&g, rect(x, pad, x + tw, pad + side), &title, f, ink, Align::Left, v.controls);
         if let Some(t) = chip {
-            let (cx, ch) = (x + tw + px(10.0), px(19.0));
+            let (cx, ch) = (x + tw + px(12.0), (12.0 * s * 1.55).round() as i32);
             let r = rect(cx, pad + (side - ch) / 2, cx + cw, pad + (side - ch) / 2 + ch);
             g.round_rect(r.left, r.top, cw, ch, ch as f32, ink, alpha(0.25));
-            text::draw(dc, r, &t, small, ink, Align::Center);
+            text::over(&g, r, &t, small, ink, Align::Center, false);
         }
     }
     if v.controls {
@@ -237,17 +254,19 @@ fn paint(n: &mut Note, dc: HDC, w: i32, h: i32) {
         // (the higher the number, the longer it stays when there is little room)
         let mut all: Vec<(Btn, &str, bool, u8)> = vec![];
         if out && !v.full {
-            all.push((Btn::Back, "tray-arrow-down", false, 4));
+            all.push((Btn::Back, sign::BACK, false, 4));
         }
         if zoomed {
-            all.push((Btn::Unzoom, "", false, 7));
+            all.push((Btn::Unzoom, "1\u{00D7}", false, 7));
         }
-        all.push((Btn::Snapshot, "camera", false, 4));
+        all.push((Btn::Snapshot, sign::CAMERA, false, 4));
+        all.push((Btn::Mute, if loud { sign::SOUND } else { sign::MUTE }, false, 5));
+        // (where Porchlight has the quality)
         if lamp {
-            all.push((Btn::Lamp, &icon, icon == "lightbulb-on", 5));
+            all.push((Btn::Lamp, sign::LAMP, lit, 3));
         }
-        all.push((Btn::OnTop, "pin", v.on_top, 6));
-        all.push((Btn::Full, if v.full { "fullscreen-exit" } else { "fullscreen" }, false, 2));
+        all.push((Btn::OnTop, sign::PIN, v.on_top, 6));
+        all.push((Btn::Full, if v.full { sign::WINDOW } else { sign::FULL }, false, 2));
         let keep = fit_by_priority(&all.iter().map(|b| (side, b.3)).collect::<Vec<_>>(), gap, w - 2 * pad - px(70.0));
         let mut x = w - pad - keep.len() as i32 * (side + gap) + gap;
         let first = x;
@@ -258,22 +277,30 @@ fn paint(n: &mut Note, dc: HDC, w: i32, h: i32) {
         if live {
             let d = px(8.0) as f32 / 2.0;
             g.circle((pad + px(4.0)) as f32 + d, (y + side / 2) as f32, d, RED);
-            text::draw(dc, rect(pad + px(18.0), y, first - gap, y + side), "Live", font(13.0, 600, s), WHITE, Align::Left);
+            text::over(&g, rect(pad + px(18.0), y, first - gap, y + side), "Live", letters(13.0 * s, 600), WHITE, Align::Left, true);
         }
     }
-    let toast = v.toast.as_ref().map(|t| t.0.clone());
-    if let Some(t) = toast.or((!live).then_some(waits)) {
-        let f = font(14.0, 400, s);
-        let lines = text::wrap(&t, f, (w - px(60.0)).max(px(80.0)), 4);
+    if !live {
+        let f = letters((15.0 * s).max(11.0), 400);
+        let lines = text::wrap(&waits, f, (w - px(48.0)).max(px(80.0)), 4);
         let tw = lines.iter().map(|l| measure(l, f)).max().unwrap_or(0) + 2;
-        let lh = px(20.0);
-        let (bw, bh) = (tw + px(28.0), lh * lines.len() as i32 + px(16.0));
-        let (x, y) = ((w - bw) / 2, (h - bh) / 2);
-        g.round_rect(x, y, bw, bh, 10.0 * s, c.face.0, alpha(0.85));
+        let lh = (f.px as f32 * 1.15) as i32;
+        let th = lh * lines.len() as i32;
+        let side = px(14.0);
+        let (x, y) = (w / 2 - tw / 2 - side, h / 2 - th / 2 - side * 2 / 3);
+        g.round_rect(x, y, tw + 2 * side, th + side * 4 / 3, px(10.0) as f32, c.face.0, alpha(0.85));
         for (i, l) in lines.iter().enumerate() {
-            let top = y + px(8.0) + i as i32 * lh;
-            text::draw(dc, rect(x, top, x + bw, top + lh), l, f, c.ink, Align::Center);
+            let top = h / 2 - th / 2 + i as i32 * lh;
+            text::over(&g, rect(x, top, x + tw + 2 * side, top + lh), l, f, c.ink, Align::Center, false);
         }
+    }
+    if let Some((t, _)) = &v.toast {
+        let f = letters(13.5 * s, 600);
+        let (tw, th) = ((measure(t, f) + px(28.0)).min(w - px(8.0)), px(32.0));
+        let y = h - pad - th - if v.controls { side + gap } else { 0 };
+        let r = rect(w / 2 - tw / 2, y, w / 2 - tw / 2 + tw, y + th);
+        g.round_rect(r.left, y, tw, th, th as f32, c.face.0, alpha(0.9));
+        text::over(&g, r, t, f, c.ink, Align::Center, false);
     }
 }
 
@@ -352,7 +379,7 @@ fn zoom_by(h: HWND, k: f64, at: Option<(i32, i32)>) {
     again(h);
 }
 
-fn toast(h: HWND, text: &str) {
+pub fn toast(h: HWND, text: &str) {
     view(h, |v| v.toast = Some((text.into(), mono_ms() + TOAST_MS)));
 }
 
@@ -362,6 +389,7 @@ pub fn press(h: HWND, b: Btn) {
         Btn::Close => notes::say(h, Do::Close),
         Btn::Back => notes::say(h, Do::Back),
         Btn::Lamp => notes::say(h, Do::Button(0)),
+        Btn::Mute => push(Cmd::Camera(h.0 as isize, b)),
         Btn::Unzoom => drop(view(h, |v| v.zoom = Zoom::default())),
         Btn::Full => full(h),
         Btn::Snapshot => snapshot(h),
@@ -521,8 +549,14 @@ fn copy(h: HWND, c: &Copied) -> Result<()> {
 fn menu(h: HWND) {
     let Some(Some(items)) = notes::note(h, |n| {
         let lamp = n.card.buttons.first().map(|b| b.0.clone());
+        let loud = n.card.loud;
         let v = n.cam.as_ref()?;
-        let mut all = vec![(Btn::Snapshot, "Take snapshot\tS".to_string(), false), (Btn::Full, "Full screen\tF".into(), v.full), (Btn::OnTop, "Always on top\tT".into(), v.on_top)];
+        let mut all = vec![
+            (Btn::Snapshot, "Take snapshot\tS".to_string(), false),
+            (Btn::Full, "Full screen\tF".into(), v.full),
+            (Btn::Mute, "Sound\tM".into(), loud),
+            (Btn::OnTop, "Always on top\tT".into(), v.on_top),
+        ];
         if let Some(l) = lamp {
             all.push((Btn::Lamp, l, false));
         }
@@ -734,6 +768,8 @@ unsafe extern "system" fn proc_(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 0x46 if !ctrl => full(h),
                 0x53 if !ctrl => snapshot(h),
                 0x43 if ctrl => snapshot(h),
+                0x4D if !ctrl => press(h, Btn::Mute),
+                0x26 | 0x28 => push(Cmd::CameraVolume(h.0 as isize, wp.0 == 0x26)),
                 0x54 | 0x50 if !ctrl => press(h, Btn::OnTop),
                 0x30 | 0x60 => press(h, Btn::Unzoom),
                 0xBB | 0x6B => zoom_by(h, 1.25, None),
