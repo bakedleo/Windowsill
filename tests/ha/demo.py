@@ -12,8 +12,17 @@ import shutil
 import sys
 import tempfile
 
-from home import HERE, REPO, Home, add_test_player
+from home import CLIENT, HERE, REPO, Home, add_test_player
 
+# Its web page lets anybody in who comes through Docker's own gateway: there is nothing in it
+OPEN = """
+homeassistant:
+  auth_providers:
+    - type: trusted_networks
+      trusted_networks: [172.17.0.1/32]
+      allow_bypass_login: true
+    - type: homeassistant
+"""
 HOUSE = [
     *("fan.ceiling_fan", "climate.thermostat", "climate.hallway", "media_player.hi_fi", "media_player.radio"),
     *("cover.curtain", "lock.front_door", "input_select.mood", "input_number.dimness"),
@@ -58,9 +67,12 @@ async def main(folder: Path) -> None:
     shutil.copytree(REPO / "custom_components", folder / "custom_components")
     add_test_player(folder / "custom_components")
     (folder / "configuration.yaml").write_text(
-        config.replace("server_host: 127.0.0.1", "server_host: 0.0.0.0")
+        config.replace("server_host: 127.0.0.1", "server_host: 0.0.0.0") + OPEN
     )
     await home.start()
+    for step in ("core_config", "analytics"):
+        await home.post("/api/onboarding/" + step)
+    await home.post("/api/onboarding/integration", {"client_id": CLIENT, "redirect_uri": CLIENT})
     # (Home Assistant undoes an HTTP setup nobody confirms, and stops, after five minutes)
     await home.ws(type="http/config/promote")
     office = await home.ws(type="config/area_registry/create", name="Office", icon="mdi:desk")

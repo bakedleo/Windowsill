@@ -68,6 +68,12 @@ class WindowsillTimersCard extends HTMLElement {
     this._show();
   }
 
+  /* While the dashboard is being edited, it can be seen and moved. */
+  set preview(on) {
+    this._preview = on;
+    if (this._timers) this._show();
+  }
+
   connectedCallback() {
     this._clock ??= setInterval(() => this._timers?.length && this._show(), 1000);
     if (this._timers) this._show();
@@ -97,12 +103,12 @@ class WindowsillTimersCard extends HTMLElement {
       if (this._card.children[i] !== row.all) this._card.insertBefore(row.all, this._card.children[i] ?? null);
       row.all.classList.toggle("paused", t.paused);
       row.icon.setAttribute("icon", t.paused ? "mdi:timer-pause-outline" : "mdi:timer-outline");
-      row.name.textContent = t.name || `Timer for ${length(t.total)}`;
+      row.name.textContent = t.name.charAt(0).toUpperCase() + t.name.slice(1) || `Timer for ${length(t.total)}`;
       row.where.textContent = t.paused ? `${t.where}, paused` : t.where;
       row.left.textContent = clock(t.left);
       row.bar.style.width = `${Math.min(100, (100 * t.left) / Math.max(1, t.total))}%`;
     });
-    const hide = !timers.length && !this._editing();
+    const hide = !timers.length && !this._preview;
     if (!timers.length && !hide) this._card.textContent = "Timers of your PCs show up here while they run.";
     else if (this._card.firstChild?.nodeType === Node.TEXT_NODE) this._card.firstChild.remove();
     if (hide !== this.hidden) {
@@ -110,11 +116,6 @@ class WindowsillTimersCard extends HTMLElement {
       this.style.display = hide ? "none" : "";
       this.dispatchEvent(new CustomEvent("card-visibility-changed", { detail: { value: !hide }, bubbles: true, composed: true }));
     }
-  }
-
-  /* While the dashboard is being edited, it can be seen and moved. */
-  _editing() {
-    return this.preview === true || this.editMode === true;
   }
 
   _row() {

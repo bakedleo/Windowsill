@@ -23,7 +23,13 @@ A room or a device you use often can also have an icon of its own there.
 
 You design the popup under *Settings > Popup*: drag a device to any spot, drag it off to remove it. Pages can have
 names, tiles a name, an icon and a size of your choice, and the grid as many columns and rows as fit the screen.
-Volume, monitors off, lock and sleep of the PC itself can be tiles too, and a keyboard shortcut can open the popup.
+Volume, monitors off, lock and sleep of the PC itself can be tiles too, and a keyboard shortcut of your choice can open
+the popup. A text box for the assistant can be at its top or bottom: type into it as soon as the popup is open, and Enter
+opens the chat with the answer.
+
+What a speaker plays shows with its cover, from a small tile up to one with buttons for play and the next song. Its page
+has the volume and the speakers that can play along. A tile of a camera shows a recent picture, and its page live video,
+which can also have a larger window. The video runs only while you look at it.
 
 A button of your own runs several commands, one after the other. *New button* under the list of devices makes
 one: each step is a device and what it should do, or a wait of some seconds. Everything shared with the PC
@@ -36,17 +42,22 @@ device is: a lamp in its color while it is on, a lock that is open or closed, th
 A click opens the controls; for a device you can choose that a left click switches it instead. Each pin can have a
 keyboard shortcut. While Home Assistant cannot be reached, the icons are gray.
 
-Windows can tell you when a device changes, such as a door that opens or a lock that is unlocked. Choose
+Windowsill can tell you when a device changes, such as a door that opens or a lock that is unlocked. Choose
 the devices under *Settings > Notifications*; none is chosen to begin with. For a sensor that shows a number,
 such as a temperature or humidity, you can type a lowest and a highest number there, and are told once when it
-passes one of them.
+passes one of them. A *live card* there keeps itself up to date instead: how far a probe in the oven is from its target, or
+how long the garage door has been open.
+
+When somebody rings, a small window can show live video of the door, with a button for the light there. Choose the doorbell
+and the camera under *Settings > Notifications*. On a PC that has Porchlight, which does the same, it is off unless you
+turn it on.
 
 The page of such a sensor (right-click its tile) has a graph of the last 24 hours, from the history that Home
 Assistant keeps. Point at it to see the number at that time.
 
 The speech bubble at the top of the popup opens Home Assistant's assistant: type what you want
 to know or have done, or press the microphone and speak. The microphone goes off when you stop talking. Answers to
-spoken questions are read aloud with the voice of Windows. See [Assistant](#assistant) for how to turn it on.
+spoken questions are read aloud. See [Assistant](#assistant) for how to turn it on.
 
 <p><img src="docs/assistant.png" alt="The assistant: questions on the right, answers on the left, a field to type in and a microphone below" width="280"></p>
 
@@ -87,7 +98,7 @@ settings and this PC alone.
 
 ## Notifications
 
-The action **Windowsill: Send notification** shows a Windows notification on one or more PCs, with a picture, buttons
+The action **Windowsill: Send notification** shows a notification on one or more PCs, with a picture, buttons
 and a field for a reply if you like:
 
 ```yaml
@@ -105,7 +116,8 @@ data:
   room: Garage                      # what a click opens: a room, or a page with url:
   tag: garage                       # a later one with this tag takes the place of this one
   sound: reminder                   # default, message, mail, reminder or none
-  critical: true                    # asks Windows 11 to show it during Do not disturb, too
+  icon: mdi:garage-open-variant     # one of Home Assistant's own icons
+  critical: true                    # shows it during Do not disturb and full-screen, too, and until it is closed
 ```
 
 Only `message` is needed. A pressed button or a reply comes back as an event:
@@ -123,13 +135,30 @@ actions:
 For a reply, `action` is `reply` and `reply` the text. The event also has the `tag`, the name of the PC as `pc`, and its
 `device_id`. Each notification can be answered once, and not any more after Home Assistant has restarted.
 
-With `critical: true` a notification also shows while *Do not disturb* is on (Windows 11 22H2 or later), once you have
-allowed it: with the first critical one Windows asks whether Windowsill may send important notifications. So send one as a
-test and press **Allow**. Windows keeps the choice in *Settings > System > Notifications > Windowsill*.
+The notifications are windows of Windowsill's own, in the corner and on the monitor chosen under *Settings > Notifications*.
+There they stack up with those of Porchlight and Tapline. Drag one out of the stack to keep it open; it goes back when you
+drag it near the stack again, or with *Back to stack*. While *Do not disturb* is on, only those with `critical: true` show.
+
+With `live: true` and a `tag` a notification stays, and changes in place each time you send it again with that tag:
+
+```yaml
+action: windowsill.send_notification
+target:
+  entity_id: notify.study_notifications
+data:
+  tag: washer
+  live: true
+  title: Washing machine
+  message: 40° cotton
+  progress: 60
+  progress_left: Spinning
+  progress_right: 12 min
+```
 
 **Windowsill: Clear notification** takes the one with a `tag` away again. For plain text, `notify.send_message` works too.
 
-**Windowsill: Announce** has the PC say something, after a short sound, with the voice that is set in Windows:
+**Windowsill: Announce** has the PC say something, after a short sound. It uses the voice of your [assistant](#assistant) if
+the PC may use that, and else the voice that is set in Windows:
 
 ```yaml
 action: windowsill.announce
@@ -175,6 +204,10 @@ ask before it unlocks a door.
 For speaking, that assistant needs speech-to-text, for example the *Whisper* app. The PC only records, and Home
 Assistant turns the sound into text.
 
+Answers and announcements are read out with the voice that the assistant has in Home Assistant, for example from the
+*Piper* app. If it has none, or it does not come in time, the voice that is set in Windows takes over. *Settings >
+Assistant* turns it off.
+
 Windowsill can also wait for the words "Okay Nabu". This is off until you turn it on under *Settings > Assistant*.
 The PC listens for the two words itself, and keeps and sends nothing until it has heard them; what you say after them
 goes to Home Assistant. Windows shows that the microphone is in use for as long as it listens. The microphone
@@ -186,6 +219,15 @@ button at the top of the popup mutes it, and it pauses while the PC is locked or
 minutes", "how long is left on the pizza timer" and "cancel the pizza timer" work too. The popup shows what is left, with buttons
 to pause and cancel. When the time is up the PC rings until you press *Stop* or *1 more minute*, also if Home Assistant
 cannot be reached by then.
+
+For a dashboard in Home Assistant there is a card with the timers of all PCs. It counts down every second, and is there
+only while a timer runs: *Add card > Windowsill timers*, or
+
+```yaml
+type: custom:windowsill-timers-card
+```
+
+Each PC that may use the assistant also has a sensor *Timers* with the time when the next one ends, for automations.
 
 ## What a PC can and cannot do
 

@@ -445,7 +445,7 @@ export component PopupPage inherits Rectangle {
                 if root.ask: VerticalLayout {
                     spacing: 5px;
                     Text { text: "Text box for the assistant"; color: Look.text; wrap: word-wrap; }
-                    ComboBox { model: ["Off", "Above the tiles", "Below the tiles"]; current-index: root.bar; accessible-label: "Text box for the assistant"; selected => { root.set-bar(self.current-index); } }
+                    ComboBox { model: ["Off", "Top", "Bottom"]; current-index: root.bar; accessible-label: "Text box for the assistant"; selected => { root.set-bar(self.current-index); } }
                 }
                 Text { text: "Shortcut"; color: Look.text; }
                 ShortcutBox {
