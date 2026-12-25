@@ -149,6 +149,7 @@ pub struct App {
     /// Sensors that are beyond a limit, and on which side.
     pub(super) beyond: HashMap<String, Side>,
     pub(super) live: crate::app::live::Live,
+    pub(super) cameras: crate::app::camera::Cameras,
     /// What is wrong with a limit that was typed, and whose it is.
     pub(super) limit_note: (String, String),
     pub(super) facts: Option<Box<Facts>>,
@@ -216,6 +217,7 @@ impl App {
             days: HashMap::new(),
             beyond: HashMap::new(),
             live: Default::default(),
+            cameras: Default::default(),
             limit_note: Default::default(),
             facts: None,
             seen: HashMap::new(),
@@ -488,6 +490,7 @@ impl App {
         // (what was missed meanwhile has to come from Home Assistant)
         self.days.clear();
         (self.slide, self.ask) = (None, None);
+        self.forget_cameras();
         self.assistant_offline();
     }
 
@@ -519,6 +522,8 @@ impl App {
         self.beyond.clear();
         self.settings.live.clear();
         self.live = Default::default();
+        self.cameras = Default::default();
+        self.settings.door = windowsill::core::settings::Door { on: self.settings.door.on, ..Default::default() };
         notes::close_where(|c| c.key.starts_with("live:"));
         self.unsent.clear();
         self.sent.clear();
@@ -621,6 +626,7 @@ impl App {
             NetMsg::Message(FromHome::State { id, mut device }) => {
                 device.heard = sys::mono_ms();
                 self.watch(&id, &device);
+                self.door_rang(&id, &device);
                 self.number_came(&id, &device);
                 self.home.set_device(id, device);
             }
@@ -640,6 +646,9 @@ impl App {
                     self.note = Some((text, sys::mono_ms() + NOTE_MS));
                 }
             }
+            NetMsg::Film { seq, kind, data } => return self.film_came(seq, kind, data),
+            NetMsg::Message(FromHome::WatchOver { seq }) => self.watch_over(seq),
+            NetMsg::Picture { id, picture, art } if picture == protocol::CAMERA => self.still_came(&id, art),
             NetMsg::Picture { id, picture, art } => {
                 if let Some(a) = self.art.get_mut(&id).filter(|a| a.0 == picture) {
                     a.1 = art;
@@ -790,7 +799,12 @@ impl App {
             Screen::Grid => self.grid(),
         };
         let shown = |id: &String| self.art.get(id).filter(|a| self.home.device(id).is_some_and(|d| d.picture.as_ref() == Some(&a.0))).and_then(|a| a.1.clone());
-        let art = self.shown_devices().iter().filter_map(|id| Some((id.clone(), shown(id)?))).collect();
+        let mut art: Vec<(String, Arc<Art>)> = self.shown_devices().iter().filter_map(|id| Some((id.clone(), shown(id)?))).collect();
+        let mut ages = vec![];
+        for (id, a, age) in self.camera_views() {
+            art.push((id.clone(), a));
+            ages.push((id, age));
+        }
         let ask = self.ask.as_ref().and_then(|(id, action)| {
             let d = self.device(id)?;
             let icon = self.icon_of(id, &d);
@@ -806,6 +820,8 @@ impl App {
             // (what a menu on Windowsill's own icon would offer)
             update: self.update.available.clone().filter(|_| !matches!(view, View::Page { .. } | View::Room { .. } | View::Notices(_) | View::Assistant(_))),
             assistant: self.assistant().0,
+            bar: self.bar(),
+            voice: self.assistant().1,
             mute: self.mute(),
             bell: (!self.history.all().is_empty()).then(|| self.history.unseen()),
             view,
@@ -816,6 +832,8 @@ impl App {
             ask,
             ran: self.ran.as_ref().map(|r| r.0.clone()),
             art,
+            ages,
+            lamp: self.page_device().and_then(|id| self.lamp(&id)),
             graph: self.graph(),
             timers: self.timer_rows(),
             lines: self.live_lines(),
@@ -932,7 +950,7 @@ impl App {
     }
 
     /// The devices on the screen now.
-    fn shown_devices(&self) -> Vec<String> {
+    pub(super) fn shown_devices(&self) -> Vec<String> {
         match &self.screen {
             Screen::Room(id) => self.home.room(id).map(|r| r.devices.clone()).unwrap_or_default(),
             Screen::Page(id) | Screen::Pinned(id) => vec![id.clone()],
@@ -990,8 +1008,11 @@ impl App {
             }
         }
         tray::show(icons);
+        self.look_at_cameras();
+        self.camera_cards();
         if panel::is_open() {
             self.want_covers();
+            self.want_stills();
             self.want_day();
             panel::update(self.panel_state());
         }
@@ -1110,7 +1131,7 @@ impl App {
 
     // ---------------------------------------------------------------- commands
 
-    fn next_seq(&mut self) -> u64 {
+    pub(super) fn next_seq(&mut self) -> u64 {
         self.seq += 1;
         self.seq
     }
@@ -1303,6 +1324,7 @@ impl App {
                 notes::close_where(|c| !c.past.is_empty());
                 self.screen = Screen::Grid;
             }
+            Act::Larger(id) => return self.larger(&id),
             Act::Assistant => return self.open_assistant(false),
             Act::Ask(text) => self.ask_assistant(text),
             Act::Listen => self.mic_button(),
@@ -1388,6 +1410,8 @@ impl App {
             }
             Cmd::Note(id, what) => self.on_note(id, what),
             Cmd::Notice(n, art) => self.notice_ready(*n, art),
+            Cmd::Frame(art) => self.frame(art),
+            Cmd::NoVideo(seq) => self.no_video(seq),
             Cmd::Tell(title, text) => self.report(&title, &text, ""),
             Cmd::MenuClosed => panel::after_menu(),
             Cmd::Shortcut(assistant::SHORTCUT) => self.open_assistant(true),

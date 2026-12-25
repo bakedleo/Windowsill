@@ -152,6 +152,7 @@ impl App {
             }
         }
         self.live_tick(now);
+        self.camera_tick();
         if self.holds_back() {
             if self.in_the_way() {
                 self.timing.clear_since = None;

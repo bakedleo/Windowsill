@@ -310,7 +310,7 @@ mod tests {
                 }
                 seen += 1;
             }
-            assert_eq!(choices(d).is_empty(), matches!(d.kind.as_str(), "sensor" | "binary_sensor"), "{id}");
+            assert_eq!(choices(d).is_empty(), matches!(d.kind.as_str(), "sensor" | "binary_sensor" | "camera"), "{id}");
         }
         assert!(seen > 25);
     }

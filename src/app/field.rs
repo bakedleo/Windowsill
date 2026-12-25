@@ -1,6 +1,7 @@
 //! The text fields: that of the assistant, and those for replies to notifications. Each is a text box of Windows inside the window, so that everything about typing
 //! (marking, copying, other keyboards) is as everywhere. The window draws its frame.
 
+use crate::app::panel;
 use crate::app::sys::wide;
 use crate::app::text::{self, colorref, Font};
 use std::cell::RefCell;
@@ -96,6 +97,10 @@ fn put(parent: HWND, at: Option<RECT>, font: Font, color: u32, back: u32, hint: 
         }
         let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         let _ = InvalidateRect(h, None, true);
+        // (it came while its window has the keyboard: one can type at once)
+        if GetFocus() == parent && hint.is_none() {
+            let _ = SetFocus(h);
+        }
     }
 }
 
@@ -202,8 +207,9 @@ pub fn colors(field: HWND, dc: HDC) -> LRESULT {
 unsafe extern "system" fn proc_(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> LRESULT {
     // the keys that belong to the window: Tab, Enter, Escape, up and down, the page keys
     let panels = |key: usize| matches!(key, 0x09 | 0x0D | 0x1B | 0x21 | 0x22 | 0x26 | 0x28);
+    let main = || hwnd() == Some(h);
     match msg {
-        WM_KEYDOWN if panels(wp.0) => {
+        WM_KEYDOWN if panels(wp.0) || matches!(wp.0, 0x25 | 0x27) && main() && (is_empty() || panel::steers()) || wp.0 == 0x20 && main() && panel::steers() => {
             if let Ok(p) = GetParent(h) {
                 SendMessageW(p, WM_KEYDOWN, wp, lp);
             }
@@ -211,6 +217,7 @@ unsafe extern "system" fn proc_(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: 
         }
         // (Windows would beep; and Ctrl+Backspace would type a box where it does not take a word away)
         WM_CHAR if matches!(wp.0, 0x09 | 0x0D | 0x1B | 0x7F) => LRESULT(0),
+        WM_CHAR if wp.0 == 0x20 && main() && panel::steers() => LRESULT(0),
         WM_MOUSEWHEEL => {
             if let Ok(p) = GetParent(h) {
                 SendMessageW(p, msg, wp, lp);

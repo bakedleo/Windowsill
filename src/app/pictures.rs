@@ -5,20 +5,29 @@ use image::imageops::FilterType;
 use image::RgbaImage;
 use std::io::Cursor;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The longer side of what is kept, in pixels: enough for the widest place it is shown in.
 const MOST: u32 = 960;
 /// So many sizes of a picture are kept ready.
 const READY: usize = 4;
+/// One that was not needed for so many pictures is no longer shown anywhere.
+const UNUSED: u32 = 30;
 
 /// Width, height, radius of the corners, and whether its lower part is darkened for words on it.
 type Cut = (u32, u32, u32, bool);
 
 pub struct Art {
     id: u64,
-    whole: RgbaImage,
-    ready: Mutex<Vec<(Cut, Arc<Vec<u32>>)>>,
+    now: Mutex<Now>,
+}
+
+#[derive(Default)]
+struct Now {
+    /// None: nothing has come yet.
+    whole: Option<Arc<RgbaImage>>,
+    /// And how many pictures came since it was last asked for.
+    ready: Vec<(Cut, Arc<Vec<u32>>, u32)>,
 }
 
 impl PartialEq for Art {
@@ -34,53 +43,83 @@ impl std::fmt::Debug for Art {
 }
 
 impl Art {
-    fn new(whole: RgbaImage) -> Art {
+    pub fn new(whole: RgbaImage) -> Art {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        Art { id: NEXT.fetch_add(1, Ordering::Relaxed), whole, ready: Mutex::default() }
+        Art { id: NEXT.fetch_add(1, Ordering::Relaxed), now: Mutex::new(Now { whole: Some(Arc::new(whole)), ready: vec![] }) }
+    }
+
+    /// One that changes: what a camera sees. There is nothing on it yet.
+    pub fn moving() -> Art {
+        let a = Art::new(RgbaImage::new(1, 1));
+        a.lock().whole = None;
+        a
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Now> {
+        self.now.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.lock().whole.is_none()
+    }
+
+    /// How large it was shown last.
+    pub fn wanted(&self) -> (u32, u32) {
+        self.lock().ready.iter().map(|r| (r.0 .0, r.0 .1)).reduce(|a, b| (a.0.max(b.0), a.1.max(b.1))).unwrap_or((640, 360))
+    }
+
+    /// The next picture. It is made ready here, for where it is shown: not on the thread that draws.
+    pub fn put(&self, whole: RgbaImage) {
+        let sizes: Vec<(Cut, u32)> = self.lock().ready.iter().map(|r| (r.0, r.2)).filter(|r| r.1 < UNUSED).collect();
+        let ready = sizes.into_iter().map(|(c, n)| (c, Arc::new(draw(&whole, c)), n + 1)).collect();
+        *self.lock() = Now { whole: Some(Arc::new(whole)), ready };
     }
 
     /// Width divided by height.
-    #[allow(dead_code)]
     pub fn shape(&self) -> f32 {
-        self.whole.width() as f32 / self.whole.height().max(1) as f32
+        self.lock().whole.as_ref().map_or(16.0 / 9.0, |w| w.width() as f32 / w.height().max(1) as f32)
     }
 
     /// The picture as premultiplied ARGB, filling `w` x `h` pixels: what is too much is cut off.
     pub fn cut(&self, w: u32, h: u32, radius: u32, shade: bool) -> Arc<Vec<u32>> {
         let cut = (w.max(1), h.max(1), radius, shade);
-        let mut ready = self.ready.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(r) = ready.iter().find(|r| r.0 == cut) {
+        let mut now = self.lock();
+        if let Some(r) = now.ready.iter_mut().find(|r| r.0 == cut) {
+            r.2 = 0;
             return r.1.clone();
         }
-        let px = Arc::new(self.draw(cut));
-        if ready.len() >= READY {
-            ready.remove(0);
+        let px = Arc::new(match &now.whole {
+            Some(whole) => draw(whole, cut),
+            None => vec![0; (cut.0 * cut.1) as usize],
+        });
+        if now.ready.len() >= READY {
+            now.ready.remove(0);
         }
-        ready.push((cut, px.clone()));
+        now.ready.push((cut, px.clone(), 0));
         px
     }
+}
 
-    fn draw(&self, (w, h, radius, shade): Cut) -> Vec<u32> {
-        let (iw, ih) = (self.whole.width() as f32, self.whole.height() as f32);
-        let k = (iw / w as f32).min(ih / h as f32);
-        let (cw, ch) = ((w as f32 * k).max(1.0), (h as f32 * k).max(1.0));
-        let part = image::imageops::crop_imm(&self.whole, ((iw - cw) / 2.0) as u32, ((ih - ch) / 2.0) as u32, cw as u32, ch as u32).to_image();
-        let small = image::imageops::resize(&part, w, h, FilterType::Triangle);
-        let radius = radius as f32;
-        small
-            .enumerate_pixels()
-            .map(|(x, y, p)| {
-                // how far outside of the round corner this pixel is
-                let far = |v: u32, all: u32| (radius - (v as f32 + 0.5)).max(v as f32 + 0.5 - (all as f32 - radius)).max(0.0);
-                let edge = (radius + 0.5 - far(x, w).hypot(far(y, h))).clamp(0.0, 1.0);
-                let a = (p[3] as f32 * edge).round() as u32;
-                let down = (y as f32 / h as f32 - 0.35).max(0.0) / 0.65;
-                let light = if shade { 1.0 - 0.82 * down.min(1.0).powf(0.8) } else { 1.0 };
-                let ch = |v: u8| ((v as f32 * light) as u32 * a + 127) / 255;
-                a << 24 | ch(p[0]) << 16 | ch(p[1]) << 8 | ch(p[2])
-            })
-            .collect()
-    }
+fn draw(whole: &RgbaImage, (w, h, radius, shade): Cut) -> Vec<u32> {
+    let (iw, ih) = (whole.width() as f32, whole.height() as f32);
+    let k = (iw / w as f32).min(ih / h as f32);
+    let (cw, ch) = ((w as f32 * k).max(1.0), (h as f32 * k).max(1.0));
+    let part = image::imageops::crop_imm(whole, ((iw - cw) / 2.0) as u32, ((ih - ch) / 2.0) as u32, cw as u32, ch as u32).to_image();
+    let small = image::imageops::resize(&part, w, h, FilterType::Triangle);
+    let radius = radius as f32;
+    small
+        .enumerate_pixels()
+        .map(|(x, y, p)| {
+            // how far outside of the round corner this pixel is
+            let far = |v: u32, all: u32| (radius - (v as f32 + 0.5)).max(v as f32 + 0.5 - (all as f32 - radius)).max(0.0);
+            let edge = (radius + 0.5 - far(x, w).hypot(far(y, h))).clamp(0.0, 1.0);
+            let a = (p[3] as f32 * edge).round() as u32;
+            let down = (y as f32 / h as f32 - 0.35).max(0.0) / 0.65;
+            let light = if shade { 1.0 - 0.82 * down.min(1.0).powf(0.8) } else { 1.0 };
+            let ch = |v: u8| ((v as f32 * light) as u32 * a + 127) / 255;
+            a << 24 | ch(p[0]) << 16 | ch(p[1]) << 8 | ch(p[2])
+        })
+        .collect()
 }
 
 /// None when it is no picture, or one that is too large.
@@ -89,13 +128,55 @@ pub fn read(base64: &str) -> Option<Art> {
 }
 
 pub fn decode(bytes: &[u8]) -> Option<Art> {
+    unpack(bytes).map(Art::new)
+}
+
+pub fn unpack(bytes: &[u8]) -> Option<RgbaImage> {
     let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
     let mut limits = image::Limits::default();
     (limits.max_image_width, limits.max_image_height, limits.max_alloc) = (Some(6000), Some(6000), Some(150_000_000));
     reader.limits(limits);
     let picture = reader.decode().ok()?;
     let picture = if picture.width().max(picture.height()) > MOST { picture.resize(MOST, MOST, FilterType::Triangle) } else { picture };
-    Some(Art::new(picture.to_rgba8()))
+    Some(picture.to_rgba8())
+}
+
+/// What the camera of the made-up home sees: a door, and somebody who comes and goes. `at`: seconds.
+pub fn porch(at: f32) -> RgbaImage {
+    let x0 = 0.62 + 0.1 * (at * 0.9).sin();
+    let step = 0.008 * (at * 7.0).sin();
+    RgbaImage::from_fn(640, 360, |x, y| {
+        let (x, y) = (x as f32 / 360.0, y as f32 / 360.0);
+        let x = x / (16.0 / 9.0);
+        let wide = 16.0 / 9.0;
+        let round = |cx: f32, cy: f32, r: f32| ((x - cx) * wide).hypot(y - cy) < r;
+        let body = (x - x0).abs() * wide < 0.13 + 0.03 * (y - 0.45) && y > 0.45 + step && y < 0.98 && !((x - x0).abs() * wide > 0.09 && y < 0.5 + step);
+        let c: [u8; 3] = if round(x0, 0.34 + step, 0.085) {
+            [226, 178, 146]
+        } else if body {
+            [52, 92, 138]
+        } else if (0.1..0.3).contains(&x) && (0.14..0.86).contains(&y) {
+            if (0.13..0.27).contains(&x) && (0.2..0.5).contains(&y) {
+                [172, 196, 204]
+            } else {
+                [146, 62, 48]
+            }
+        } else if y > 0.86 {
+            [104, 100, 96]
+        } else if x < 0.42 {
+            let gap = (y * 14.0).fract() < 0.08;
+            if gap {
+                [150, 146, 136]
+            } else {
+                [196, 190, 176]
+            }
+        } else if y > 0.62 + 0.03 * (x * 9.0).sin() {
+            [84, 118, 74]
+        } else {
+            [(150.0 + 60.0 * y) as u8, (180.0 + 40.0 * y) as u8, 214]
+        };
+        image::Rgba([c[0], c[1], c[2], 255])
+    })
 }
 
 /// A cover for the made-up home: hills under a sky, another one for each `mark`.

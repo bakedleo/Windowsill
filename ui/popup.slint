@@ -1,4 +1,4 @@
-import { Button, CheckBox, LineEdit, ScrollView, Switch } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, LineEdit, ScrollView, Switch } from "std-widgets.slint";
 import { Look, Icon, Hint, PageTitle, SectionTitle, Tool, ShortcutBox, IconButton } from "look.slint";
 import { ButtonEditor, StepRow } from "button.slint";
 
@@ -34,6 +34,11 @@ export component PopupPage inherits Rectangle {
     callback filtered();
     // the popup
     in property <int> columns: 4;
+    // the text box for the assistant: whether there can be one; 0 none, 1 above the tiles, 2 below
+    in property <bool> ask;
+    in property <int> bar;
+    callback set-bar(int);
+    property <length> bar-h: ask && bar > 0 ? 56px : 0px;
     in property <int> lines: 8;
     callback grid-step(bool, bool);
     in property <int> page;
@@ -118,11 +123,11 @@ export component PopupPage inherits Rectangle {
 
     // the measures of src/app/panel.rs and tiles.rs
     property <length> full-w: 28px + columns * 86px - 10px;
-    property <length> full-h: 54px + 4px + lines * 86px - 10px + 38px;
+    property <length> full-h: 54px + 4px + lines * 86px - 10px + 38px + bar-h;
     property <length> step: 86px * zoom;
     property <length> cell: 76px * zoom;
     property <length> grid-x: 14px * zoom;
-    property <length> grid-y: 58px * zoom;
+    property <length> grid-y: (58px + (bar == 1 ? bar-h : 0px)) * zoom;
 
     // what is dragged: from where, and where the mouse is on this page
     property <string> drag;
@@ -294,6 +299,26 @@ export component PopupPage inherits Rectangle {
                 Icon { x: parent.width - 84px * root.zoom; y: 11px * root.zoom; width: 36px * root.zoom; height: 34px * root.zoom; text: "\u{E713}"; font-size: 16px * root.zoom; }
                 Icon { x: parent.width - 46px * root.zoom; y: 11px * root.zoom; width: 36px * root.zoom; height: 34px * root.zoom; text: "\u{E7E8}"; font-size: 16px * root.zoom; }
 
+                if root.bar-h > 0: Rectangle {
+                    x: 14px * root.zoom;
+                    y: root.bar == 1 ? 54px * root.zoom : parent.height - 56px * root.zoom;
+                    width: parent.width - 80px * root.zoom;
+                    height: 44px * root.zoom;
+                    border-radius: self.height / 2;
+                    background: Look.card;
+                    border-width: 1px;
+                    border-color: Look.card-border;
+                    Text { x: 16px * root.zoom; height: parent.height; width: parent.width - 32px * root.zoom; vertical-alignment: center; text: "Ask or tell Home Assistant"; color: Look.text-dim; font-size: 13px * root.zoom; overflow: elide; }
+                }
+                if root.bar-h > 0: Rectangle {
+                    x: parent.width - 58px * root.zoom;
+                    y: root.bar == 1 ? 54px * root.zoom : parent.height - 56px * root.zoom;
+                    width: 44px * root.zoom;
+                    height: self.width;
+                    border-radius: self.width / 2;
+                    background: Look.accent;
+                    Icon { text: "\u{E724}"; font-size: 16px * root.zoom; color: Look.dark ? #101010 : #ffffff; }
+                }
                 for i in root.columns * root.lines: Rectangle {
                     x: root.grid-x + mod(i, root.columns) * root.step;
                     y: root.grid-y + floor(i / root.columns) * root.step;
@@ -417,6 +442,11 @@ export component PopupPage inherits Rectangle {
                 SectionTitle { text: "Popup"; }
                 Stepper { label: "Columns"; value: root.columns; step(up) => { root.grid-step(true, up); } }
                 Stepper { label: "Rows"; value: root.lines; step(up) => { root.grid-step(false, up); } }
+                if root.ask: VerticalLayout {
+                    spacing: 5px;
+                    Text { text: "Text box for the assistant"; color: Look.text; wrap: word-wrap; }
+                    ComboBox { model: ["Off", "Above the tiles", "Below the tiles"]; current-index: root.bar; accessible-label: "Text box for the assistant"; selected => { root.set-bar(self.current-index); } }
+                }
                 Text { text: "Shortcut"; color: Look.text; }
                 ShortcutBox {
                     shortcut: root.shortcut;

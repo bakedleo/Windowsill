@@ -50,6 +50,18 @@ pub struct Settings {
     pub notes: Notes,
     /// What happens when the PC is locked, and the like.
     pub autos: Autos,
+    pub door: Door,
+}
+
+/// Live video when somebody is at the door. All three are devices; empty: not chosen.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Door {
+    pub bell: String,
+    pub camera: String,
+    pub light: String,
+    /// None: the user has not said. Then it is on, unless Porchlight does the same on this PC.
+    pub on: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -82,6 +94,16 @@ impl Default for Notes {
     }
 }
 
+/// Where on the popup something is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum Bar {
+    #[default]
+    Off,
+    Top,
+    Bottom,
+}
+
 /// Talking to Home Assistant's assistant.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -93,11 +115,13 @@ pub struct Assistant {
     /// Listens for "Okay Nabu", except while muted.
     pub wake: bool,
     pub muted: bool,
+    /// The text box for it among the tiles.
+    pub bar: Bar,
 }
 
 impl Default for Assistant {
     fn default() -> Self {
-        Assistant { shortcut: "Ctrl+Alt+Space".into(), aloud: true, wake: false, muted: false }
+        Assistant { shortcut: "Ctrl+Alt+Space".into(), aloud: true, wake: false, muted: false, bar: Bar::Off }
     }
 }
 

@@ -32,6 +32,10 @@ pub enum Cmd {
     Note(u32, crate::app::notes::Do),
     /// One of Home Assistant's, once its picture is read.
     Notice(Box<windowsill::core::notice::Notice>, Option<std::sync::Arc<crate::app::pictures::Art>>),
+    /// A camera that is looked at has a new picture.
+    Frame(std::sync::Arc<crate::app::pictures::Art>),
+    /// Its video cannot be shown on this PC.
+    NoVideo(u32),
     /// From another thread: title and text for a notification.
     Tell(String, String),
     /// Another start of the program asks this one to show itself.

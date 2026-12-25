@@ -425,7 +425,7 @@ impl App {
         if let Some((_, _, _, _, i)) = drawn.get(&t.id).filter(|d| d.0 == t && d.1 == online && d.2 == pal && d.3 == scale.to_bits()) {
             return i.clone();
         }
-        let (pw, ph, px) = panel::picture(&t, &Now { online, ran: None, art: &[], mates: &[], song: None }, &pal, scale);
+        let (pw, ph, px) = panel::picture(&t, &Now { online, ran: None, art: &[], ages: &[], lamp: None, mates: &[], song: None }, &pal, scale);
         let bytes: Vec<u8> = px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, (p >> 24) as u8]).collect();
         let i = Image::from_rgba8_premultiplied(slint::SharedPixelBuffer::clone_from_slice(&bytes, pw as u32, ph as u32));
         drawn.insert(t.id.clone(), (t, online, pal, scale.to_bits(), i.clone()));
@@ -491,6 +491,8 @@ impl App {
         // the popup
         w.set_d_columns(popup.columns as i32);
         w.set_d_lines(popup.rows as i32);
+        w.set_d_ask(self.assistant().0);
+        w.set_d_bar(self.settings.assistant.bar as i32);
         w.set_d_page(page as i32);
         let names: Vec<SharedString> = (0..popup.pages.len()).map(|i| s(&self.page_title(i))).collect();
         renew(w.get_d_pages(), names, |m| w.set_d_pages(m));

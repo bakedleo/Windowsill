@@ -8,7 +8,9 @@ import asyncio
 import base64
 import importlib.util
 import json
+import os
 from pathlib import Path
+import struct
 
 import aiohttp
 from aiohttp import web
@@ -423,6 +425,63 @@ async def test_no_picture_of_anything_else(s, house):
         await house.ws.send_json({"type": "picture", "id": ref})
     assert (await house.command(id=house.device("Heater"), action="turn_off"))["ok"]
     assert not [m for m in house.seen if m["type"] == "picture"]
+
+
+async def test_what_a_camera_sees(s, pc):
+    room = await share(
+        s, "Yard", [s.pc_sub], more_devices=["camera.driveway", "camera.attic", "event.doorbell"]
+    )
+    await pc.read_until(lambda: any(r["name"] == "Yard" for r in pc.rooms))
+    driveway, attic, bell = (pc.device(name) for name in ("Driveway", "Attic", "Doorbell"))
+    assert (pc.devices[driveway]["kind"], pc.devices[driveway]["available"]) == ("camera", True)
+    # (its other values hold keys)
+    assert "token" not in json.dumps(pc.devices[driveway])
+    for ref in (driveway, attic):
+        await pc.ws.send_json({"type": "picture", "id": ref})
+        sent = await pc.read("picture")
+        assert (sent["id"], sent["picture"]) == (ref, "camera")
+        assert base64.b64decode(sent["data"]).startswith(b"\xff\xd8")
+
+    async def watch(seq: int, ref: str, seconds: float = 6, **more) -> list[int]:
+        pc.video.clear()
+        await pc.ws.send_json({"type": "watch", "seq": seq, "id": ref, **more})
+        await pc.watch(seconds)
+        assert {v[0] for v in pc.video} <= {seq}
+        return [v[1] for v in pc.video]
+
+    kinds = await watch(1, driveway)
+    assert kinds[0] == 1 and kinds.count(1) == 1 and kinds.count(2) >= 2
+    assert pc.video[0][2][4:8] == b"ftyp" and b"avc1" in pc.video[0][2]
+    assert b"moof" in pc.video[1][2][:200]
+    if keep := os.environ.get("KEEP_VIDEO"):
+        Path(keep).write_bytes(b"".join(struct.pack("<BI", k, len(d)) + d for _, k, d in pc.video))
+    # everything else goes on meanwhile
+    assert (await pc.command(id=pc.device("Desk Light"), action="turn_on"))["ok"]
+    await pc.ws.send_json({"type": "watch", "seq": 1, "stop": True})
+    await pc.watch(1.5)
+    pc.video.clear()
+    await pc.watch(2)
+    assert not pc.video
+    # one without video, and an app that cannot decode it
+    for seq, ref, more in ((2, attic, {}), (3, driveway, {"video": False})):
+        kinds = await watch(seq, ref, 3.5, **more)
+        assert set(kinds) == {3} and 2 <= len(kinds) <= 5
+        assert pc.video[0][2].startswith(b"\xff\xd8")
+        await pc.ws.send_json({"type": "watch", "seq": seq, "stop": True})
+    # nothing but cameras that are shared
+    for ref in (pc.device("Desk Light"), "camera.driveway", None, ["x"]):
+        await pc.ws.send_json({"type": "watch", "seq": 9, "id": ref})
+        assert (await pc.read("watch_over"))["seq"] == 9
+    # the doorbell
+    assert "age" not in pc.devices[bell]
+    await s.home.post("/api/events/test_ring")
+    await pc.read_until(lambda: "age" in pc.devices[bell])
+    assert pc.devices[bell]["age"] < 5 and pc.devices[bell]["text"] == "ring"
+    # one that is no longer shared
+    await pc.ws.send_json({"type": "watch", "seq": 4, "id": driveway})
+    await pc.watch(1)
+    await s.home.remove_subentry(s.entry, room["subentry_id"])
+    assert (await pc.read("watch_over"))["seq"] == 4
 
 
 async def test_the_last_day_of_a_sensor(s, pc):

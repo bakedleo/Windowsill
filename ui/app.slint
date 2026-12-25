@@ -156,6 +156,9 @@ export component SettingsWindow inherits Window {
     in property <string> d-nothing;
     callback d-filtered();
     in property <int> d-columns: 4;
+    in property <bool> d-ask;
+    in property <int> d-bar;
+    callback d-set-bar(int);
     in property <int> d-lines: 8;
     callback d-grid-step(bool, bool);
     in property <int> d-page;
@@ -255,6 +258,18 @@ export component SettingsWindow inherits Window {
     callback live-target(string, string);
     callback live-after(string, int);
     callback live-drop(string);
+    in property <bool> door-there;
+    in-out property <bool> door-on;
+    in property <bool> door-porchlight;
+    in property <[string]> door-bells;
+    in property <[string]> door-cameras;
+    in property <[string]> door-lights;
+    in-out property <int> door-bell;
+    in-out property <int> door-camera;
+    in-out property <int> door-light;
+    callback set-door(int, int);
+    callback set-door-on(bool);
+    callback try-door();
     in property <[LimitRow]> limit-rows;
     callback set-limit(string, bool, string);
     in property <[AutoRow]> auto-rows;
@@ -479,6 +494,9 @@ export component SettingsWindow inherits Window {
                 conn-state: root.conn-state;
                 filtered => { root.d-filtered(); }
                 columns: root.d-columns;
+                ask: root.d-ask;
+                bar: root.d-bar;
+                set-bar(a) => { root.d-set-bar(a); }
                 lines: root.d-lines;
                 grid-step(a, b) => { root.d-grid-step(a, b); }
                 page: root.d-page;
@@ -610,6 +628,42 @@ export component SettingsWindow inherits Window {
                         ComboBox { model: ["3 popup columns", "4 popup columns", "5 popup columns"]; current-index <=> root.note-width; accessible-label: "Width"; selected => { root.save-notes(); } }
                     }
                     HorizontalLayout { alignment: start; padding-top: 4px; Button { text: "Show one"; clicked => { root.try-note(); } } }
+                    if root.door-there: VerticalLayout {
+                        spacing: 6px;
+                        padding-top: 10px;
+                        SectionTitle { text: "At the door"; }
+                        Hint { text: "When somebody rings, a small window with live video opens where the notifications are, and goes away after 20 seconds. It never takes the keyboard. During a game or a movie you get a notification afterwards instead."; }
+                        Rectangle { height: 4px; }
+                        SettingCard {
+                            icon: "\u{E714}";
+                            title: "Show who is at the door";
+                            description: root.door-porchlight ? "Porchlight is on this PC and does this already, so it is off here unless you turn it on" : "As soon as a doorbell and a camera are chosen";
+                            control-width: 120px;
+                            Switch { checked <=> root.door-on; accessible-label: "Show who is at the door"; toggled => { root.set-door-on(self.checked); } }
+                        }
+                        if root.door-on: SettingCard {
+                            icon: "\u{EA8F}";
+                            title: "Doorbell";
+                            description: "The doorbell itself, or a sensor that turns on when somebody rings";
+                            control-width: 280px; fill: true;
+                            ComboBox { model: root.door-bells; current-index <=> root.door-bell; accessible-label: "Doorbell"; selected => { root.set-door(0, self.current-index); } }
+                        }
+                        if root.door-on: SettingCard {
+                            icon: "\u{E722}";
+                            title: "Camera";
+                            description: "What it sees is only shown, never recorded here";
+                            control-width: 280px; fill: true;
+                            ComboBox { model: root.door-cameras; current-index <=> root.door-camera; accessible-label: "Camera"; selected => { root.set-door(1, self.current-index); } }
+                        }
+                        if root.door-on: SettingCard {
+                            icon: "\u{E793}";
+                            title: "Light";
+                            description: "Gets a button beside the video";
+                            control-width: 280px; fill: true;
+                            ComboBox { model: root.door-lights; current-index <=> root.door-light; accessible-label: "Light"; selected => { root.set-door(2, self.current-index); } }
+                        }
+                        if root.door-on: HorizontalLayout { alignment: start; padding-top: 4px; Button { text: "Try it"; enabled: root.door-camera > 0; clicked => { root.try-door(); } } }
+                    }
                     if root.live-choices.length > 1 || root.live-rows.length > 0: VerticalLayout {
                         spacing: 6px;
                         padding-top: 10px;

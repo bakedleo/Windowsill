@@ -53,6 +53,7 @@ pub fn hues(p: &Palette, id: &str, d: &Device) -> (u32, u32) {
         "humidifier" => BLUE,
         "media_player" | "volume" => PURPLE,
         "scene" | "script" => CORAL,
+        "camera" | "event" => INDIGO,
         cards::MACRO => PINK,
         "sensor" | "binary_sensor" => match d.class.as_deref().unwrap_or("") {
             "temperature" | "heat" | "smoke" | "gas" | "carbon_monoxide" | "problem" | "safety" => CORAL,

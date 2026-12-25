@@ -195,6 +195,8 @@ impl App {
             Some(Then::Used(u)) => self.used(u, typed),
             Some(Then::Countdown(c)) => self.countdown_chosen(c),
             Some(Then::Live(id, end)) => self.live_pressed(&id, end),
+            Some(Then::Lamp) => self.lamp_pressed(),
+            Some(Then::Larger(id)) => self.larger(&id),
             None => {}
         }
         self.refresh();

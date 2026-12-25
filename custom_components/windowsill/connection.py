@@ -23,10 +23,11 @@ from .assist import LONGEST_QUESTION, Talk, offers
 from .const import LOGGER
 from .history import last_day
 from .hub import Hub
-from .kinds import KINDS, BadCommand, describe, service_call
+from .kinds import KINDS, BadCommand, describe, service_call, when
 from .music import describe_group, group_call, with_age
 from .pc import Report, read_report
 from .sharing import SharedDevice, SharedRoom, device_name, rooms_for
+from .video import Outbox, Watches, still
 from .words import load_icons
 
 SEND_TIMEOUT = 15
@@ -64,6 +65,8 @@ class Connection:
         self._asked: dict[int, asyncio.Future[str | None]] = {}
         self._asked_last = 0
         self._talk = Talk(self._hass, self._say)
+        self._outbox = Outbox(self._wake.set)
+        self._watches = Watches(self._hass, self._outbox, self._say)
         self._assist_due = True
         self._assist_sent: dict[str, Any] | None = None
 
@@ -82,6 +85,7 @@ class Connection:
             for task in list(self._commands):
                 task.cancel()
             self._talk.stop()
+            self._watches.keep(())
             for answer in self._asked.values():
                 if not answer.done():
                     answer.set_result("The PC disconnected")
@@ -100,6 +104,7 @@ class Connection:
         self._devices = {}
         self._rooms = []
         self._talk.stop()
+        self._watches.keep(())
         self._wake.set()
 
     @callback
@@ -170,6 +175,7 @@ class Connection:
             # a name may be new
             self._devices_due.update(dict.fromkeys(devices))
         self._rooms, self._devices, self._by_entity = rooms, devices, entities
+        self._watches.keep(devices)
         self._wake.set()
 
     @callback
@@ -194,6 +200,8 @@ class Connection:
         if state and state.state in LASTING:
             # since when it is open, for a card that says so
             out["since"] = state.last_changed.timestamp()
+        if device.kind == "event" and (rang := when(state)):
+            out["since"] = rang
         if device.kind == "media_player":
             out |= describe_group(self._hass, device, self._devices)
         return out
@@ -249,6 +257,11 @@ class Connection:
                 async with asyncio.timeout(SEND_TIMEOUT):
                     for message in messages:
                         await self._ws.send_json(message)
+                # (video piece by piece, so that everything else goes before the next one)
+                if not closing and (piece := self._outbox.take()):
+                    async with asyncio.timeout(SEND_TIMEOUT):
+                        await self._ws.send_bytes(piece)
+                    continue
             except TimeoutError, ConnectionError:
                 return
             if closing:
@@ -275,6 +288,8 @@ class Connection:
                 self._run(self._picture(message.get("id")))
             elif message.get("type") == "history" and len(self._commands) < MAX_RUNNING_COMMANDS:
                 self._run(self._history(message.get("id")))
+            elif message.get("type") == "watch":
+                self._watch(message)
             elif message.get("type") == "pc":
                 report = read_report(message)
                 if report != self.report:
@@ -288,6 +303,21 @@ class Connection:
                 self._assist(message)
             elif message.get("type") == "timer" and len(self._commands) < MAX_RUNNING_COMMANDS:
                 self._run(self._hub.timers.do(self.pc, message))
+
+    @callback
+    def _watch(self, message: dict[str, Any]) -> None:
+        """Show a shared camera, or no longer."""
+        seq, ref = message.get("seq"), message.get("id")
+        if type(seq) is not int or not 0 <= seq < 2**32:
+            return
+        if message.get("stop") is True:
+            self._watches.stop(seq)
+            return
+        device = self._devices.get(ref) if isinstance(ref, str) else None
+        if device is None or device.kind != "camera":
+            self._say({"type": "watch_over", "seq": seq})
+            return
+        self._watches.start(seq, device.ref, device.entity_id, message.get("video") is not False)
 
     @callback
     def _assist(self, message: dict[str, Any]) -> None:
@@ -333,8 +363,11 @@ class Connection:
         task.add_done_callback(self._commands.discard)
 
     async def _picture(self, ref: Any) -> None:
-        """Send the cover of what a shared media player plays."""
+        """Send the cover of what a shared media player plays, or what a shared camera sees."""
         device = self._devices.get(ref) if isinstance(ref, str) else None
+        if device is not None and device.kind == "camera":
+            await self._still(device)
+            return
         if device is None or device.kind != "media_player":
             return
         mark = self._describe(device).get("picture")
@@ -352,6 +385,16 @@ class Connection:
             encoded = base64.b64encode(data).decode()
             self._replies.append({"type": "picture", "id": ref, "picture": mark, "data": encoded})
             self._wake.set()
+
+    async def _still(self, device: SharedDevice) -> None:
+        data = None
+        try:
+            data = await still(self._hass, device.entity_id)
+        except Exception as err:  # noqa: BLE001 - any integration's code runs here
+            LOGGER.debug("No picture of %s: %s", device.entity_id, err or type(err).__name__)
+        if device.ref in self._devices:
+            encoded = base64.b64encode(data).decode() if data else ""
+            self._say({"type": "picture", "id": device.ref, "picture": "camera", "data": encoded})
 
     async def _history(self, ref: Any) -> None:
         """Send the last day of a shared sensor that shows a number."""

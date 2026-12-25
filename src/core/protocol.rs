@@ -50,6 +50,10 @@ pub enum FromHome {
         /// Base64.
         data: String,
     },
+    /// Nothing more comes of what a camera sees: it was stopped, or there is no picture.
+    WatchOver {
+        seq: u32,
+    },
     /// The last day of a sensor, as asked for.
     History {
         id: String,
@@ -238,6 +242,42 @@ pub fn picture(id: &str) -> String {
     json!({"type": "picture", "id": id}).to_string()
 }
 
+/// The mark of a picture of a camera.
+pub const CAMERA: &str = "camera";
+
+/// Asks for what a camera sees, for as long as it is looked at (custom_components/windowsill/video.py). Without
+/// `video` it is one picture after the other.
+pub fn watch(seq: u32, id: &str, video: bool) -> String {
+    json!({"type": "watch", "seq": seq, "id": id, "video": video}).to_string()
+}
+
+pub fn watch_stop(seq: u32) -> String {
+    json!({"type": "watch", "seq": seq, "stop": true}).to_string()
+}
+
+/// Puts the pieces of what a camera sees together again. Each begins with its kind and the number of the watch.
+/// Those of one message come one after the other; one that breaks off is not finished later.
+#[derive(Default)]
+pub struct Pieces(u32, Vec<u8>);
+
+const MORE: u8 = 0x80;
+/// A single message is never that large.
+const MOST: usize = 40_000_000;
+
+impl Pieces {
+    /// Returns a message once all of it is there: the number, the kind, and what it holds.
+    pub fn add(&mut self, piece: &[u8]) -> Option<(u32, u8, Vec<u8>)> {
+        let (head, data) = piece.split_at_checked(5)?;
+        let seq = u32::from_le_bytes(head[1..5].try_into().ok()?);
+        if self.0 != seq || self.1.len() > MOST {
+            self.1.clear();
+        }
+        self.0 = seq;
+        self.1.extend_from_slice(data);
+        (head[0] & MORE == 0).then(|| (seq, head[0], std::mem::take(&mut self.1)))
+    }
+}
+
 /// Asks for the last day of a sensor.
 pub fn history(id: &str) -> String {
     json!({"type": "history", "id": id}).to_string()
@@ -288,6 +328,18 @@ mod tests {
         let say = |a: Action| serde_json::from_str::<Value>(&command(7, "x", &a)).unwrap();
         assert_eq!(say(Action::Press("unlock")), json!({"type": "command", "seq": 7, "id": "x", "action": "unlock", "data": {}}));
         assert_eq!(say(Action::Color(0x00b7d6))["data"], json!({"color": "#00b7d6"}));
+    }
+
+    #[test]
+    fn pieces_become_messages() {
+        let mut p = Pieces::default();
+        assert_eq!(p.add(&[0x82, 7, 0, 0, 0, 1, 2]), None);
+        assert_eq!(p.add(&[2, 7, 0, 0, 0, 3]), Some((7, 2, vec![1, 2, 3])));
+        assert_eq!(p.add(&[2, 7]), None);
+        assert_eq!(p.add(&[]), None);
+        // (the camera was looked at no longer in the middle of it)
+        p.add(&[0x82, 7, 0, 0, 0, 1]);
+        assert_eq!(p.add(&[3, 8, 0, 0, 0, 9]), Some((8, 3, vec![9])));
     }
 
     #[test]

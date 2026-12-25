@@ -42,6 +42,7 @@ from homeassistant.const import (
     STATE_UNKNOWN,
 )
 from homeassistant.core import HomeAssistant, State
+from homeassistant.util import dt as dt_util
 
 from .words import icon_of, text_of
 
@@ -365,6 +366,17 @@ def _describe_state(hass: HomeAssistant, state: State) -> dict[str, Any]:
     return {"state": state.state, "text": text_of(hass, state)}
 
 
+def _describe_event(hass: HomeAssistant, state: State) -> dict[str, Any]:
+    # (its state is when it last happened)
+    return {"state": state.state, "text": str(state.attributes.get("event_type") or "")[:MAX_TEXT]}
+
+
+def when(state: State | None) -> float | None:
+    """Return when something like a doorbell last rang."""
+    at = dt_util.parse_datetime(state.state) if state else None
+    return at.timestamp() if at else None
+
+
 def _describe_run(hass: HomeAssistant, state: State) -> dict[str, Any]:
     # (their state is when they last ran, or whether they are running: no business of a PC)
     return {}
@@ -516,6 +528,9 @@ KINDS: dict[str, Kind] = {
     "input_button": Kind("Button", _describe_run, {"run": _plain("press")}),
     "sensor": Kind("Sensor", _describe_sensor, {}),
     "binary_sensor": Kind("Sensor", _describe_state, {}),
+    # (a doorbell in many homes)
+    "event": Kind("Event", _describe_event, {}),
+    "camera": Kind("Camera", _describe_state, {}),
 }
 # Readings worth a place in a panel without being asked for.
 SUGGESTED_CLASSES = {("sensor", "temperature"), ("sensor", "humidity")}

@@ -1,7 +1,7 @@
 {
   "domain": "windowsill",
   "name": "Windowsill",
-  "after_dependencies": ["assist_pipeline", "camera", "image", "recorder"],
+  "after_dependencies": ["assist_pipeline", "camera", "image", "recorder", "stream"],
   "codeowners": [],
   "config_flow": true,
   "dependencies": ["http"],

@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 from pathlib import Path
 import shutil
+import struct
 import sys
 import uuid
 
@@ -201,6 +202,7 @@ class Pc:
         self.rooms: list[dict] = []
         self.devices: dict[str, dict] = {}
         self.seen: list[dict] = []
+        self.video: list[tuple[int, int, bytes]] = []
         self.seq = 0
 
     async def pair(self, shown: str, /, **changes) -> tuple[int, dict]:
@@ -228,11 +230,27 @@ class Pc:
             await self.read("rooms")
         return first
 
+    async def _next(self) -> dict:
+        """Return the next message in words, and collect the video before it."""
+        while (msg := await self.ws.receive()).type is aiohttp.WSMsgType.BINARY:
+            kind, seq = struct.unpack_from("<BI", msg.data)
+            assert len(msg.data) <= 65536 + 5
+            self._pieces = getattr(self, "_pieces", b"") + msg.data[5:]
+            if not kind & 0x80:
+                self.video.append((seq, kind, self._pieces))
+                self._pieces = b""
+        return msg.json()
+
+    async def watch(self, seconds: float) -> None:
+        """Listen for a while."""
+        with contextlib.suppress(TimeoutError):
+            await self.read("nothing", timeout=seconds)
+
     async def read(self, wanted: str, timeout: float = 5) -> dict:
         """Read until a message of this type has come."""
         async with asyncio.timeout(timeout):
             while True:
-                message = await self.ws.receive_json()
+                message = await self._next()
                 self.seen.append(message)
                 if message["type"] == "rooms":
                     self.rooms, self.devices = message["rooms"], message["devices"]
@@ -244,7 +262,7 @@ class Pc:
     async def read_until(self, check, timeout: float = 5) -> None:
         async with asyncio.timeout(timeout):
             while not check():
-                message = await self.ws.receive_json()
+                message = await self._next()
                 self.seen.append(message)
                 if message["type"] == "rooms":
                     self.rooms, self.devices = message["rooms"], message["devices"]

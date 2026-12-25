@@ -3,6 +3,7 @@
 //! What it shows is laid out as a list of `El`ements; painting, clicking and the keyboard all work from
 //! that one list. A click leaves here as an `Act`.
 
+use crate::app::camera::Lamp;
 use crate::app::cards;
 use crate::app::field;
 use crate::app::gdi::Buffer;
@@ -30,6 +31,7 @@ use windowsill::core::appearance::{clear, mix};
 use windowsill::core::chat::{Doing, Line};
 use windowsill::core::place::{flyout_rect, Rect};
 use windowsill::core::protocol::{Action, Device};
+use windowsill::core::settings::Bar;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Act {
@@ -60,6 +62,8 @@ pub enum Act {
     Edit {
         button: String,
     },
+    /// What a camera sees, in a window of its own.
+    Larger(String),
     /// Settings, where the popup is designed.
     Design,
     /// On a notification.
@@ -195,14 +199,22 @@ pub struct State {
     pub ask: Option<Question>,
     /// The assistant can be used.
     pub assistant: bool,
+    /// The text box for it among the tiles: above them, or below. None: there is none.
+    pub bar: Option<Bar>,
+    /// It can be spoken to.
+    pub voice: bool,
     /// Whether listening for "Okay Nabu" is muted. None: it is not on.
     pub mute: Option<bool>,
     /// Whether there are new notifications. None: there are none at all.
     pub bell: Option<bool>,
     /// The scene or button that was just pressed.
     pub ran: Option<String>,
-    /// Covers of what the media players play.
+    /// Covers of what the media players play, and what the cameras see.
     pub art: Vec<(String, Arc<Art>)>,
+    /// How old the pictures of the cameras are.
+    pub ages: Vec<(String, String)>,
+    /// The light at the door, on the page of its camera.
+    pub lamp: Option<Lamp>,
     /// The speakers that can play together with those on the screen.
     pub mates: Vec<(String, Vec<Mate>)>,
     /// Where the song on the open page is, and how long it is.
@@ -216,7 +228,7 @@ pub struct State {
 
 impl State {
     fn now(&self) -> Now<'_> {
-        Now { online: self.online, ran: self.ran.as_deref(), art: &self.art, mates: &self.mates, song: self.song }
+        Now { online: self.online, ran: self.ran.as_deref(), art: &self.art, ages: &self.ages, lamp: self.lamp.as_ref(), mates: &self.mates, song: self.song }
     }
 }
 
@@ -226,6 +238,8 @@ pub const AMBER: u32 = 0xffd76a;
 pub const W: f32 = 362.0;
 const HEAD: f32 = 54.0;
 const FOOT: f32 = 38.0;
+/// The text box among the tiles.
+const BAR: f32 = 56.0;
 /// From the popup to the edges of the screen.
 const EDGE: f32 = 12.0;
 
@@ -369,30 +383,40 @@ impl Maker {
     }
 
     /// The text field and the round button beside it, from `y` on.
-    fn field(&mut self, p: &Palette, talk: &Talk, y: f32, typed: bool, online: bool) {
+    fn field(&mut self, p: &Palette, (doing, voice): (Doing, bool), y: f32, typed: bool, online: bool) {
         let w = self.w;
         let back = field_back(p);
         self.put(14.0, y, w - 80.0, 44.0, Draw::Box { color: back, border: Some(mix(p.line, p.text, 0.12)), radius: 22.0, hot: None }, None);
         self.put(30.0, y + 12.0, w - 112.0, 20.0, Draw::Field, None);
-        let busy = talk.doing != Doing::Nothing;
-        let (icon, act) = match talk.doing {
+        let busy = doing != Doing::Nothing;
+        let (icon, act) = match doing {
             Doing::Listening => ("microphone", Act::Listen),
-            _ if typed || !talk.voice && !busy => ("send", Act::Ask(String::new())),
+            _ if typed || !voice && !busy => ("send", Act::Ask(String::new())),
             Doing::Thinking => ("stop", Act::Listen),
             Doing::Nothing => ("microphone", Act::Listen),
         };
-        let can = online && (typed || talk.voice || busy);
-        let (back, color) = match talk.doing {
+        let can = online && (typed || voice || busy);
+        let (back, color) = match doing {
             _ if !can => (clear(p.text, 0.08), p.text_faint),
             Doing::Listening => (RED, 0x2d0703),
             _ => (p.accent, p.on_accent),
         };
         let x = w - 58.0;
-        if talk.doing == Doing::Listening {
+        if doing == Doing::Listening {
             self.put(x, y, 44.0, 44.0, Draw::Halo { color: back }, None);
         }
         self.put(x, y, 44.0, 44.0, Draw::Box { color: back, border: None, radius: 22.0, hot: Some(mix(back, p.text, 0.12)) }, can.then_some(act));
         self.icon(x, y, 44.0, 44.0, icon, 22.0, color);
+    }
+}
+
+impl Maker {
+    /// The same among the tiles. (A question in front of it covers it, which a real text box would not let happen.)
+    fn bar(&mut self, p: &Palette, state: &State, y: f32, typed: bool) {
+        self.field(p, (Doing::Nothing, state.voice), y, typed, state.online);
+        if state.ask.is_some() {
+            self.els.retain(|e| !matches!(e.draw, Draw::Field));
+        }
     }
 }
 
@@ -409,6 +433,7 @@ fn field_back(p: &Palette) -> u32 {
 fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
     let popup = matches!(state.view, View::Grid { .. } | View::Page { alone: None, .. } | View::Notices(_) | View::Assistant(_));
     let (width, height) = if popup { popup_size(state.grid.0, state.grid.1) } else { (W, 0.0) };
+    let height = if state.bar.is_some() { height + BAR } else { height };
     let mut m = Maker::new(s, Zone::Head, width);
     let border = mix(p.line, p.text, 0.04);
     let card = Draw::Box { color: p.card, border: Some(p.line), radius: 7.0, hot: None };
@@ -555,7 +580,12 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
             if let Some(muted) = mute {
                 m.mute(p, end, muted);
             }
-            head = HEAD;
+            head = if matches!(state.view, View::Grid { .. }) && state.bar == Some(Bar::Top) {
+                m.bar(p, state, HEAD, typed);
+                HEAD + BAR
+            } else {
+                HEAD
+            };
         }
     }
 
@@ -655,7 +685,7 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
         foot += 34.0;
     }
     if let View::Assistant(talk) = &state.view {
-        m.field(p, talk, foot + 8.0, typed, state.online);
+        m.field(p, (talk.doing, talk.voice), foot + 8.0, typed, state.online);
         foot += FIELD_FOOT;
     }
     if let View::Grid { page, pages, .. } = &state.view {
@@ -669,6 +699,10 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
                 m.put(x, 7.0, 20.0, 24.0, Draw::Box { color: p.bg, border: None, radius: 0.0, hot: None }, Some(Act::Flip(i)));
                 m.put(x + 6.0, 15.0, 8.0, 8.0, Draw::Dot { color }, None);
             }
+        }
+        if state.bar == Some(Bar::Bottom) {
+            m.bar(p, state, foot, typed);
+            foot += BAR;
         }
     }
     // everything a menu would have is here
@@ -948,6 +982,11 @@ fn put_field() {
     }
 }
 
+/// Something on it was chosen with the Tab key: the arrows and Space are for that, not for the text field.
+pub fn steers() -> bool {
+    PANEL.with(|p| p.try_borrow().is_ok_and(|p| p.as_ref().is_some_and(|p| p.focus.is_some())))
+}
+
 /// The keyboard is with it.
 pub fn is_active() -> bool {
     is_open() && PANEL.with(|p| p.borrow().as_ref().is_some_and(|p| unsafe { GetForegroundWindow() } == p.hwnd))
@@ -961,11 +1000,13 @@ pub fn pointed_at() -> bool {
 }
 
 pub fn level(l: u8) {
-    let h = with(|p| {
-        p.level = l;
-        p.hwnd
-    });
-    if let Some(h) = h {
+    with(|p| p.level = l);
+    again();
+}
+
+/// A picture on it has changed.
+pub fn again() {
+    if let Some(h) = with(|p| p.hwnd) {
         unsafe {
             let _ = InvalidateRect(h, None, false);
         }
@@ -1332,7 +1373,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     None
                 }
                 0x21 | 0x22 => p.beside(wp.0 == 0x22),
-                0x0D if p.focus.is_none() && matches!(p.state.view, View::Assistant(_)) => p.typed.then(|| Act::Ask(String::new())),
+                0x0D if p.focus.is_none() && matches!(p.state.view, View::Assistant(_) | View::Grid { .. }) => p.typed.then(|| Act::Ask(String::new())),
                 0x0D | 0x20 => p.focus.as_ref().and_then(|f| p.find(f)).and_then(|e| e.act.clone()).filter(|a| !matches!(a, Act::Slide { .. })),
                 _ => None,
             });

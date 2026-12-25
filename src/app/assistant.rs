@@ -8,6 +8,7 @@ use crate::app::{sys, tray};
 use crate::SettingsWindow;
 use windowsill::core::chat::{ideas, Doing, News, Then};
 use windowsill::core::protocol;
+use windowsill::core::settings::Bar;
 
 /// The number of its shortcut, among those of the icons.
 pub const SHORTCUT: u32 = 2;
@@ -24,6 +25,8 @@ pub enum Set {
     Aloud(bool),
     Wake(bool),
     Muted(bool),
+    /// Off, above the tiles, below them.
+    Bar(i32),
 }
 
 impl App {
@@ -34,6 +37,11 @@ impl App {
         } else {
             (false, false)
         }
+    }
+
+    /// The text box among the tiles, if there is one.
+    pub(super) fn bar(&self) -> Option<Bar> {
+        Some(self.settings.assistant.bar).filter(|b| *b != Bar::Off && self.assistant().0)
     }
 
     /// None: it does not wait for "Okay Nabu". Else whether it is muted.
@@ -112,6 +120,8 @@ impl App {
             // (nothing is lost)
             return field::set(&text);
         }
+        // (it may have been typed among the tiles)
+        self.screen = Screen::Assistant;
         self.stop_talking();
         if let Some(m) = self.chat.ask(&text) {
             self.say(m);
@@ -120,6 +130,10 @@ impl App {
 
     /// The microphone button: starts, or says that everything was said, or gives up.
     pub(super) fn mic_button(&mut self) {
+        if self.screen != Screen::Assistant {
+            self.screen = Screen::Assistant;
+            return self.listen();
+        }
         match self.chat.doing {
             Doing::Nothing => self.listen(),
             Doing::Listening => {
@@ -226,6 +240,7 @@ impl App {
             Set::Aloud(on) => a.aloud = on,
             Set::Wake(on) => (a.wake, a.muted) = (on, false),
             Set::Muted(on) => a.muted = on,
+            Set::Bar(i) => a.bar = [Bar::Off, Bar::Top, Bar::Bottom][i.clamp(0, 2) as usize],
         }
         if !self.settings.assistant.aloud {
             self.voice.hush();

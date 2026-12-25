@@ -263,12 +263,13 @@ pub fn sizes(d: &Device, columns: usize) -> Vec<Size> {
         "media_player" | "climate" | "cover" | "valve" | "vacuum" | "humidifier" | "number" | "input_number" => true,
         "light" => tall || d.can_color || d.can_temp,
         "fan" => tall,
+        "camera" => true,
         _ => false,
     };
     if large {
         out.push(Size::Large);
     }
-    if d.kind == "media_player" && columns >= Size::Banner.cells().0 {
+    if matches!(d.kind.as_str(), "media_player" | "camera") && columns >= Size::Banner.cells().0 {
         out.push(Size::Banner);
     }
     out
@@ -279,6 +280,7 @@ pub fn first_size(d: &Device) -> Size {
     match d.kind.as_str() {
         "media_player" | "climate" => Size::Large,
         "volume" => Size::Tall,
+        "camera" => Size::Banner,
         "macro" => Size::Wide,
         _ => Size::Small,
     }

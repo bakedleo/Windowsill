@@ -65,6 +65,11 @@ pub fn data_dir() -> PathBuf {
     d
 }
 
+/// Porchlight is installed for this user: it shows who is at the door already.
+pub fn has_porchlight() -> bool {
+    std::env::var_os("LOCALAPPDATA").is_some_and(|d| PathBuf::from(d).join("Programs/Porchlight/porchlight.exe").is_file())
+}
+
 pub fn exe_dir() -> PathBuf {
     std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf())).unwrap_or_else(|| PathBuf::from("."))
 }

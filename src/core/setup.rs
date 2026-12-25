@@ -15,7 +15,9 @@ pub const NOT_ONE: &str = "This is not a Windowsill setup file";
 pub fn write(s: &Settings) -> String {
     let all = serde_json::to_value(s).unwrap_or_default();
     let mut setup: Map<String, Value> = PARTS.iter().filter_map(|k| Some((k.to_string(), all.get(k)?.clone()))).collect();
-    setup.insert("assistant".into(), json!({"shortcut": s.assistant.shortcut, "aloud": s.assistant.aloud}));
+    setup.insert("assistant".into(), json!({"shortcut": s.assistant.shortcut, "aloud": s.assistant.aloud, "bar": s.assistant.bar}));
+    // (whether it is on depends on what else the PC has)
+    setup.insert("door".into(), json!({"bell": s.door.bell, "camera": s.door.camera, "light": s.door.light}));
     serde_json::to_string_pretty(&json!({"windowsillSetup": FORMAT, "version": crate::VERSION, "setup": setup})).unwrap_or_default()
 }
 
@@ -38,9 +40,9 @@ pub fn read(file: &[u8], now: &Settings) -> Result<Settings, &'static str> {
             all[k] = part.clone();
         }
     }
-    for k in ["shortcut", "aloud"] {
-        if let Some(part) = setup.get("assistant").and_then(|a| a.get(k)) {
-            all["assistant"][k] = part.clone();
+    for (of, k) in [("assistant", "shortcut"), ("assistant", "aloud"), ("assistant", "bar"), ("door", "bell"), ("door", "camera"), ("door", "light")] {
+        if let Some(part) = setup.get(of).and_then(|a| a.get(k)) {
+            all[of][k] = part.clone();
         }
     }
     let mut s: Settings = serde_json::from_value(all).map_err(|_| "Something in this file cannot be read")?;
@@ -62,8 +64,10 @@ mod tests {
         from.connection.key = "SECRETKEY".into();
         from.connection.pc_id = "PCID".into();
         from.assistant.wake = true;
+        from.assistant.bar = crate::core::settings::Bar::Top;
         from.assistant.shortcut = "Ctrl+Alt+Q".into();
         from.pc.force = true;
+        from.door = crate::core::settings::Door { camera: "camera.x".into(), on: Some(true), ..Default::default() };
         let file = write(&from);
         for private in ["SECRETKEY", "PCID", "connection", "wake", "force"] {
             assert!(!file.contains(private), "{private}");
@@ -73,6 +77,8 @@ mod tests {
         here.last_pin_id = 900;
         let got = read(file.as_bytes(), &here).unwrap();
         assert_eq!((&got.popup, &got.pins, &got.buttons), (&from.popup, &from.pins, &from.buttons));
+        assert_eq!((got.door.camera.as_str(), got.door.on), ("camera.x", None));
+        assert_eq!(got.assistant.bar, crate::core::settings::Bar::Top);
         assert_eq!((got.connection.key.as_str(), got.assistant.shortcut.as_str(), got.assistant.wake, got.pc.force, got.last_pin_id), ("mine", "Ctrl+Alt+Q", false, false, 900));
     }
 

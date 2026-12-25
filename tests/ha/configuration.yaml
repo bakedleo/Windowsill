@@ -56,6 +56,9 @@ climate:
     target_temp: 21
     target_temp_step: 0.5
     initial_hvac_mode: "off"
+stream:
+camera:
+  - platform: test_player
 media_player:
   - platform: test_player
   - platform: universal
@@ -74,6 +77,14 @@ media_player:
 input_text:
   desk_hs: { initial: "30,60" }
 template:
+  - triggers:
+      - { trigger: event, event_type: test_ring }
+    event:
+      - name: Doorbell
+        unique_id: doorbell
+        device_class: doorbell
+        event_type: ring
+        event_types: "{{ ['ring'] }}"
   - light:
       - name: Desk Light
         unique_id: desk_light

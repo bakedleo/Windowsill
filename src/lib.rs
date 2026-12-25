@@ -7,6 +7,7 @@ pub mod core {
     pub mod button;
     pub mod chat;
     pub mod demo;
+    pub mod film;
     pub mod glyph;
     pub mod graph;
     pub mod home;

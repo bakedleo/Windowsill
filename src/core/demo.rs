@@ -4,7 +4,7 @@ use crate::core::button::Step;
 use crate::core::chat::News;
 use crate::core::home::apply;
 use crate::core::protocol::{Action, Device, FromHome, Mode, Room};
-use crate::core::settings::Settings;
+use crate::core::settings::{Door, Settings};
 use crate::core::tiles::{first_size, Layout, Page, Size, Tile};
 use crate::core::timers::Told;
 use serde_json::Value;
@@ -139,6 +139,8 @@ fn house() -> Vec<(&'static str, &'static str, Vec<(&'static str, Device)>)> {
                 ("lock.front_door", Device { state: s("locked"), ..d("lock", "Front door") }),
                 ("cover.garage", Device { class: s("garage"), state: s("closed"), can: all(&["open", "close", "stop"]), ..d("cover", "Garage door") }),
                 ("light.porch", Device { icon: s("mdi:coach-lamp"), ..light("Porch light", false, 0) }),
+                ("camera.front_door", Device { state: s("idle"), ..d("camera", "Front door camera") }),
+                ("binary_sensor.doorbell", Device { icon: s("mdi:doorbell"), state: s("off"), ..d("binary_sensor", "Doorbell") }),
                 ("vacuum.robot", Device { state: s("docked"), can: all(&["start", "pause", "stop", "dock"]), ..d("vacuum", "Vacuum") }),
                 ("script.good_night", Device { icon: s("mdi:weather-night"), ..d("script", "Good night") }),
             ],
@@ -154,6 +156,7 @@ fn dress(d: &mut Device) {
         ("lock", _) => ("Locked", Some("mdi:lock")),
         ("cover", "open") => ("Open", Some(if d.class.is_some() { "mdi:garage-open" } else { "mdi:blinds-open" })),
         ("cover", _) => ("Closed", Some(if d.class.is_some() { "mdi:garage" } else { "mdi:blinds" })),
+        ("binary_sensor", on) if d.class.is_none() => (if on == "on" { "On" } else { "Off" }, None),
         ("binary_sensor", "on") => ("Open", Some("mdi:window-open-variant")),
         ("binary_sensor", _) => ("Closed", Some("mdi:window-closed-variant")),
         ("vacuum", "cleaning") => ("Cleaning", None),
@@ -376,6 +379,7 @@ impl Demo {
         s.connection.key = "demo".into();
         s.connection.home = HOME.into();
         s.updates.mode = 2;
+        s.door = Door { bell: "binary_sensor.doorbell".into(), camera: "camera.front_door".into(), light: "light.porch".into(), on: Some(true) };
         let mut popup = Layout { pages: vec![Page { name: "Home".into(), ..Default::default() }, Page { name: "Upstairs".into(), ..Default::default() }], ..Default::default() };
         let mut put = |page: usize, id: &str, size: Option<Size>| {
             let (size, name, icon) = match self.devices.get(id) {
@@ -404,6 +408,7 @@ impl Demo {
         }
         put(1, "media_player.patio", Some(Size::Large));
         put(1, "media_player.bedroom", Some(Size::Wide));
+        put(1, "camera.front_door", None);
         for id in ["light.bedside", "fan.ceiling", "binary_sensor.window"] {
             put(1, id, None);
         }

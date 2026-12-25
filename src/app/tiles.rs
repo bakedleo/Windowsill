@@ -1,5 +1,6 @@
 //! The tiles of the popup, and the page of one device.
 
+use crate::app::camera::Lamp;
 use crate::app::cards::{self, device_icon, Face};
 use crate::app::look::{hues, in_its_color, look, Light, Look, ICON, INK};
 use crate::app::panel::{Act, Draw, Maker};
@@ -18,6 +19,8 @@ pub const LEFT: f32 = 14.0;
 pub const GAP: f32 = 10.0;
 pub const CELL: f32 = 76.0;
 const ROUND: f32 = 18.0;
+/// Behind the picture of a camera.
+const DARK: u32 = 0x1a2328;
 /// Above the first row.
 pub const TOP: f32 = 4.0;
 
@@ -51,6 +54,9 @@ pub struct Now<'a> {
     pub online: bool,
     pub ran: Option<&'a str>,
     pub art: &'a [(String, Arc<Art>)],
+    /// How old the pictures of cameras are.
+    pub ages: &'a [(String, String)],
+    pub lamp: Option<&'a Lamp>,
     pub mates: &'a [(String, Vec<Mate>)],
     pub song: Option<(u32, u32)>,
 }
@@ -172,6 +178,8 @@ pub fn kind_name(d: &Device) -> &'static str {
         "number" | "input_number" => "Number",
         "volume" => "Slider",
         "sensor" | "binary_sensor" => "Sensor",
+        "camera" => "Camera",
+        "event" => "Event",
         _ => "Device",
     }
 }
@@ -319,7 +327,7 @@ impl Maker {
         let icon = t.icon.clone();
         let art = now.art.iter().find(|a| a.0 == id && usable).map(|a| a.1.clone());
         match t.size {
-            Size::Banner => {
+            Size::Banner if d.kind != "camera" => {
                 self.put(x, y, w, h, plain(&l), Some(open.clone()));
                 self.cover(&l, art, &icon, (x + 12.0, y + 12.0), 138.0, 12.0);
                 let (tx, tw) = (x + 164.0, w - 176.0);
@@ -348,6 +356,20 @@ impl Maker {
                     self.disc(x + w - 52.0, y + 8.0, 44.0, 0xffffff, icon, 26.0, INK, Some(a));
                 }
             }
+            Size::Wide | Size::Large | Size::Banner if d.kind == "camera" => {
+                let wide = t.size != Size::Wide;
+                self.put(x, y, w, h, Draw::Tile { color: DARK, radius: ROUND, raised: true, glow: None }, Some(open.clone()));
+                match art {
+                    Some(art) => self.put(x, y, w, h, Draw::Picture { art, radius: ROUND, shade: true }, Some(open)),
+                    None => self.icon(x, y, w, h - 24.0, &icon, if wide { 40.0 } else { 26.0 }, 0x9aa7ad),
+                }
+                if let Some((_, age)) = now.ages.iter().find(|a| a.0 == id && usable && wide) {
+                    self.badge(x + 10.0, y + 10.0, age);
+                }
+                let name = if usable || d.available { t.name.clone() } else { format!("{}: not available", t.name) };
+                let (left, size) = if wide { (14.0, 14.0) } else { (10.0, 12.0) };
+                self.text(x + left, y + h - if wide { 31.0 } else { 25.0 }, w - 2.0 * left, 20.0, &name, size, 600, 0xffffff);
+            }
             Size::Small => {
                 self.put(x, y, w, h, plain(&l), Some(tap.unwrap_or(open)));
                 let state = match d.kind.as_str() {
@@ -356,6 +378,7 @@ impl Maker {
                     _ if ran => "Done".into(),
                     "climate" => d.target.or(d.current).map(|c| with_unit(&number(c), d.unit.as_deref())).unwrap_or_else(|| word(d)),
                     _ if own && d.on == Some(true) => format!("{} of {}", d.modes.iter().filter(|m| m.id != "open").count(), d.modes.len()),
+                    "camera" => String::new(),
                     _ if own || cards::is_chip(d) && is_own(id) || matches!(d.kind.as_str(), "scene" | "script") => String::new(),
                     _ => brief(d),
                 };
@@ -461,6 +484,54 @@ impl Maker {
                 self.icon(x, y, side, side, icon, side * 0.42, l.icon);
             }
         }
+    }
+
+    /// Words on a picture: how old it is, or that it is live.
+    pub fn badge(&mut self, x: f32, y: f32, words: &str) {
+        let f = font(12.0, 600, self.s);
+        let live = words == "Live";
+        let left = if live { 22.0 } else { 10.0 };
+        let w = measure(words, f) as f32 / self.s + left + 11.0;
+        self.put(x, y, w, 24.0, Draw::Box { color: clear(0x000000, 0.55), border: None, radius: 12.0, hot: None }, None);
+        if live {
+            self.put(x + 10.0, y + 8.5, 7.0, 7.0, Draw::Dot { color: 0xff5a4f }, None);
+        }
+        self.text(x + left, y, w - left, 24.0, words, 12.0, 600, 0xffffff);
+    }
+
+    /// The page of a camera. Returns where it ends.
+    fn camera(&mut self, p: &Palette, now: &Now, id: &str, l: &Look, mut y: f32) -> f32 {
+        let (x, w) = (16.0, self.w - 32.0);
+        let art = now.art.iter().find(|a| a.0 == id).map(|a| a.1.clone());
+        // (one at the door may be higher than wide)
+        let h = w / art.as_ref().map_or(16.0 / 9.0, |a| a.shape()).clamp(0.8, 2.4);
+        self.put(x, y, w, h, Draw::Tile { color: DARK, radius: 14.0, raised: false, glow: None }, None);
+        match art {
+            Some(art) => self.put(x, y, w, h, Draw::Picture { art, radius: 14.0, shade: false }, Some(Act::Larger(id.into()))),
+            None => self.centered(x, y, w, h, "Waiting for the picture", 13.0, 400, 0xc3ccd0),
+        }
+        if let Some((_, age)) = now.ages.iter().find(|a| a.0 == id) {
+            self.badge(x + 10.0, y + 10.0, age);
+        }
+        y += h + 12.0;
+        let n = 1 + now.lamp.is_some() as usize;
+        let bw = (w - 10.0 * (n - 1) as f32) / n as f32;
+        let button = |m: &mut Maker, x: f32, icon: &str, label: &str, on: bool, act: Act| {
+            let (back, ink) = if on { l.chosen } else { (l.key, l.text) };
+            m.put(x, y, bw, 58.0, Draw::Tile { color: back, radius: 14.0, raised: true, glow: None }, Some(act));
+            m.icon(x, y + 6.0, bw, 26.0, icon, 22.0, ink);
+            m.centered(x + 4.0, y + 33.0, bw - 8.0, 18.0, label, 12.0, 600, ink);
+        };
+        let mut at = x;
+        if let Some(lamp) = now.lamp {
+            let act = Act::Do { device: lamp.id.clone(), action: if lamp.on { Action::Off } else { Action::On } };
+            button(self, at, if lamp.on { "lightbulb-on" } else { "lightbulb-outline" }, &lamp.name, lamp.on, act);
+            at += bw + 10.0;
+        }
+        button(self, at, "arrow-expand", "Larger", false, Act::Larger(id.into()));
+        y += 70.0;
+        self.centered(x, y, w, 20.0, "The video runs only while this page is open.", 12.0, 400, p.text_dim);
+        y + 30.0
     }
 
     /// Back, play or pause, and on, from `x` on. 156 wide with a gap of 10.
@@ -735,6 +806,9 @@ impl Maker {
         if d.kind == "media_player" && !matches!(d.state.as_deref(), Some("off" | "standby") | None) {
             return self.music(p, now, id, d, &l, y) + 8.0;
         }
+        if d.kind == "camera" {
+            return self.camera(p, now, id, &l, y);
+        }
         if let Some((level, low)) = level {
             let (w, h) = (112.0, 250.0);
             let fill = look(p, hue, true, true).back;
@@ -772,7 +846,7 @@ impl Maker {
                 self.centered(16.0, y, self.w - 32.0, 60.0, &reading(d).unwrap_or_else(|| "Unknown".into()), 27.0, 600, p.text);
                 y += 70.0;
             }
-            "binary_sensor" => {
+            "binary_sensor" | "event" => {
                 self.centered(16.0, y, self.w - 32.0, 60.0, &word(d), 24.0, 600, p.text);
                 y += 70.0;
             }

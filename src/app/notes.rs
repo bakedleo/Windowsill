@@ -69,6 +69,10 @@ pub enum Then {
     Countdown(Chosen),
     /// On the live card of a device: ends what it is about, or leaves it.
     Live(String, bool),
+    /// The light at the door, on or off.
+    Lamp,
+    /// A camera, in a larger window.
+    Larger(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -113,6 +117,12 @@ pub struct Card {
     pub seconds: Option<u64>,
     pub closes: bool,
     pub sound: Sound,
+    /// The picture is live video: its width by height, in thousandths, and whether it runs.
+    pub live: Option<(u32, bool)>,
+    /// Its bar shows the time that is left.
+    pub counts: bool,
+    /// A window of its own in the middle of the screen; it never is in the stack.
+    pub large: bool,
 }
 
 impl Card {
@@ -132,6 +142,9 @@ impl Card {
             seconds: Some(SECONDS),
             closes: true,
             sound: Sound::Default,
+            live: None,
+            counts: false,
+            large: false,
         }
     }
 }
@@ -157,6 +170,8 @@ struct Note {
     drag: Option<Drag>,
     /// Milliseconds it is still shown.
     left: Option<u64>,
+    /// How wide it is, if not as wide as the others. Unscaled.
+    wide: Option<f32>,
     /// Since when it rings.
     rings: Option<u64>,
 }
@@ -231,7 +246,7 @@ fn plan(c: &Card, p: &Palette, s: f32, w: f32, out: bool, room: f32) -> Plan {
     if c.closes {
         corner(&mut m, "close", Do::Close);
     }
-    if out {
+    if out && !c.large {
         corner(&mut m, "tray-arrow-down", Do::Back);
     }
     let (x, wide) = (SIDE + 49.0, right - SIDE - 49.0);
@@ -255,13 +270,29 @@ fn plan(c: &Card, p: &Palette, s: f32, w: f32, out: bool, room: f32) -> Plan {
     let inner = w - 2.0 * SIDE;
     if let Some(art) = &c.picture {
         // (one from a camera loses a little above and below; a tall one stays recognizable)
-        let shape = if art.shape() >= 1.6 { art.shape().clamp(2.0, 2.6) } else { art.shape().max(1.2) };
-        let h = (inner / shape).min((room - y - 80.0).max(60.0));
+        let shape = if let Some((shape, _)) = c.live {
+            (shape as f32 / 1000.0).clamp(0.75, 2.4)
+        } else if art.shape() >= 1.6 {
+            art.shape().clamp(2.0, 2.6)
+        } else {
+            art.shape().max(1.2)
+        };
+        // (what a camera at the door sees may be higher than wide; there is no use in a card as high as the screen)
+        let most = if c.live.is_some() && !c.large { (inner * 0.95).min(room - y - 80.0) } else { room - y - 80.0 };
+        let h = (inner / shape).min(most.max(60.0));
         y += 9.0;
+        if c.live.is_some() {
+            m.put(SIDE, y, inner, h, Draw::Box { color: 0x141b1f, border: None, radius: 10.0, hot: None }, None);
+            let f = font(13.0, 400, s);
+            m.put(SIDE, y, inner, h, Draw::Text { text: "Waiting for the picture".into(), font: f, color: 0xc3ccd0, align: Align::Center }, None);
+        }
         m.put(SIDE, y, inner, h, Draw::Picture { art: art.clone(), radius: 10.0, shade: false }, None);
+        if c.live.is_some_and(|l| l.1) {
+            m.badge(SIDE + 8.0, y + 8.0, "Live");
+        }
         y += h;
     }
-    if let Some(b) = &c.bar {
+    if let Some(b) = c.bar.as_ref().filter(|_| !(c.counts && out)) {
         y += 10.0;
         m.put(SIDE, y, inner, 6.0, Draw::Box { color: mix(p.bg, p.text, 0.16), border: None, radius: 3.0, hot: None }, None);
         let part = b.part.clamp(0.0, 1.0);
@@ -337,7 +368,7 @@ impl Note {
 
     /// Lays it out for a screen of this scale.
     fn fit(&mut self, s: f32, columns: usize, room: i32) {
-        let w = panel::popup_size(columns, 1).0;
+        let w = self.wide.unwrap_or(panel::popup_size(columns, 1).0);
         self.sheet.pal = look::popup(&theme::palette());
         self.sheet.s = s;
         self.sheet.plan = plan(&self.card, &self.sheet.pal, s, w, self.out, room as f32 / s);
@@ -444,7 +475,7 @@ impl Notes {
     /// Where a dragged one would come into the stack: its order there, and the place.
     fn slot(&self, id: u32, at: Rect) -> Option<(u64, Rect)> {
         let p = self.place();
-        let n = self.all.iter().find(|n| n.id == id)?;
+        let n = self.all.iter().find(|n| n.id == id && !n.card.large)?;
         let others = self.read(&p, Some(id));
         let sizes: Vec<_> = others.iter().map(|m| m.size).collect();
         // (one that is outside may be laid out for another screen)
@@ -483,10 +514,15 @@ fn arrange() {
         for n in &mut x.all {
             // (its screen is gone)
             if n.out && n.drag.is_none() && !screens.iter().any(|s| s.intersects(&n.at)) {
-                n.out = false;
-                n.sheet.s = 0.0;
+                n.out = n.card.large;
+                if n.out {
+                    n.at = middle(p.work, n.size());
+                    again.push(n.hwnd);
+                } else {
+                    n.sheet.s = 0.0;
+                }
             }
-            let wide = (panel::popup_size(columns, 1).0 * n.sheet.s).round() as i32;
+            let wide = (n.wide.unwrap_or(panel::popup_size(columns, 1).0) * n.sheet.s).round() as i32;
             let other = !n.out && n.sheet.s != p.scale() || n.sheet.pal != pal || n.sheet.plan.w != wide;
             if other && n.drag.is_none() {
                 let s = if n.out { n.sheet.s } else { p.scale() };
@@ -533,6 +569,16 @@ fn arrange() {
         let p = x.place();
         x.publish(&p);
     });
+}
+
+fn middle(work: Rect, (w, h): (i32, i32)) -> Rect {
+    Rect::new(work.x + (work.w - w) / 2, work.y + ((work.h - h) / 2).max(0), w, h)
+}
+
+/// The video on these has a new picture.
+pub fn again(art: &Arc<Art>) {
+    let all = with(|x| x.all.iter().filter(|n| n.card.picture.as_ref() == Some(art)).map(|n| n.hwnd).collect::<Vec<_>>());
+    all.unwrap_or_default().into_iter().for_each(paint_again);
 }
 
 fn paint_again(h: HWND) {
@@ -615,6 +661,7 @@ pub fn show(card: Card) {
         change(card, true);
     } else {
         let hwnd = window();
+        let mut placed = None;
         let old = with(|x| {
             x.last += 1;
             let mut n = Note {
@@ -628,17 +675,32 @@ pub fn show(card: Card) {
                 slide: None,
                 drag: None,
                 left: card.seconds.map(|s| s * 1000),
+                wide: None,
                 rings: (sound == Sound::Alarm).then(mono_ms),
                 card,
             };
             let p = x.place();
+            if n.card.large {
+                // (three fifths of the screen, whatever shape the picture has)
+                let shape = n.card.live.map_or(1.78, |l| l.0 as f32 / 1000.0);
+                let (w, h) = (p.work.w as f32 / p.scale(), p.work.h as f32 / p.scale());
+                n.wide = Some((h * 0.6 * shape).min(w * 0.6).clamp(320.0, 1400.0));
+            }
             n.fit(p.scale(), x.wanted.columns, p.work.h - 2 * stack::shared_gap(p.dpi));
+            if n.card.large {
+                n.out = true;
+                n.at = middle(p.work, n.size());
+                placed = Some(n.at);
+            }
             n.order = x.end(&p, n.id);
             x.all.push(n);
             let stacked = x.all.iter().filter(|n| !n.out).count();
             let oldest = x.all.iter().filter(|n| !n.out && n.card.seconds.is_some() && n.drag.is_none()).min_by_key(|n| n.id);
             oldest.filter(|_| stacked > MOST).map(|n| n.id)
         });
+        if let Some(at) = placed {
+            jump(hwnd, at);
+        }
         // (Windows makes the window known to others only once it is shown, which arranging does)
         if let Some(Some(id)) = old {
             close(id);
@@ -649,11 +711,14 @@ pub fn show(card: Card) {
 }
 
 /// Changes one that is there. `anew`: its time starts again. Returns whether there is one.
-pub fn change(card: Card, anew: bool) -> bool {
+pub fn change(mut card: Card, anew: bool) -> bool {
     let changed = with(|x| {
         let columns = x.wanted.columns;
         let p = x.place();
         let n = x.all.iter_mut().find(|n| n.card.key == card.key)?;
+        if card.counts && !anew {
+            card.bar = n.card.bar.clone();
+        }
         if n.card == card && !anew {
             return Some(None);
         }
@@ -750,7 +815,7 @@ pub fn done(id: u32, what: Do) -> Option<(String, Option<Then>, String)> {
     };
     let typed = if what == Do::Send { field::take_from(h) } else { String::new() };
     // (the countdown goes when the app says so, and a live card says what comes of it)
-    if !matches!(then, Some(Then::Countdown(_) | Then::Live(_, true))) {
+    if !matches!(then, Some(Then::Countdown(_) | Then::Live(_, true) | Then::Lamp)) {
         close(id);
     }
     Some((card.past, then, typed))
@@ -778,7 +843,7 @@ pub fn tick(now: u64, away: bool) {
         let since = now.saturating_sub(std::mem::replace(&mut x.ticked, now)).min(1000);
         // (the mouse on one of them stops the clock of all: they would move away below it)
         let busy = x.all.iter().any(|n| n.drag.is_some() || !n.out && inside_rect(&n.at, pt) || field::has_focus(n.hwnd));
-        let mut over = vec![];
+        let (mut over, mut fewer) = (vec![], vec![]);
         if !busy && !away && !tray::menu_open() {
             // (a reply that is half written waits)
             for n in x.all.iter_mut().filter(|n| !n.out && field::is_empty_in(n.hwnd)) {
@@ -787,7 +852,18 @@ pub fn tick(now: u64, away: bool) {
                     if *left == 0 {
                         over.push(n.id);
                     }
+                    if let (true, Some(b), Some(all)) = (n.card.counts, &mut n.card.bar, n.card.seconds) {
+                        b.part = *left as f32 / (all * 1000) as f32;
+                        fewer.push(n.id);
+                    }
                 }
+            }
+        }
+        if !fewer.is_empty() {
+            let (p, columns) = (x.place(), x.wanted.columns);
+            for n in x.all.iter_mut().filter(|n| fewer.contains(&n.id)) {
+                n.fit(n.sheet.s, columns, p.work.h - 2 * stack::shared_gap(p.dpi));
+                paint_again(n.hwnd);
             }
         }
         let mut quiet = false;
@@ -933,7 +1009,7 @@ fn dropped(h: HWND) {
 fn menu(h: HWND) {
     let Some(Some((id, out, closes, many))) = with(|x| {
         let many = x.all.iter().filter(|n| n.card.closes).count() > 1;
-        x.find(h).map(|n| (n.id, n.out, n.card.closes, many))
+        x.find(h).map(|n| (n.id, n.out && !n.card.large, n.card.closes, many))
     }) else {
         return;
     };

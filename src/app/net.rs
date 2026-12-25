@@ -28,6 +28,12 @@ pub enum NetMsg {
         picture: String,
         art: Option<Arc<Art>>,
     },
+    /// Of what a camera sees: the number of the watch, the kind and what it holds.
+    Film {
+        seq: u32,
+        kind: u8,
+        data: Vec<u8>,
+    },
     /// Not connected, and why. It is tried again by itself.
     Offline(String),
     /// Home Assistant does not take this PC (any more). Not tried again.
@@ -93,7 +99,9 @@ pub fn demo(rt: &tokio::runtime::Runtime, run: u64) -> Link {
     let (tx, mut rx) = unbounded_channel();
     rt.spawn(async move {
         let mut home = windowsill::core::demo::Demo::default();
-        let say = |msg| post(Cmd::Net { run, msg });
+        let say = move |msg| post(Cmd::Net { run, msg });
+        let begin = Instant::now();
+        let mut watches: std::collections::HashMap<u64, tokio::task::JoinHandle<()>> = Default::default();
         say(NetMsg::Online { home: windowsill::core::demo::HOME.into(), version: windowsill::VERSION.into() });
         say(NetMsg::Message(home.everything()));
         say(NetMsg::Message(FromHome::Assist { on: true, voice: true }));
@@ -102,6 +110,23 @@ pub fn demo(rt: &tokio::runtime::Runtime, run: u64) -> Link {
                 if let Some((id, picture)) = home.picture(&text) {
                     let art = Some(Arc::new(pictures::made_up(&picture)));
                     say(NetMsg::Picture { id, picture, art });
+                    continue;
+                }
+                let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+                let id = v["id"].as_str().unwrap_or("").to_string();
+                if v["type"] == "picture" && id.starts_with("camera.") {
+                    let art = Some(Arc::new(Art::new(pictures::porch(begin.elapsed().as_secs_f32()))));
+                    say(NetMsg::Picture { id, picture: protocol::CAMERA.into(), art });
+                    continue;
+                }
+                if let Some(seq) = v["seq"].as_u64().filter(|_| v["type"] == "watch") {
+                    if let Some(w) = watches.remove(&seq) {
+                        w.abort();
+                    }
+                    if v["stop"] != true {
+                        let film = move |kind, data| say(NetMsg::Film { seq: seq as u32, kind, data });
+                        watches.insert(seq, tokio::spawn(made_up_film(begin, v["video"] == true, film)));
+                    }
                     continue;
                 }
                 // (about as long as a light takes)
@@ -120,6 +145,29 @@ pub fn demo(rt: &tokio::runtime::Runtime, run: u64) -> Link {
         }
     });
     Link { tx }
+}
+
+/// What the camera of the demo sees: drawn, or a recorded one from the file in WINDOWSILL_FILM (each part its
+/// kind, its length and what it holds).
+async fn made_up_film(begin: Instant, video: bool, film: impl Fn(u8, Vec<u8>)) {
+    if let Some(all) = std::env::var_os("WINDOWSILL_FILM").filter(|_| video).and_then(|f| std::fs::read(f).ok()) {
+        let mut at = 0;
+        while let Some(head) = all.get(at..at + 5) {
+            let len = u32::from_le_bytes([head[1], head[2], head[3], head[4]]) as usize;
+            let Some(data) = all.get(at + 5..at + 5 + len) else { return };
+            film(head[0], data.to_vec());
+            at += 5 + len;
+        }
+        return;
+    }
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    loop {
+        let mut png = std::io::Cursor::new(vec![]);
+        if pictures::porch(begin.elapsed().as_secs_f32()).write_to(&mut png, image::ImageFormat::Png).is_ok() {
+            film(3, png.into_inner());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 /// Why a connection ended.
@@ -187,6 +235,7 @@ async fn session(run: u64, t: &Target, tls: Arc<rustls::ClientConfig>, rx: &mut 
         return failed("The connection broke off");
     }
     let mut online = false;
+    let mut pieces = protocol::Pieces::default();
     loop {
         tokio::select! {
             order = rx.recv() => match order {
@@ -211,6 +260,12 @@ async fn session(run: u64, t: &Target, tls: Arc<rustls::ClientConfig>, rx: &mut 
                     Err(_) => return failed("Home Assistant stopped answering"),
                     Ok(None) | Ok(Some(Err(_))) | Ok(Some(Ok(Message::Close(_)))) => return failed("Home Assistant closed the connection"),
                     Ok(Some(Ok(Message::Text(text)))) => text,
+                    Ok(Some(Ok(Message::Binary(piece)))) => {
+                        if let Some((seq, kind, data)) = pieces.add(&piece) {
+                            post(Cmd::Net { run, msg: NetMsg::Film { seq, kind, data } });
+                        }
+                        continue;
+                    }
                     Ok(Some(Ok(_))) => continue,
                 };
                 match protocol::read(&text) {

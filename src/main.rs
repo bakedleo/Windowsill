@@ -14,10 +14,13 @@ mod app {
     pub mod assistant;
     pub mod auto;
     pub mod buttons;
+    pub mod camera;
     pub mod cards;
+    pub mod decoder;
     pub mod designer;
     pub mod ears;
     pub mod field;
+    pub mod film;
     pub mod gdi;
     pub mod graph;
     pub mod live;
@@ -249,6 +252,7 @@ fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::A
                 // the assistant: its page, or a question
                 "assistant" => push(Cmd::Panel(if arg.is_empty() { app::panel::Act::Assistant } else { app::panel::Act::Ask(arg.clone()) })),
                 "type" => app::field::set(&arg),
+                "bar" => push(Cmd::Ui(app::ui::UiAct::Assistant(app::assistant::Set::Bar(number as i32)))),
                 "listen" => push(Cmd::Panel(app::panel::Act::Listen)),
                 "woken" => push(Cmd::Woken),
                 "mute" => push(Cmd::Panel(app::panel::Act::Mute)),
@@ -281,6 +285,8 @@ fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::A
                 "offline" => state.borrow_mut().pretend_offline(),
                 // the page of a device on the popup
                 "open" => push(Cmd::Panel(app::panel::Act::Open { device: arg.clone() })),
+                "flip" => push(Cmd::Panel(app::panel::Act::Flip(number as usize))),
+                "larger" => push(Cmd::Panel(app::panel::Act::Larger(arg.clone()))),
                 "icons" => app::tray::picture(&arg),
                 "quit" => push(Cmd::Quit),
                 other => log::warn!("script: unknown action {other}"),
