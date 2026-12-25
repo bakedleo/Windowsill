@@ -83,6 +83,9 @@
         "reminder": "Reminder",
         "none": "No sound"
       }
+    },
+    "state": {
+      "options": { "on": "On", "off": "Off", "toggle": "The other way around" }
     }
   },
   "services": {
@@ -116,9 +119,66 @@
     },
     "shut_down": {
       "name": "Shut down with a warning",
-      "description": "The PC shows for a while that it will shut down. Whoever sits there can shut it down now, get 30 more minutes, or skip it. Without an answer it shuts down.",
+      "description": "The PC shows for a while that it will shut down. Whoever sits there can delay it by 30 minutes, cancel it, or have it at once. Without an answer it shuts down.",
       "fields": {
-        "warning": { "name": "Warning time", "description": "How long before it shuts down, 1 minute to 1 hour." }
+        "warning": { "name": "Warning time", "description": "How long before it shuts down, up to 1 hour. 0: at once." },
+        "force": { "name": "Despite unsaved work", "description": "Closes programs that hold it up, and what is not saved in them is lost. The PC has to allow it." }
+      }
+    },
+    "sleep": {
+      "name": "Sleep with a warning",
+      "description": "The PC shows for a while that it will go to sleep. Whoever sits there can delay it by 30 minutes, cancel it, or have it at once.",
+      "fields": {
+        "warning": { "name": "Warning time", "description": "How long before it goes to sleep, up to 1 hour. 0: at once." }
+      }
+    },
+    "restart": {
+      "name": "Restart with a warning",
+      "description": "The PC shows for a while that it will restart. Whoever sits there can delay it by 30 minutes, cancel it, or have it at once.",
+      "fields": {
+        "warning": { "name": "Warning time", "description": "How long before it restarts, up to 1 hour. 0: at once." },
+        "force": { "name": "Despite unsaved work", "description": "Closes programs that hold it up, and what is not saved in them is lost. The PC has to allow it." }
+      }
+    },
+    "hibernate": {
+      "name": "Hibernate with a warning",
+      "description": "The PC shows for a while that it will hibernate. Whoever sits there can delay it by 30 minutes, cancel it, or have it at once.",
+      "fields": {
+        "warning": { "name": "Warning time", "description": "How long before it hibernates, up to 1 hour. 0: at once." }
+      }
+    },
+    "sign_out": {
+      "name": "Sign out with a warning",
+      "description": "The PC shows for a while that whoever is signed in will be signed out. Whoever sits there can delay it by 30 minutes, cancel it, or have it at once.",
+      "fields": {
+        "warning": { "name": "Warning time", "description": "How long before it signs out, up to 1 hour. 0: at once." },
+        "force": { "name": "Despite unsaved work", "description": "Closes programs that hold it up, and what is not saved in them is lost. The PC has to allow it." }
+      }
+    },
+    "lock": {
+      "name": "Lock",
+      "description": "Locks the PC at once."
+    },
+    "monitors": {
+      "name": "Monitors",
+      "description": "Turns the picture of all monitors of a PC on or off. The PC itself keeps running, and a moved mouse turns them on again.",
+      "fields": {
+        "state": { "name": "State", "description": "On, off, or the other way around." }
+      }
+    },
+    "mute": {
+      "name": "Mute",
+      "description": "Turns the sound of a PC off or on again.",
+      "fields": {
+        "state": { "name": "Muted", "description": "On: no sound. Off: sound again. Or the other way around." }
+      }
+    },
+    "set_volume": {
+      "name": "Set volume",
+      "description": "Sets how loud a PC is, or makes it louder or quieter.",
+      "fields": {
+        "level": { "name": "Volume", "description": "Of the sound device in use. Either this, or a change." },
+        "change": { "name": "Change", "description": "How much louder, or with a minus how much quieter." }
       }
     },
     "announce": {

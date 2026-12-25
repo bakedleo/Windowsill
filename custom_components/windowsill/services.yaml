@@ -139,13 +139,115 @@ clear_notification:
       example: garage
       selector:
         text:
+lock:
+  target:
+    entity:
+      - integration: windowsill
 shut_down:
   target:
     entity:
       - integration: windowsill
-        domain: button
   fields:
     warning:
       default: "00:10:00"
       selector:
         duration:
+    force:
+      default: false
+      selector:
+        boolean:
+sleep:
+  target:
+    entity:
+      - integration: windowsill
+  fields:
+    warning:
+      default: "00:10:00"
+      selector:
+        duration:
+restart:
+  target:
+    entity:
+      - integration: windowsill
+  fields:
+    warning:
+      default: "00:10:00"
+      selector:
+        duration:
+    force:
+      default: false
+      selector:
+        boolean:
+hibernate:
+  target:
+    entity:
+      - integration: windowsill
+  fields:
+    warning:
+      default: "00:10:00"
+      selector:
+        duration:
+sign_out:
+  target:
+    entity:
+      - integration: windowsill
+  fields:
+    warning:
+      default: "00:10:00"
+      selector:
+        duration:
+    force:
+      default: false
+      selector:
+        boolean:
+monitors:
+  target:
+    entity:
+      - integration: windowsill
+  fields:
+    state:
+      required: true
+      default: toggle
+      selector:
+        select:
+          translation_key: state
+          options:
+            - "on"
+            - "off"
+            - toggle
+mute:
+  target:
+    entity:
+      - integration: windowsill
+  fields:
+    state:
+      required: true
+      default: toggle
+      selector:
+        select:
+          translation_key: state
+          options:
+            - "on"
+            - "off"
+            - toggle
+set_volume:
+  target:
+    entity:
+      - integration: windowsill
+  fields:
+    level:
+      example: 40
+      selector:
+        number:
+          min: 0
+          max: 100
+          unit_of_measurement: "%"
+          mode: slider
+    change:
+      example: -10
+      selector:
+        number:
+          min: -100
+          max: 100
+          unit_of_measurement: "%"
+          mode: slider

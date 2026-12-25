@@ -15,6 +15,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import CONF_PC_ID, DOMAIN
 from .hub import Hub, WindowsillConfigEntry
+from .names import name_of
 from .pc import PcEntity, Report, follow_pcs
 
 SENSORS = {
@@ -79,7 +80,9 @@ class ConnectedSensor(BinarySensorEntity):
         self._pc = pc.subentry_id
         pc_id = pc.data[CONF_PC_ID]
         self._attr_unique_id = f"{pc_id}_connected"
-        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, pc_id)}, name=pc.title, model="Windows PC")
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, pc_id)}, name=name_of(pc), model="Windows PC"
+        )
 
     @property
     def is_on(self) -> bool:

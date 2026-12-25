@@ -9,6 +9,7 @@ use crate::app::ears::Ears;
 use crate::app::net::{self, Link, NetMsg, Target};
 use crate::app::notify::When;
 use crate::app::numbers::Known;
+use crate::app::weather::Forecast;
 use crate::app::panel::{self, Act, Light, NoticeRow, Question, RoomRow, State, View};
 use crate::app::pictures::Art;
 use crate::app::tiles::{self, Mate, TileView};
@@ -150,6 +151,8 @@ pub struct App {
     art: HashMap<String, (String, Option<Arc<Art>>)>,
     /// The last day of the sensors that were looked at, and when it was asked for.
     pub(super) days: HashMap<String, (u64, Known)>,
+    /// What weather services expect, and when they were asked.
+    pub(super) forecasts: HashMap<String, (u64, Arc<Forecast>)>,
     /// Sensors that are beyond a limit, and on which side.
     pub(super) beyond: HashMap<String, Side>,
     pub(super) live: crate::app::live::Live,
@@ -221,6 +224,7 @@ impl App {
             art: HashMap::new(),
             integration: None,
             days: HashMap::new(),
+            forecasts: HashMap::new(),
             beyond: HashMap::new(),
             live: Default::default(),
             cameras: Default::default(),
@@ -432,6 +436,7 @@ impl App {
         let error = match PcAction::read(action, data) {
             None => "This version of Windowsill cannot do that",
             Some(a) if !self.settings.pc.allows(a) => "This PC does not allow that",
+            Some(_) if data.get("force").and_then(serde_json::Value::as_bool) == Some(true) && !self.settings.pc.force => "This PC does not allow a shutdown despite unsaved work",
             Some(a) => {
                 log::info!("Home Assistant asks: {a:?}");
                 if !a.counts_down() {
@@ -440,10 +445,13 @@ impl App {
                 }
                 // (asked again: the time that runs already counts)
                 if self.countdown.map(|c| c.action) != Some(a) {
-                    let plan = Plan::new(a, data, sys::mono_ms());
+                    let plan = Plan::new(a, data, sys::mono_ms(), self.settings.pc.delay);
                     self.countdown = Some(plan);
-                    self.countdown_shown = true;
-                    self.show_countdown(&plan);
+                    // (at once: the next tick does it, when the answer is on its way)
+                    self.countdown_shown = plan.span > 0;
+                    if self.countdown_shown {
+                        self.show_countdown(&plan);
+                    }
                 }
                 self.answer(seq, None);
                 return;
@@ -476,7 +484,7 @@ impl App {
 
     /// Ends the countdown, and with `now` does what it was for.
     fn end_countdown(&mut self, now: bool) {
-        let Some(Plan { action: a, .. }) = self.countdown.take() else {
+        let Some(Plan { action: a, force, .. }) = self.countdown.take() else {
             return;
         };
         self.countdown_shown = false;
@@ -484,7 +492,7 @@ impl App {
         log::info!("{a:?}: {}", if now { "now" } else { "cancelled" });
         if now {
             self.save();
-            pc::act(a, self.settings.pc.force, tray::window(), None);
+            pc::act(a, force.unwrap_or(true) && self.settings.pc.force, tray::window(), None);
         }
     }
 
@@ -495,6 +503,7 @@ impl App {
         self.art.clear();
         // (what was missed meanwhile has to come from Home Assistant)
         self.days.clear();
+        self.forecasts.clear();
         (self.slide, self.ask) = (None, None);
         self.forget_cameras();
         self.assistant_offline();
@@ -669,6 +678,7 @@ impl App {
             NetMsg::Message(FromHome::AssistEvent(n)) => self.assistant_news(n),
             NetMsg::Message(FromHome::Timers { run, timers, done }) => self.timers_came(&run, timers, &done),
             NetMsg::Message(FromHome::History { id, points }) => self.day_came(id, points),
+            NetMsg::Message(FromHome::Forecast { id, hours, days }) => self.forecast_came(id, hours, days),
             NetMsg::Message(FromHome::PcCommand { seq, action, data }) => self.asked(seq, &action, &data),
             NetMsg::Message(_) => {}
         }
@@ -847,6 +857,7 @@ impl App {
             ages,
             lamp: self.page_device().and_then(|id| self.lamp(&id)),
             graph: self.graph(),
+            forecast: self.forecast(),
             timers: self.timer_rows(),
             lines: self.live_lines(),
             mates: self.shown_devices().into_iter().filter_map(|id| Some((self.mates(&id)?, id))).map(|(m, id)| (id, m)).collect(),
@@ -1026,6 +1037,7 @@ impl App {
             self.want_covers();
             self.want_stills();
             self.want_day();
+            self.want_forecast();
             panel::update(self.panel_state());
         }
         if self.settings_open() {
@@ -1070,6 +1082,7 @@ impl App {
         (self.note, self.ask) = (None, None);
         self.want_covers();
         self.want_day();
+        self.want_forecast();
         panel::show(self.panel_state(), icon, None, false);
         self.refresh();
     }

@@ -8,6 +8,7 @@ use crate::app::cards;
 use crate::app::field;
 use crate::app::gdi::Buffer;
 use crate::app::graph::{self, Graph};
+use crate::app::weather::Forecast;
 use crate::app::live::Line as LiveLine;
 use crate::app::look;
 use crate::app::pictures::Art;
@@ -225,6 +226,8 @@ pub struct State {
     pub song: Option<(u32, u32)>,
     /// The last day of the sensor whose page is open.
     pub graph: Option<Arc<Graph>>,
+    /// What the weather service whose page is open expects.
+    pub forecast: Option<Arc<Forecast>>,
     pub timers: Vec<windowsill::core::timers::Row>,
     /// Live cards.
     pub lines: Vec<LiveLine>,
@@ -651,6 +654,9 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
             if let Some(graph) = &state.graph {
                 m.put(16.0, y, m.w - 32.0, graph::HEIGHT, Draw::Graph { graph: graph.clone(), color: look::graph(p, id, device) }, None);
                 y += graph::HEIGHT + 8.0;
+            }
+            if let Some(f) = &state.forecast {
+                y = m.forecast(p, f, look::graph(p, id, device), y);
             }
             (m.w, m.dx) = (width, 0.0);
             y += 8.0;

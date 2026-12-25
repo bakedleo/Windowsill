@@ -515,6 +515,37 @@ async def test_the_last_day_of_a_sensor(s, pc):
     assert not [m for m in pc.seen if m["type"] == "history"]
 
 
+async def test_weather_and_its_forecast(s, pc):
+    room = await share(s, "Garden", [s.pc_sub], more_devices=["weather.outside"])
+    await pc.read_until(lambda: len(pc.rooms) == 2)
+    outside = pc.device("Outside")
+    told = pc.devices[outside]
+    want = {"kind": "weather", "available": True, "state": "partlycloudy", "text": "Partly cloudy"}
+    want |= {"current": 4.5, "unit": "°C", "humidity": 53, "wind": 20, "wind_unit": "km/h"}
+    assert want.items() <= told.items(), told
+    assert told["icon"] == "mdi:weather-partly-cloudy"
+    # it is only to look at
+    assert not (await pc.command(id=outside, action="turn_on"))["ok"]
+    await pc.ws.send_json({"type": "forecast", "id": outside})
+    got = await pc.read("forecast")
+    # what is over is left out
+    assert [h["temp"] for h in got["hours"]] == list(range(24))
+    assert (got["hours"][0]["sky"], got["hours"][0]["rain"]) == ("sunny", 10)
+    assert len(got["days"]) == 7
+    tonight, tomorrow = got["days"][:2]
+    assert (tonight["sky"], tonight["high"], tonight["low"], tonight["rain"]) == ("cloudy", None, -3, None)
+    assert (tomorrow["sky"], tomorrow["high"], tomorrow["low"], tomorrow["rain"]) == ("rainy", 10, 2, 60)
+    # nothing about what is no weather, or not shared with this PC
+    pc.seen.clear()
+    for ref in (pc.device("Heater"), "weather.outside", None, ["x"]):
+        await pc.ws.send_json({"type": "forecast", "id": ref})
+    await s.home.remove_subentry(s.entry, room["subentry_id"])
+    await pc.read_until(lambda: len(pc.rooms) == 1)
+    await pc.ws.send_json({"type": "forecast", "id": outside})
+    assert (await pc.command(id=pc.device("Heater"), action="turn_off"))["ok"]
+    assert not [m for m in pc.seen if m["type"] == "forecast"]
+
+
 async def test_a_long_day_gets_short():
     spec = importlib.util.spec_from_file_location("history", REPO / "custom_components/windowsill/history.py")
     history = importlib.util.module_from_spec(spec)
@@ -684,6 +715,28 @@ async def test_closing_the_dialog_ends_the_code(s):
     flow = await s.home.open_dialog(s.entry, "pc")
     await s.home.close_dialog(flow)
     assert (await Pc(s.home, "LATE").pair(flow["description_placeholders"]["code"]))[0] == 403
+
+
+async def test_names_are_listed_by_kind(s, pc):
+    room = await share(s, "Attic", [s.pc_sub], more_devices=["input_boolean.secret"])
+    assert room["title"] == "Room: Attic"
+    await pc.read_until(lambda: "Attic" in [r["name"] for r in pc.rooms])
+    # a new name given on the page of the integration
+    await s.home.ws(
+        type="config_entries/subentries/update",
+        entry_id=s.entry,
+        subentry_id=room["subentry_id"],
+        title="Loft",
+    )
+    await pc.read_until(lambda: "Loft" in [r["name"] for r in pc.rooms])
+    assert (await s.home.subentries(s.entry))["Loft"]["title"] == "Room: Loft"
+    flow = await s.home.open_dialog(s.entry, "room", room["subentry_id"])
+    fields = {f["name"]: f.get("description", {}).get("suggested_value") for f in flow["data_schema"]}
+    assert fields["name"] == "Loft"
+    await s.home.close_dialog(flow)
+    names = [d["name"] for d in await s.home.ws(type="config/device_registry/list")]
+    assert "TEST-PC" in names and not [n for n in names if n and n.startswith("PC:")]
+    await s.home.remove_subentry(s.entry, room["subentry_id"])
 
 
 async def test_sharing_changes_at_once(s, pc):
@@ -870,12 +923,53 @@ async def test_pc_is_asked(s, den):
         True,
     )
     assert await ask("windowsill.shut_down", "button.den_shut_down", yes, warning="00:15:00") == (
-        {"action": "shut_down", "data": {"warn": 15}},
+        {"action": "shut_down", "data": {"warn": 15, "force": False}},
         True,
     )
-    for entity, warning in (("button.den_lock", "00:10:00"), ("button.den_shut_down", "05:00:00")):
+    # the whole PC as the target
+    device = await s.home.ws(type="config/device_registry/list")
+    device = next(d["id"] for d in device if d["name"] == "DEN")
+    den.seen.clear()
+    assert (await ask("windowsill.shut_down", [], yes, device_id=device))[0]["data"] == {
+        "warn": 10,
+        "force": False,
+    }
+    assert len([m for m in den.seen if m["type"] == "pc_command"]) == 1
+
+    async def act(action: str, **data) -> tuple[str, dict]:
+        asked, good = await ask(f"windowsill.{action}", [], yes, device_id=device, **data)
+        assert good
+        return asked["action"], asked["data"]
+
+    assert await act("lock") == ("lock", {})
+    assert await act("sleep", warning="00:00:20") == ("sleep", {"warn": 1})
+    assert await act("sleep", warning=0) == ("sleep", {"warn": 0})
+    assert await act("monitors", state=False) == ("monitors", {"on": False})
+    assert await act("monitors", state="toggle") == ("monitors", {"on": False})
+    assert await act("mute", state="toggle") == ("muted", {"on": True})
+    assert await act("set_volume", level=12.4) == ("volume", {"level": 12})
+    assert await act("set_volume", change=-10) == ("volume", {"level": 30})
+    assert await act("set_volume", change=90) == ("volume", {"level": 100})
+
+    async def fails(action: str, target: str = device, **data) -> None:
+        den.seen.clear()
         with pytest.raises(AssertionError):
-            await s.home.call("windowsill.shut_down", entity, warning=warning)
+            await s.home.call(f"windowsill.{action}", [], device_id=target, **data)
+        assert not [m for m in den.seen if m["type"] == "pc_command"]
+
+    await fails("shut_down", warning="05:00:00")
+    await fails("set_volume")
+    await fails("set_volume", level=5, change=5)
+    await fails("mute", state="maybe")
+    # not allowed at the PC
+    await fails("restart")
+    await fails("shut_down", force=True)
+    # nothing that has Windowsill
+    await fails("lock", target="nothing")
+    with pytest.raises(AssertionError):
+        await s.home.call("windowsill.lock", "switch.heater")
+    await tell(s, den, [*everything, "restart", "force"])
+    assert await act("restart", force=True) == ("restart", {"warn": 10, "force": True})
     assert await ask("number.set_value", "number.den_volume", yes, value=55) == (
         {"action": "volume", "data": {"level": 55}},
         True,
@@ -889,6 +983,8 @@ async def test_pc_is_asked(s, den):
     ] is False
     # taken back at the PC
     now = await tell(s, den, ["lock"])
+    with pytest.raises(AssertionError):
+        await s.home.call("windowsill.shut_down", [], device_id=device)
     assert {k for k in now if k.split(".")[0] in ("button", "switch", "number")} == {"button.lock"}
     assert now["binary_sensor.monitors"] == "on"
     await den.close()

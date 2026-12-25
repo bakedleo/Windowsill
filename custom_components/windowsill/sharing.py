@@ -10,6 +10,7 @@ from homeassistant.helpers import entity_registry as er
 
 from .const import CONF_DEVICES, CONF_ICON, CONF_PCS, CONF_POSITION, SUBENTRY_ROOM
 from .kinds import KINDS, SUGGESTED_CLASSES, kind_of
+from .names import name_of
 
 ORDER = list(KINDS)
 
@@ -59,12 +60,12 @@ def rooms_for(hass: HomeAssistant, entry: ConfigEntry, pc: str) -> list[SharedRo
     registry = er.async_get(hass)
     rooms = sorted(
         (s for s in entry.subentries.values() if s.subentry_type == SUBENTRY_ROOM and pc in s.data[CONF_PCS]),
-        key=lambda s: (s.data.get(CONF_POSITION, 0), s.title.casefold()),
+        key=lambda s: (s.data.get(CONF_POSITION, 0), name_of(s).casefold()),
     )
     return [
         SharedRoom(
             room_id=s.subentry_id,
-            name=s.title,
+            name=name_of(s),
             icon=s.data.get(CONF_ICON),
             devices=tuple(
                 sorted(

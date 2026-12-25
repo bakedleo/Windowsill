@@ -281,7 +281,7 @@ pub fn first_size(d: &Device) -> Size {
         "media_player" | "climate" => Size::Large,
         "volume" => Size::Tall,
         "camera" => Size::Banner,
-        "macro" => Size::Wide,
+        "macro" | "weather" => Size::Wide,
         _ => Size::Small,
     }
 }

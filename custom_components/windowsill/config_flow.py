@@ -43,6 +43,7 @@ from .const import (
     SUBENTRY_ROOM,
 )
 from .kinds import KINDS
+from .names import name_of, title_of
 from .pairing import PairingCode, PairResult
 from .sharing import SharedDevice, device_label, device_ref, resolve, suggested_devices, ticked
 
@@ -115,12 +116,14 @@ class PcFlow(ConfigSubentryFlow):
         pc = self._get_reconfigure_subentry()
         if user_input is not None and (name := user_input[CONF_NAME].strip()):
             data = {**pc.data, CONF_ASSISTANT: user_input[CONF_ASSISTANT]}
-            return self.async_update_and_abort(self._get_entry(), pc, title=name, data=data)
+            return self.async_update_and_abort(
+                self._get_entry(), pc, title=title_of(SUBENTRY_PC, name), data=data
+            )
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=probatio.Schema(
                 {
-                    probatio.Required(CONF_NAME, default=pc.title): TextSelector(),
+                    probatio.Required(CONF_NAME, default=name_of(pc)): TextSelector(),
                     probatio.Required(
                         CONF_ASSISTANT, default=pc.data.get(CONF_ASSISTANT, False)
                     ): BooleanSelector(),
@@ -170,6 +173,7 @@ class RoomFlow(ConfigSubentryFlow):
             elif not devices:
                 errors["base"] = "no_devices"
             else:
+                title = title_of(SUBENTRY_ROOM, name)
                 data = {
                     CONF_AREA: self._area,
                     CONF_ICON: user_input.get(CONF_ICON),
@@ -178,8 +182,8 @@ class RoomFlow(ConfigSubentryFlow):
                     CONF_PCS: user_input.get(CONF_PCS, []),
                 }
                 if saved:
-                    return self.async_update_and_abort(self._get_entry(), saved, title=name, data=data)
-                return self.async_create_entry(title=name, data=data)
+                    return self.async_update_and_abort(self._get_entry(), saved, title=title, data=data)
+                return self.async_create_entry(title=title, data=data)
 
         values = user_input or self._defaults(registry, suggested)
         return self.async_show_form(
@@ -190,7 +194,7 @@ class RoomFlow(ConfigSubentryFlow):
 
     def _pcs(self) -> list[SelectOptionDict]:
         return [
-            SelectOptionDict(value=s.subentry_id, label=s.title)
+            SelectOptionDict(value=s.subentry_id, label=name_of(s))
             for s in self._get_entry().subentries.values()
             if s.subentry_type == SUBENTRY_PC
         ]
@@ -204,7 +208,7 @@ class RoomFlow(ConfigSubentryFlow):
             shared = room.data[CONF_DEVICES]
             others = (resolve(registry, r) for r in shared if r not in listed)
             return {
-                CONF_NAME: room.title,
+                CONF_NAME: name_of(room),
                 CONF_ICON: room.data.get(CONF_ICON),
                 CONF_POSITION: room.data[CONF_POSITION],
                 CONF_DEVICES: [r for r in shared if r in listed],

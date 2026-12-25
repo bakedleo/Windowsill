@@ -181,7 +181,9 @@ class Home:
 
     async def subentries(self, entry: str) -> dict[str, dict]:
         found = await self.ws(type="config_entries/subentries/list", entry_id=entry)
-        return {s["title"]: s for s in found}
+        # (its page lists them as "PC: Den" and "Room: Office")
+        assert all(s["title"].startswith(("PC: ", "Room: ")) for s in found), found
+        return {s["title"].split(": ", 1)[1]: s for s in found}
 
     async def remove_subentry(self, entry: str, subentry: str) -> None:
         await self.ws(type="config_entries/subentries/delete", entry_id=entry, subentry_id=subentry)

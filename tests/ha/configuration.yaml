@@ -59,6 +59,8 @@ climate:
 stream:
 camera:
   - platform: test_player
+weather:
+  - platform: test_player
 media_player:
   - platform: test_player
   - platform: universal

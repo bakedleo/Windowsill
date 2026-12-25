@@ -336,6 +336,8 @@ export component SettingsWindow inherits Window {
     in property <[SwitchRow]> pc-see;
     in property <[SwitchRow]> pc-do;
     callback share-pc(bool, int, bool);
+    in-out property <int> pc-delay;
+    callback save-pc-delay();
     callback save-appearance();
 
     // updates
@@ -945,6 +947,13 @@ export component SettingsWindow inherits Window {
                         description: r.text;
                         control-width: 120px;
                         Switch { checked: r.on; accessible-label: r.title; toggled => { root.share-pc(true, i, self.checked); } }
+                    }
+                    SettingCard {
+                        icon: "\u{E916}";
+                        title: "Wait before it happens";
+                        description: "Before a shutdown, restart, sleep, hibernation or sign-out that Home Assistant asks for, so that you can cancel. A shutdown with a warning has its own time";
+                        control-width: 180px;
+                        ComboBox { model: ["Not at all", "15 seconds", "30 seconds", "1 minute", "2 minutes", "5 minutes"]; current-index <=> root.pc-delay; accessible-label: "Wait before it happens"; selected => { root.save-pc-delay(); } }
                     }
                     Rectangle { height: 10px; }
                     SectionTitle { text: "Copy my setup"; }

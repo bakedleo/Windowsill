@@ -3,7 +3,7 @@
 use crate::core::button::Step;
 use crate::core::chat::News;
 use crate::core::home::apply;
-use crate::core::protocol::{Action, Device, FromHome, Mode, Room};
+use crate::core::protocol::{Action, Device, FromHome, Mode, Room, Hour, Weekday};
 use crate::core::settings::{Door, Settings};
 use crate::core::tiles::{first_size, Layout, Page, Size, Tile};
 use crate::core::timers::Told;
@@ -145,6 +145,20 @@ fn house() -> Vec<(&'static str, &'static str, Vec<(&'static str, Device)>)> {
                 ("camera.garage", Device { state: s("idle"), ..d("camera", "Garage camera") }),
                 ("binary_sensor.doorbell", Device { icon: s("mdi:doorbell"), state: s("off"), ..d("binary_sensor", "Doorbell") }),
                 ("vacuum.robot", Device { state: s("docked"), can: all(&["start", "pause", "stop", "dock"]), ..d("vacuum", "Vacuum") }),
+                (
+                    "weather.home",
+                    Device {
+                        icon: s("mdi:weather-partly-cloudy"),
+                        state: s("partlycloudy"),
+                        text: s("Partly cloudy"),
+                        current: Some(34.0),
+                        unit: s("°F"),
+                        humidity: Some(53.0),
+                        wind: Some(16.1),
+                        wind_unit: s("mph"),
+                        ..d("weather", "Weather")
+                    },
+                ),
                 ("script.good_night", Device { icon: s("mdi:weather-night"), ..d("script", "Good night") }),
             ],
         ),
@@ -224,6 +238,20 @@ impl Default for Demo {
             for (id, mut d) in devices {
                 dress(&mut d);
                 home.devices.insert(id.into(), d);
+            }
+        }
+        // (test hook: a large home, this many times the usual one)
+        let times = std::env::var("WINDOWSILL_TIMES").ok().and_then(|n| n.parse().ok()).unwrap_or(1);
+        for n in 2..=times {
+            for (name, icon, devices) in house() {
+                let ids: Vec<String> = devices.iter().map(|d| format!("{}_{n}", d.0)).collect();
+                for (id, (_, mut d)) in ids.iter().zip(devices) {
+                    dress(&mut d);
+                    d.name = format!("{} {n}", d.name);
+                    home.devices.insert(id.clone(), d);
+                }
+                let name = format!("{name} {n}");
+                home.rooms.push(Room { id: name.clone(), name, icon: s(icon), devices: ids });
             }
         }
         home
@@ -347,6 +375,9 @@ impl Demo {
         if let (Some("history"), Some(id)) = (m["type"].as_str(), m["id"].as_str()) {
             return self.devices.get(id).and_then(crate::core::home::value).map(|v| FromHome::History { id: id.into(), points: Some(made_up_day(v)) }).into_iter().collect();
         }
+        if let (Some("forecast"), Some(id)) = (m["type"].as_str(), m["id"].as_str()) {
+            return if id == "weather.home" { vec![made_up_weather(id)] } else { vec![] };
+        }
         if m["type"] == "assist" {
             return self.talk(&m);
         }
@@ -412,7 +443,7 @@ impl Demo {
         put(1, "media_player.patio", Some(Size::Large));
         put(1, "media_player.bedroom", Some(Size::Wide));
         put(1, "camera.front_door", None);
-        for id in ["light.bedside", "fan.ceiling", "binary_sensor.window"] {
+        for id in ["weather.home", "light.bedside", "fan.ceiling", "binary_sensor.window"] {
             put(1, id, None);
         }
         let id = s.new_button();
@@ -435,6 +466,21 @@ impl Demo {
         }
         s
     }
+}
+
+fn made_up_weather(id: &str) -> FromHome {
+    const SKY: [&str; 7] = ["partlycloudy", "sunny", "cloudy", "rainy", "snowy", "windy", "sunny"];
+    let now = chrono::Local::now();
+    let start = now.timestamp() / 3600 * 3600;
+    let hours = (0..24).map(|h| Hour { at: start + h * 3600, sky: SKY[h as usize / 3 % 7].into(), temp: Some(34.0 - (h as f64 - 3.0).abs() / 2.0), rain: Some((h * 3) as f64) }).collect();
+    let day = |i: usize| Weekday {
+        day: (now + chrono::TimeDelta::days(i as i64)).format("%Y-%m-%d").to_string(),
+        sky: SKY[i].into(),
+        high: Some([36.0, 41.0, 39.0, 44.0, 31.0, 28.0, 33.0][i]),
+        low: Some([24.0, 27.0, 30.0, 33.0, 19.0, 14.0, 17.0][i]),
+        rain: Some([0.0, 5.0, 20.0, 80.0, 65.0, 10.0, 0.0][i]),
+    };
+    FromHome::Forecast { id: id.into(), hours, days: (0..7).map(day).collect() }
 }
 
 #[cfg(test)]

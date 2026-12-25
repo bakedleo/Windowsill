@@ -389,6 +389,21 @@ def _describe_sensor(hass: HomeAssistant, state: State) -> dict[str, Any]:
     return {"text": text[:MAX_TEXT], **_some(unit=state.attributes.get(ATTR_UNIT_OF_MEASUREMENT))}
 
 
+def _describe_weather(hass: HomeAssistant, state: State) -> dict[str, Any]:
+    attrs = state.attributes
+    return {
+        "state": state.state,
+        "text": text_of(hass, state),
+        **_some(
+            current=attrs.get("temperature"),
+            unit=attrs.get("temperature_unit"),
+            humidity=_percent(attrs.get("humidity")),
+            wind=attrs.get("wind_speed"),
+            wind_unit=attrs.get("wind_speed_unit"),
+        ),
+    }
+
+
 def _describe_select(hass: HomeAssistant, state: State) -> dict[str, Any]:
     return _modes(hass, state, "options", state.state, None)
 
@@ -531,6 +546,7 @@ KINDS: dict[str, Kind] = {
     # (a doorbell in many homes)
     "event": Kind("Event", _describe_event, {}),
     "camera": Kind("Camera", _describe_state, {}),
+    "weather": Kind("Weather", _describe_weather, {}),
 }
 # Readings worth a place in a panel without being asked for.
 SUGGESTED_CLASSES = {("sensor", "temperature"), ("sensor", "humidity")}

@@ -313,7 +313,7 @@ pub fn value(d: &Device) -> Option<f64> {
 pub fn badge(d: &Device) -> Option<String> {
     let v = match d.kind.as_str() {
         "sensor" => value(&Device { available: true, ..d.clone() })?,
-        "climate" => d.current?,
+        "climate" | "weather" => d.current?,
         _ => return None,
     };
     let unit = d.unit.as_deref().unwrap_or("");

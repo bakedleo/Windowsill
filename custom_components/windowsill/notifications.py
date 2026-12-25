@@ -3,7 +3,6 @@
 import base64
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import timedelta
 from typing import Any
 import uuid
 
@@ -21,7 +20,6 @@ from .sharing import rooms_for
 SEND = "send_notification"
 CLEAR = "clear_notification"
 ANNOUNCE = "announce"
-SHUT_DOWN = "shut_down"
 # Fired when a button is pressed on a PC, or a reply is sent
 EVENT_ACTION = "windowsill_notification_action"
 REPLY = "reply"
@@ -102,11 +100,6 @@ ANNOUNCE_SCHEMA = {
     probatio.Optional("chime", default=True): cv.boolean,
     probatio.Optional("critical", default=False): cv.boolean,
 }
-SHUT_DOWN_SCHEMA = {
-    probatio.Optional("warning", default=timedelta(minutes=10)): probatio.All(
-        cv.time_period, probatio.Range(min=timedelta(minutes=1), max=timedelta(hours=1))
-    )
-}
 CLEAR_SCHEMA = {probatio.Required("tag"): _TAG}
 
 
@@ -138,12 +131,6 @@ def register(hass: HomeAssistant) -> None:
     async def announce(entity: Any, call: Any) -> None:
         await entity.async_announce(call)
 
-    async def shut_down(entity: Any, call: Any) -> None:
-        await entity.async_shut_down(call)
-
-    async_register_platform_entity_service(
-        hass, DOMAIN, SHUT_DOWN, entity_domain=Platform.BUTTON, schema=SHUT_DOWN_SCHEMA, func=shut_down
-    )
     actions = ((SEND, SEND_SCHEMA, send), (CLEAR, CLEAR_SCHEMA, clear), (ANNOUNCE, ANNOUNCE_SCHEMA, announce))
     for name, schema, func in actions:
         async_register_platform_entity_service(

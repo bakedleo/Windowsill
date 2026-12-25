@@ -30,6 +30,7 @@ mod app {
     pub mod notes;
     pub mod notify;
     pub mod numbers;
+    pub mod weather;
     pub mod out;
     pub mod paint;
     pub mod panel;

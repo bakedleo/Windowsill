@@ -48,6 +48,8 @@ pub const INDIGO: u32 = 0x5c6ad8;
 pub const ORANGE: u32 = 0xe0633a;
 pub const PURPLE: u32 = 0x8052dc;
 pub const RED: u32 = 0xdf5767;
+/// The same behind white words.
+const DEEP_RED: u32 = 0xc93a4b;
 pub const GREEN: u32 = 0x2a9f5e;
 
 /// What can be done with one.
@@ -312,12 +314,15 @@ fn plan(c: &Card, p: &Palette, s: f32, w: f32, out: bool, room: f32) -> Plan {
         y += if words { 18.0 } else { 0.0 };
     }
     let button = |m: &mut Maker, x: f32, y: f32, w: f32, t: &str, first: bool, d: Do| {
+        // (what cannot be taken back is red)
+        let last = matches!(d, Do::Button(i) if matches!(c.buttons[i].1, Then::Countdown(Chosen::Now)));
         let (back, ink, hot) = match first {
+            _ if last => (DEEP_RED, 0xffffff, mix(DEEP_RED, 0xffffff, 0.12)),
             true => (mix(p.text, p.bg, 0.05), p.bg, mix(p.text, p.bg, 0.18)),
             false => (key_color(p), p.text, mix(key_color(p), p.text, 0.08)),
         };
         m.put(x, y, w, 34.0, Draw::Box { color: back, border: None, radius: 10.0, hot: Some(hot) }, act(d));
-        let f = font(13.5, if first { 600 } else { 400 }, m.s);
+        let f = font(13.5, if first || last { 600 } else { 400 }, m.s);
         m.put(x + 6.0, y, w - 12.0, 34.0, Draw::Text { text: t.into(), font: f, color: ink, align: Align::Center }, None);
     };
     if c.reply.is_some() {

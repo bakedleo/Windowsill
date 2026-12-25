@@ -9,9 +9,11 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
+from . import actions
 from .const import DOMAIN
 from .http import PairView, SocketView
 from .hub import Hub, WindowsillConfigEntry
+from .names import list_well
 from .notifications import register
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -29,6 +31,7 @@ PLATFORMS = [
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Open the addresses for the app, and add the actions. Both work once the integration is added."""
     register(hass)
+    actions.register(hass)
     hass.http.register_view(PairView())
     hass.http.register_view(SocketView())
     await _offer_cards(hass)
@@ -50,6 +53,7 @@ async def _offer_cards(hass: HomeAssistant) -> None:
 
 async def async_setup_entry(hass: HomeAssistant, entry: WindowsillConfigEntry) -> bool:
     """Start the integration."""
+    list_well(hass, entry)
     integration = await async_get_integration(hass, DOMAIN)
     hub = Hub(hass, entry, str(integration.version))
     entry.runtime_data = hub

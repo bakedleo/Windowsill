@@ -230,23 +230,18 @@ impl App {
 }
 
 fn countdown(plan: &Plan, left: u64) -> Card {
-    let (doing, what, now) = plan.action.words();
+    let (doing, what) = plan.action.words();
     let seconds = left.div_ceil(1000);
     let text = match plan.warning {
         true => "Save your work.".into(),
         false => format!("Home Assistant asked this PC to {what}."),
     };
     let mut c = Card::new(COUNTDOWN, "power-standby", notes::BLUE, &format!("{doing} in {}:{:02}", seconds / 60, seconds % 60), &text);
-    let hour = chrono::Timelike::hour(&chrono::Local::now());
     let button = |t: &str, c: Chosen| (t.to_string(), Then::Countdown(c));
-    c.buttons = match plan.warning {
-        true => vec![
-            button(&format!("{LATER_MINUTES} min more"), Chosen::Later),
-            button(if (6..18).contains(&hour) { "Skip today" } else { "Skip tonight" }, Chosen::Skip),
-            button("Now", Chosen::Now),
-        ],
-        false => vec![button("Cancel", Chosen::Skip), button(now, Chosen::Now)],
-    };
+    if plan.warning {
+        c.buttons.push(button(&format!("Delay {LATER_MINUTES} Min"), Chosen::Later));
+    }
+    c.buttons.extend([button("Cancel", Chosen::Skip), button("Now", Chosen::Now)]);
     if !plan.warning {
         let part = left as f32 / plan.span.max(1) as f32;
         c.bar = Some(Bar { part, color: notes::BLUE, left: String::new(), right: String::new() });

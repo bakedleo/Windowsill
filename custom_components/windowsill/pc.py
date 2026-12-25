@@ -20,12 +20,13 @@ from homeassistant.util import dt as dt_util
 
 from .const import CONF_PC_ID, DOMAIN
 from .hub import Hub, WindowsillConfigEntry
+from .names import name_of
 
 # What a PC can let Home Assistant do
 ACTIONS = frozenset(
     {
         *("lock", "sleep", "shut_down", "restart", "hibernate", "sign_out"),
-        *("monitors", "volume", "notify", "speak"),
+        *("monitors", "volume", "notify", "speak", "force"),
     }
 )
 
@@ -106,7 +107,9 @@ class PcEntity(Entity):
         self._pc = pc.subentry_id
         pc_id = pc.data[CONF_PC_ID]
         self._attr_unique_id = f"{pc_id}_{description.key}"
-        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, pc_id)}, name=pc.title, model="Windows PC")
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, pc_id)}, name=name_of(pc), model="Windows PC"
+        )
 
     @property
     def available(self) -> bool:

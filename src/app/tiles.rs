@@ -5,6 +5,7 @@ use crate::app::cards::{self, device_icon, Face};
 use crate::app::look::{hues, in_its_color, look, Light, Look, ICON, INK};
 use crate::app::panel::{Act, Draw, Maker};
 use crate::app::pictures::Art;
+use crate::app::weather;
 use crate::app::text::{font, measure, Align};
 use crate::app::theme::Palette;
 use std::sync::Arc;
@@ -142,6 +143,7 @@ fn brief(d: &Device) -> String {
             _ => "Button".into(),
         },
         cards::MACRO => word(d),
+        "weather" => weather::now(d).unwrap_or_else(|| word(d)),
         "climate" => match d.current {
             Some(c) => format!("{}, {}", word(d), with_unit(&number(c), d.unit.as_deref())),
             None => word(d),
@@ -179,6 +181,7 @@ pub fn kind_name(d: &Device) -> &'static str {
         "volume" => "Slider",
         "sensor" | "binary_sensor" => "Sensor",
         "camera" => "Camera",
+        "weather" => "Weather",
         "event" => "Event",
         _ => "Device",
     }
@@ -248,7 +251,7 @@ pub fn lights(p: &Palette, online: bool, all: &[TileView], top: f32) -> Vec<Ligh
 }
 
 impl Maker {
-    fn centered(&mut self, x: f32, y: f32, w: f32, h: f32, text: &str, size: f32, weight: u16, color: u32) {
+    pub fn centered(&mut self, x: f32, y: f32, w: f32, h: f32, text: &str, size: f32, weight: u16, color: u32) {
         let f = font(size, weight, self.s);
         self.put(x, y, w, h, Draw::Text { text: text.into(), font: f, color, align: Align::Center }, None);
     }
@@ -471,7 +474,10 @@ impl Maker {
                     _ => (t.name.clone(), state),
                 };
                 let (tx, tw) = (x + 18.0 + side, w - 26.0 - side);
-                if d.kind == "sensor" && usable && state.chars().count() <= 10 {
+                if d.kind == "weather" && usable && d.current.is_some() {
+                    self.text(tx, top - 4.0, tw, 26.0, &state, 17.0, 600, l.text);
+                    self.text(tx, top + 21.0, tw, 18.0, &word(d), 12.0, 400, l.dim);
+                } else if d.kind == "sensor" && usable && state.chars().count() <= 10 {
                     self.text(tx, top - 4.0, tw, 26.0, &state, 17.0, 600, l.text);
                     self.text(tx, top + 21.0, tw, 18.0, &t.short, 12.0, 400, l.dim);
                 } else {
@@ -858,6 +864,7 @@ impl Maker {
                 self.centered(16.0, y, self.w - 32.0, 60.0, &reading(d).unwrap_or_else(|| "Unknown".into()), 27.0, 600, p.text);
                 y += 70.0;
             }
+            "weather" => y = self.sky(p, d, l.icon, y),
             "binary_sensor" | "event" => {
                 self.centered(16.0, y, self.w - 32.0, 60.0, &word(d), 24.0, 600, p.text);
                 y += 70.0;

@@ -21,6 +21,7 @@ from homeassistant.helpers.event import async_track_state_change_event
 
 from .assist import LONGEST_QUESTION, Talk, offers
 from .const import LOGGER
+from .forecast import forecast
 from .history import last_day
 from .hub import Hub
 from .kinds import KINDS, BadCommand, describe, service_call, when
@@ -294,6 +295,8 @@ class Connection:
                 self._run(self._picture(message.get("id")))
             elif message.get("type") == "history" and len(self._commands) < MAX_RUNNING_COMMANDS:
                 self._run(self._history(message.get("id")))
+            elif message.get("type") == "forecast" and len(self._commands) < MAX_RUNNING_COMMANDS:
+                self._run(self._forecast(message.get("id")))
             elif message.get("type") == "watch":
                 self._watch(message)
             elif message.get("type") == "pc":
@@ -434,6 +437,21 @@ class Connection:
             LOGGER.exception("No history of %s", device.entity_id)
         if ref in self._devices:
             self._replies.append({"type": "history", "id": ref, "points": points})
+            self._wake.set()
+
+    async def _forecast(self, ref: Any) -> None:
+        """Send what a shared weather service expects."""
+        device = self._devices.get(ref) if isinstance(ref, str) else None
+        if device is None or device.kind != "weather":
+            return
+        found: dict[str, Any] = {"hours": [], "days": []}
+        if state := self._hass.states.get(device.entity_id):
+            try:
+                found = await forecast(self._hass, state)
+            except Exception as err:  # noqa: BLE001 - any weather service's code runs here
+                LOGGER.warning("No forecast of %s: %s", device.entity_id, err or type(err).__name__)
+        if ref in self._devices:
+            self._replies.append({"type": "forecast", "id": ref, **found})
             self._wake.set()
 
     @callback

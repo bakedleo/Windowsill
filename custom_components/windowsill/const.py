@@ -23,3 +23,6 @@ CONF_ICON = "icon"
 CONF_POSITION = "position"
 CONF_DEVICES = "devices"
 CONF_PCS = "pcs"
+
+# In front of the names on the integration's page: it is sorted by name, and so shows all PCs before all rooms
+PREFIXES = {SUBENTRY_PC: "PC: ", SUBENTRY_ROOM: "Room: "}

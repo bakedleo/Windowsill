@@ -60,6 +60,12 @@ pub enum FromHome {
         /// Seconds ago, and the number; the oldest first. None: Home Assistant keeps no history.
         points: Option<Vec<(i64, Option<f64>)>>,
     },
+    /// What a weather service expects, as asked for. Empty: it tells nothing.
+    Forecast {
+        id: String,
+        hours: Vec<Hour>,
+        days: Vec<Weekday>,
+    },
     /// Something for this PC to do.
     PcCommand {
         seq: i64,
@@ -86,6 +92,27 @@ pub enum FromHome {
     /// From a newer integration.
     #[serde(other)]
     Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Hour {
+    /// Seconds since 1970.
+    pub at: i64,
+    /// Home Assistant's own name: "sunny", "partlycloudy", ...
+    pub sky: String,
+    pub temp: Option<f64>,
+    /// Percent: how likely it is.
+    pub rain: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Weekday {
+    /// "2026-12-25"
+    pub day: String,
+    pub sky: String,
+    pub high: Option<f64>,
+    pub low: Option<f64>,
+    pub rain: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -139,6 +166,10 @@ pub struct Device {
     /// How many speeds a fan has.
     pub steps: Option<u32>,
     pub current: Option<f64>,
+    /// Outside, from a weather service: percent, and how fast.
+    pub humidity: Option<f64>,
+    pub wind: Option<f64>,
+    pub wind_unit: Option<String>,
     pub target: Option<f64>,
     pub low: Option<f64>,
     pub high: Option<f64>,
@@ -281,6 +312,11 @@ impl Pieces {
     }
 }
 
+/// Asks for the forecast of a weather service.
+pub fn forecast(id: &str) -> String {
+    json!({"type": "forecast", "id": id}).to_string()
+}
+
 /// Asks for the last day of a sensor.
 pub fn history(id: &str) -> String {
     json!({"type": "history", "id": id}).to_string()
@@ -336,6 +372,9 @@ mod tests {
         let day = read(r#"{"type":"history","id":"a","points":[[86400,20.5],[60,null],[5,21]]}"#);
         assert_eq!(day, Some(FromHome::History { id: "a".into(), points: Some(vec![(86400, Some(20.5)), (60, None), (5, Some(21.0))]) }));
         assert_eq!(read(r#"{"type":"history","id":"a","points":null}"#), Some(FromHome::History { id: "a".into(), points: None }));
+        let m = read(r#"{"type":"forecast","id":"w","hours":[{"at":5,"sky":"sunny","temp":33,"rain":null}],"days":[{"day":"2026-12-25","sky":"rainy","high":null,"low":20.5,"rain":40}]}"#);
+        let Some(FromHome::Forecast { hours, days, .. }) = m else { panic!("{m:?}") };
+        assert_eq!((hours[0].temp, days[0].high, days[0].rain), (Some(33.0), None, Some(40.0)));
         assert_eq!(read(r#"{"type":"weather","x":1}"#), Some(FromHome::Unknown));
         assert_eq!(read(r#"{"type":"state","id":5}"#), Some(FromHome::Unknown));
         assert_eq!(read("nonsense"), None);

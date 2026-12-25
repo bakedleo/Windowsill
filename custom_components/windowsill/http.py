@@ -13,6 +13,7 @@ from homeassistant.helpers.http import KEY_HASS, HomeAssistantView
 from .connection import Connection
 from .const import DOMAIN, LOGGER, PROTOCOL
 from .hub import Hub
+from .names import name_of
 
 AUTH_TIMEOUT = 10
 MAX_MESSAGE = 16 * 1024
@@ -106,7 +107,7 @@ class SocketView(HomeAssistantView):
         if pc is None:
             LOGGER.warning("A PC with an unknown key tried to connect from %s", request.remote)
             return await self._refuse(ws, "not_paired", hub)
-        connection = Connection(hub, pc.subentry_id, pc.title, ws)
+        connection = Connection(hub, pc.subentry_id, name_of(pc), ws)
         try:
             await ws.send_json(
                 {
@@ -114,7 +115,7 @@ class SocketView(HomeAssistantView):
                     "protocol": PROTOCOL,
                     "integration_version": hub.version,
                     "home": hub.hass.config.location_name,
-                    "pc_name": pc.title,
+                    "pc_name": name_of(pc),
                 }
             )
         except ConnectionError:

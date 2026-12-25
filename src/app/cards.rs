@@ -51,6 +51,7 @@ pub fn device_icon(d: &Device) -> &str {
         ("binary_sensor", _) => "circle-outline",
         ("event", _) => "bell-ring-outline",
         ("camera", _) => "cctv",
+        ("weather", _) => crate::app::weather::icon(d.state.as_deref().unwrap_or("")),
         ("input_boolean", true) => "toggle-switch",
         ("input_boolean", false) => "toggle-switch-off-outline",
         _ => "gesture-tap",
@@ -117,6 +118,10 @@ pub fn sub(d: &Device) -> String {
         "volume" => format!("{}%", d.level.unwrap_or(0)),
         "cover" | "valve" | "lock" | "vacuum" | "binary_sensor" | "event" | MACRO => word(d),
         "camera" => "Camera".into(),
+        "weather" => match now {
+            Some(t) => format!("{t}, {}", word(d)),
+            None => word(d),
+        },
         "sensor" => reading(d).unwrap_or_else(|| "Unknown".into()),
         "select" | "input_select" => d.mode.as_ref().map(|m| mode_name(d, m)).unwrap_or_else(|| "Nothing chosen".into()),
         "number" | "input_number" => d.target.map(|t| with_unit(&number(t), d.unit.as_deref())).unwrap_or_else(|| "Unknown".into()),

@@ -28,7 +28,7 @@ the popup. A text box for the assistant can be at its top or bottom: type into i
 opens the chat with the answer.
 
 What a speaker plays shows with its cover, from a small tile up to one with buttons for play and the next song. Its page
-has the volume and the speakers that can play along. A tile of a camera shows a recent picture. Click it for
+has the volume and the speakers that can play along. A tile of a weather service shows the temperature and the sky, and its page the next hours and days. A tile of a camera shows a recent picture. Click it for
 live video in a window of its own, and click it again to close that. (A right-click on the tile opens its page, with
 the light beside it.) The video runs only while you look at it.
 
@@ -79,7 +79,8 @@ Cool, Heat and Off below it.
 The PC is a device in Home Assistant too, for automations: whether it is locked, idle or full screen, who is
 signed in, whether the monitors are on, its load, free space, battery and volume. Home Assistant can lock it, shut it
 down or put it to sleep, turn the monitors on and off, and set the volume. Before a shutdown, restart, sleep,
-hibernation or sign-out the PC counts down a minute, and whoever sits there can cancel. Each of these can be
+hibernation or sign-out the PC counts down a minute, and whoever sits there can cancel. How long it waits is set
+under *Settings > This PC*, from not at all to five minutes. Each of these can be
 turned off under *Settings > This PC*; hibernating, restarting and signing out are off to begin with.
 
 Automations can send notifications to a PC, and have it say something: see [below](#notifications). While a game or a
@@ -186,10 +187,24 @@ so are announcements, as text. Those with `critical: true` come at once. *Settin
 A PC that is off or not connected does not get a notification later. The last 30 are in the popup, under the bell.
 *Settings > Notifications* in the app turns all of it off.
 
+## Actions for a PC
+
+Everything under *Settings > This PC > Home Assistant can do* is also an action, for automations and scripts. All of them
+take the whole PC as their target, or an area with its PCs:
+
+| Action | |
+| --- | --- |
+| **Shut down**, **Sleep**, **Restart**, **Hibernate**, **Sign out** *with a warning* | `warning`: up to an hour, 10 minutes if not given, 0 for at once. `force: true` for shutting down, restarting and signing out despite unsaved work |
+| **Lock** | at once |
+| **Monitors**, **Mute** | `state`: `on`, `off` or `toggle` |
+| **Set volume** | `level`: 0 to 100, or `change`: `10` or `-10` |
+
+What is turned off on the PC stays off: the action then fails, and names the switch. A PC that is not connected is passed over.
+
 ## Shutting down with a warning
 
 The action **Windowsill: Shut down with a warning** is for an automation that turns a PC off at night. The PC shows that it
-will shut down, and whoever still sits there can choose *30 more minutes*, *Skip tonight* or *Shut down now*. Without an
+will shut down, and whoever still sits there can choose *Delay 30 Min*, *Cancel* or *Now*. Without an
 answer it shuts down when the time is up:
 
 ```yaml
@@ -199,7 +214,7 @@ triggers:
 actions:
   - action: windowsill.shut_down
     target:
-      entity_id: button.study_shut_down
+      device_id: 1c2f0a…            # choose the PC in the editor
     data:
       warning: "00:10:00"
 ```

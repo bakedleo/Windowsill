@@ -3,7 +3,15 @@
     "send_notification": { "service": "mdi:message-badge" },
     "clear_notification": { "service": "mdi:message-off" },
     "announce": { "service": "mdi:bullhorn" },
-    "shut_down": { "service": "mdi:power-sleep" }
+    "shut_down": { "service": "mdi:power" },
+    "lock": { "service": "mdi:monitor-lock" },
+    "sleep": { "service": "mdi:power-sleep" },
+    "restart": { "service": "mdi:restart" },
+    "hibernate": { "service": "mdi:snowflake" },
+    "sign_out": { "service": "mdi:logout" },
+    "monitors": { "service": "mdi:monitor" },
+    "mute": { "service": "mdi:volume-off" },
+    "set_volume": { "service": "mdi:volume-high" }
   },
   "entity": {
     "binary_sensor": {

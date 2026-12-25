@@ -32,7 +32,12 @@ pub struct Shared {
     pub speak: bool,
     /// Shutting down closes programs that object, and what was not saved in them is lost.
     pub force: bool,
+    /// Seconds until it happens, for whoever sits there to cancel.
+    pub delay: u32,
 }
+
+/// What can be chosen for it.
+pub const DELAYS: [u32; 6] = [0, 15, 30, 60, 120, 300];
 
 impl Default for Shared {
     fn default() -> Self {
@@ -53,6 +58,7 @@ impl Default for Shared {
             notify: true,
             speak: true,
             force: false,
+            delay: 60,
         }
     }
 }
@@ -109,19 +115,19 @@ impl PcAction {
         })
     }
 
-    /// Whoever sits at the PC gets a minute to object.
+    /// Whoever sits at the PC gets some time to object.
     pub fn counts_down(&self) -> bool {
         matches!(self, PcAction::Sleep | PcAction::Hibernate | PcAction::ShutDown | PcAction::Restart | PcAction::SignOut)
     }
 
-    /// "Shutting down", "shut down", "Shut down now"
-    pub fn words(&self) -> (&'static str, &'static str, &'static str) {
+    /// "Shutting down", "shut down"
+    pub fn words(&self) -> (&'static str, &'static str) {
         match self {
-            PcAction::Sleep => ("Going to sleep", "go to sleep", "Sleep now"),
-            PcAction::Hibernate => ("Hibernating", "hibernate", "Hibernate now"),
-            PcAction::Restart => ("Restarting", "restart", "Restart now"),
-            PcAction::SignOut => ("Signing out", "sign you out", "Sign out now"),
-            _ => ("Shutting down", "shut down", "Shut down now"),
+            PcAction::Sleep => ("Going to sleep", "go to sleep"),
+            PcAction::Hibernate => ("Hibernating", "hibernate"),
+            PcAction::Restart => ("Restarting", "restart"),
+            PcAction::SignOut => ("Signing out", "sign you out"),
+            _ => ("Shutting down", "shut down"),
         }
     }
 }
@@ -133,19 +139,21 @@ pub struct Plan {
     /// When it happens, and how long before that it is announced.
     pub at: u64,
     pub span: u64,
-    /// Not in a minute that somebody asked for, but some time ahead: it can also be put off.
+    /// Not the short wait after somebody asked for it, but some time ahead: it can also be put off.
     pub warning: bool,
+    /// Whether it closes programs that object. None: as it is set here.
+    pub force: Option<bool>,
 }
 
 const MINUTE: u64 = 60_000;
 pub const LATER_MINUTES: u64 = 30;
 
 impl Plan {
-    /// `data` may have "warn": minutes.
-    pub fn new(action: PcAction, data: &Value, now: u64) -> Plan {
-        let warn = data.get("warn").and_then(Value::as_u64).filter(|m| (1..=60).contains(m));
-        let span = warn.unwrap_or(1) * MINUTE;
-        Plan { action, at: now + span, span, warning: warn.is_some() }
+    /// `data` may have "warn": minutes, and "force".
+    pub fn new(action: PcAction, data: &Value, now: u64, delay: u32) -> Plan {
+        let warn = data.get("warn").and_then(Value::as_u64).filter(|m| *m <= 60);
+        let span = warn.map_or(delay.min(3600) as u64 * 1000, |m| m * MINUTE);
+        Plan { action, at: now + span, span, warning: warn.is_some_and(|m| m > 0), force: data.get("force").and_then(Value::as_bool) }
     }
 
     pub fn put_off(&mut self) {
@@ -253,6 +261,9 @@ impl Shared {
         if self.notify {
             can.push("notify");
         }
+        if self.force {
+            can.push("force");
+        }
         json!({"type": "pc", "facts": facts, "can": can}).to_string()
     }
 }
@@ -324,12 +335,16 @@ mod tests {
 
     #[test]
     fn a_shutdown_with_a_warning() {
-        let mut p = Plan::new(PcAction::ShutDown, &json!({"warn": 10}), 1000);
+        let mut p = Plan::new(PcAction::ShutDown, &json!({"warn": 10}), 1000, 15);
         assert_eq!((p.at, p.warning, p.shows(1000)), (601_000, true, true));
         p.put_off();
         assert!(!p.shows(1000) && !p.shows(1_800_999) && p.shows(1_801_000));
-        for other in [json!({}), json!({"warn": 0}), json!({"warn": 9999}), json!({"warn": "x"})] {
-            assert_eq!(Plan::new(PcAction::ShutDown, &other, 0), Plan { action: PcAction::ShutDown, at: 60_000, span: 60_000, warning: false });
+        for other in [json!({}), json!({"warn": 9999}), json!({"warn": "x"})] {
+            assert_eq!(Plan::new(PcAction::ShutDown, &other, 0, 60), Plan { action: PcAction::ShutDown, at: 60_000, span: 60_000, warning: false, force: None });
         }
+        let now = Plan::new(PcAction::Restart, &json!({"warn": 0, "force": true}), 7, 60);
+        assert_eq!((now.at, now.warning, now.force), (7, false, Some(true)));
+        assert_eq!(Plan::new(PcAction::Sleep, &json!({}), 5, 0).at, 5);
+        assert!(DELAYS.contains(&Shared::default().delay));
     }
 }

@@ -28,6 +28,7 @@ HOUSE = [
     *("cover.curtain", "lock.front_door", "input_select.mood", "input_number.dimness"),
     *("scene.lake_placid", "script.good_night", "sensor.room_temperature", "sensor.room_humidity"),
     *("binary_sensor.office_window", "sensor.cellar"),
+    "weather.outside",
 ]
 
 

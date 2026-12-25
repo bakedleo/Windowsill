@@ -9,6 +9,7 @@ from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .const import CONF_ASSISTANT, CONF_KEY_HASH, CONF_PC_ID, DOMAIN, SUBENTRY_PC
+from .names import list_well, name_of, title_of
 from .notifications import EVENT_ACTION, MAX_REPLY, Sent
 from .pairing import Pairing, PairingCode, PairResult, hash_key, key_matches, new_key
 from .timers import Timers
@@ -100,11 +101,11 @@ class Hub:
             pc = ConfigSubentry(
                 data=MappingProxyType(data),
                 subentry_type=SUBENTRY_PC,
-                title=name,
+                title=title_of(SUBENTRY_PC, name),
                 unique_id=pc_id,
             )
             entries.async_add_subentry(self.entry, pc)
-        code.pc_name = pc.title
+        code.pc_name = name_of(pc)
         code.finish(PairResult.PAIRED)
         return key
 
@@ -166,7 +167,7 @@ class Hub:
             "action": action,
             "reply": None if reply is None else reply[:MAX_REPLY],
             "tag": sent.tag,
-            "pc": subentry.title,
+            "pc": name_of(subentry),
             "device_id": self.device_id(pc),
         }
         self.hass.bus.async_fire(EVENT_ACTION, data)
@@ -183,6 +184,7 @@ class Hub:
             listener()
 
     async def _entry_changed(self, _hass: HomeAssistant, _entry: ConfigEntry) -> None:
+        list_well(self.hass, self.entry)
         self.timers.sync()
         for pc, connection in list(self.connections.items()):
             if pc not in self.entry.subentries:
@@ -196,8 +198,8 @@ class Hub:
             device = registry.async_get_device_by_identifier(
                 (DOMAIN, pc.data[CONF_PC_ID]), self.entry.entry_id
             )
-            if device and device.name != pc.title:
-                registry.async_update_device(device.id, name=pc.title)
+            if device and device.name != name_of(pc):
+                registry.async_update_device(device.id, name=name_of(pc))
         self._tell()
 
     @callback

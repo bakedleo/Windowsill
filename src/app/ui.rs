@@ -11,7 +11,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use windows::Win32::Foundation::HWND;
 use windowsill::core::appearance::{ThemeMode, DEFAULT_SCHEME};
 use windowsill::core::icon::{render_icon, ICONS};
-use windowsill::core::pc::Shared;
+use windowsill::core::pc::{Shared, DELAYS};
 use windowsill::core::settings::Notes;
 use windowsill::core::stack::Corner;
 use windowsill::core::{address, protocol};
@@ -58,6 +58,7 @@ pub enum UiAct {
     SetQuiet(bool),
     /// Where notifications are, as chosen in the lists.
     Notes(NotePlace),
+    PcDelay(i32),
     TryNote,
     Auto(AutoAct),
     /// The setup, to a file, from one, or as it was before.
@@ -94,12 +95,12 @@ const SEE: [Row; 7] = [
 
 const DO: [Row; 7] = [
     ("\u{E72E}", "Lock", "", |s| &mut s.do_lock),
-    ("\u{E7E8}", "Shut down and sleep", "After a minute in which you can cancel it here", |s| &mut s.do_power),
-    ("\u{E777}", "Hibernate and restart", "After a minute in which you can cancel it here", |s| &mut s.do_restart),
-    ("\u{F3B1}", "Sign out", "After a minute in which you can cancel it here", |s| &mut s.do_sign_out),
+    ("\u{E7E8}", "Shut down and sleep", "After the wait set below, in which you can cancel it here", |s| &mut s.do_power),
+    ("\u{E777}", "Hibernate and restart", "After the wait set below, in which you can cancel it here", |s| &mut s.do_restart),
+    ("\u{F3B1}", "Sign out", "After the wait set below, in which you can cancel it here", |s| &mut s.do_sign_out),
     ("\u{E7F4}", "Turn the monitors on and off", "", |s| &mut s.do_monitors),
     ("\u{E767}", "Set the volume", "And mute", |s| &mut s.do_volume),
-    ("\u{E7BA}", "Shut down despite unsaved work", "Off: a program with unsaved work can hold up a shutdown. On: it is closed, and that work is lost", |s| &mut s.force),
+    ("\u{E7BA}", "Shut down despite unsaved work", "Off: a program with unsaved work can hold up a shutdown. On: it is closed, and that work is lost. An action in Home Assistant can choose", |s| &mut s.force),
 ];
 
 pub(super) fn q(a: UiAct) {
@@ -183,6 +184,8 @@ impl App {
         };
         w.set_pc_see(rows(&SEE));
         w.set_pc_do(rows(&DO));
+        let delay = self.settings.pc.delay;
+        w.set_pc_delay(DELAYS.iter().position(|d| *d >= delay).unwrap_or(DELAYS.len() - 1) as i32);
     }
 
     pub(super) fn fill_appearance(&self) {
@@ -391,6 +394,10 @@ impl App {
                 self.save();
                 notes::set(&self.settings.notes);
             }
+            UiAct::PcDelay(i) => {
+                self.settings.pc.delay = DELAYS[(i.max(0) as usize).min(DELAYS.len() - 1)];
+                self.save();
+            }
             UiAct::TryNote => self.try_note(),
             UiAct::Auto(a) => self.set_auto(a),
             UiAct::SaveSetup => self.save_setup(&w),
@@ -554,6 +561,12 @@ fn wire(w: &SettingsWindow) {
     w.on_save_appearance(|| q(UiAct::SaveAppearance));
     w.on_pick_icon(|i| q(UiAct::PickIcon(i)));
     w.on_share_pc(|act, i, on| q(UiAct::SharePc(act, i, on)));
+    let weak = w.as_weak();
+    w.on_save_pc_delay(move || {
+        if let Some(w) = weak.upgrade() {
+            q(UiAct::PcDelay(w.get_pc_delay()));
+        }
+    });
     w.on_save_updates(|| q(UiAct::SaveUpdates));
     w.on_check_updates(|| q(UiAct::CheckUpdates));
     w.on_install_update(|| q(UiAct::InstallUpdate));
