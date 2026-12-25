@@ -14,6 +14,71 @@ export struct LimitRow { id: string, name: string, about: string, icon: image, b
 // something that happens by itself; minutes: -1 where there is no choice of them
 export struct AutoRow { icon: string, title: string, about: string, on: bool, back: bool, back-label: string, minutes: int, devices: string, none: bool, open: bool }
 export struct AutoDevice { name: string, on: bool }
+// A monitor and its picture. Gamma in hundredths.
+export struct PictureLevels { brightness: int, contrast: int, gamma: int, vibrance: int }
+export struct ScreenRow { id: string, name: string, problem: string, changed: bool, has-nvidia: bool, has-windows: bool, nvidia: PictureLevels, windows: PictureLevels }
+
+// A slider that shows what it is given, and tells every step while it is moved.
+component Slide inherits HorizontalLayout {
+    in property <string> title;
+    in property <int> value;
+    in property <int> least: 0;
+    in property <int> most: 100;
+    in property <int> middle: 50;
+    in property <string> shown;
+    in property <bool> enabled: true;
+    callback moved(int);
+    function go(to: int) {
+        if (root.enabled && to >= root.least && to <= root.most && to != root.value) { root.moved(to); }
+    }
+    height: 34px;
+    spacing: 12px;
+    Text { width: 140px; text: root.title; vertical-alignment: center; color: root.enabled ? Look.text : Look.text-faint; }
+    area := Rectangle {
+        horizontal-stretch: 1;
+        min-width: 120px;
+        accessible-role: slider;
+        accessible-label: root.title;
+        accessible-value: root.value;
+        accessible-value-minimum: root.least;
+        accessible-value-maximum: root.most;
+        accessible-value-step: 1;
+        accessible-enabled: root.enabled;
+        accessible-action-increment => { root.go(root.value + 1); }
+        accessible-action-decrement => { root.go(root.value - 1); }
+        private property <length> way: self.width - 18px;
+        private property <length> knob: 9px + self.way * (root.value - root.least) / (root.most - root.least);
+        Rectangle { x: 9px; width: area.way; height: 4px; border-radius: 2px; background: Look.line; }
+        Rectangle { x: 9px; width: area.knob - 9px; height: 4px; border-radius: 2px; background: root.enabled ? Look.accent : Look.text-faint; }
+        // (where it changes nothing)
+        Rectangle { x: 8px + area.way * (root.middle - root.least) / (root.most - root.least); y: parent.height / 2 + 7px; width: 2px; height: 5px; background: Look.text-faint; }
+        Rectangle {
+            x: area.knob - 9px; width: 18px; height: 18px; border-radius: 9px;
+            background: root.enabled ? Look.accent : Look.text-faint;
+            border-width: ta.pressed || ta.has-hover ? 3px : 5px;
+            border-color: Look.card;
+            drop-shadow-blur: 3px; drop-shadow-color: #00000060;
+        }
+        Rectangle { visible: fs.has-focus; border-width: 2px; border-color: Look.text; border-radius: 5px; }
+        fs := FocusScope {
+            enabled: root.enabled;
+            key-pressed(e) => {
+                if (e.text == Key.LeftArrow || e.text == Key.DownArrow) { root.go(root.value - 1); return accept; }
+                if (e.text == Key.RightArrow || e.text == Key.UpArrow) { root.go(root.value + 1); return accept; }
+                return reject;
+            }
+        }
+        ta := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            function follow() { root.go(round(root.least + (root.most - root.least) * clamp((self.mouse-x - 9px) / area.way, 0, 1))); }
+            pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { self.follow(); } }
+            moved => { self.follow(); }
+        }
+    }
+    Text { width: 46px; text: root.shown; horizontal-alignment: right; vertical-alignment: center; color: root.enabled ? Look.text : Look.text-faint; }
+}
+
 export struct SwitchRow { icon: string, title: string, text: string, on: bool }
 
 // A number to type, with what it is for above it. Saved with Enter, or when something else is clicked.
@@ -333,6 +398,9 @@ export component SettingsWindow inherits Window {
     in property <int> icon-index;
     in property <image> tray-preview;
     callback pick-icon(int);
+    in property <[ScreenRow]> screens;
+    callback picture(string, int, int);
+    callback picture-back(string);
     in property <[SwitchRow]> pc-see;
     in property <[SwitchRow]> pc-do;
     callback share-pc(bool, int, bool);
@@ -404,6 +472,7 @@ export component SettingsWindow inherits Window {
                 NavItem { icon: "\u{E945}"; text: "Automations"; selected: root.page == 9; clicked => { root.page = 9; } }
                 NavItem { icon: "\u{E8BD}"; text: "Assistant"; selected: root.page == 8; clicked => { root.page = 8; } }
                 NavItem { icon: "\u{E790}"; text: "Appearance"; selected: root.page == 4; clicked => { root.page = 4; } }
+                NavItem { icon: "\u{E706}"; text: "Picture"; selected: root.page == 10; clicked => { root.page = 10; } }
                 NavItem { icon: "\u{E977}"; text: "This PC"; selected: root.page == 5; clicked => { root.page = 5; } }
                 NavItem { icon: "\u{E895}"; text: "Updates"; selected: root.page == 6; clicked => { root.page = 6; } }
                 NavItem { icon: "\u{E946}"; text: "About"; selected: root.page == 7; clicked => { root.page = 7; } }
@@ -979,6 +1048,50 @@ export component SettingsWindow inherits Window {
                     Rectangle { height: 10px; }
                     SectionTitle { text: "Never shared"; }
                     Hint { text: "Which app is in front and window titles, what this PC is playing, and whether the microphone or camera is in use."; }
+                }
+            }
+
+            if root.page == 10: sv10 := ScrollView {
+                content-width: self.visible-width;
+                content-height: sv10-body.preferred-height;
+                sv10-body := VerticalLayout {
+                    width: sv10.visible-width;
+                    padding: 28px;
+                    padding-top: 20px;
+                    spacing: 6px;
+                    alignment: start;
+                    PageTitle { text: "Picture"; }
+                    Rectangle { height: 8px; }
+                    if root.screens.length == 0: Hint { text: "No monitor here has a picture that can be set."; }
+                    for m[i] in root.screens: Card {
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 4px;
+                            HorizontalLayout {
+                                spacing: 14px;
+                                Icon { text: "\u{E7F4}"; font-size: 20px; width: 28px; }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    Text { text: m.name; color: Look.text; font-weight: 600; overflow: elide; }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Button { text: "Undo changes"; enabled: m.changed; accessible-label: "Set the picture of " + m.name + " back to what it was before Windowsill changed it"; clicked => { root.picture-back(m.id); } }
+                                }
+                            }
+                            if m.problem != "": Text { text: m.problem; wrap: word-wrap; color: Look.bad; }
+                            Rectangle { height: 4px; }
+                            if m.has-nvidia: Slide { title: "NVIDIA brightness"; value: m.nvidia.brightness; shown: m.nvidia.brightness + "%"; moved(v) => { root.picture(m.id, 0, v); } }
+                            if m.has-nvidia: Slide { title: "NVIDIA contrast"; value: m.nvidia.contrast; shown: m.nvidia.contrast + "%"; moved(v) => { root.picture(m.id, 1, v); } }
+                            if m.has-nvidia: Slide { title: "NVIDIA gamma"; value: m.nvidia.gamma; least: 30; most: 280; middle: 100; shown: (m.nvidia.gamma / 100).to-fixed(2); moved(v) => { root.picture(m.id, 2, v); } }
+                            if m.has-nvidia: Slide { title: "NVIDIA vibrance"; value: m.nvidia.vibrance; shown: m.nvidia.vibrance + "%"; moved(v) => { root.picture(m.id, 3, v); } }
+                            if m.has-nvidia && m.has-windows: Rectangle { height: 10px; }
+                            if m.has-windows: Slide { title: "Windows brightness"; value: m.windows.brightness; shown: m.windows.brightness + "%"; moved(v) => { root.picture(m.id, 4, v); } }
+                            if m.has-windows: Slide { title: "Windows contrast"; value: m.windows.contrast; shown: m.windows.contrast + "%"; moved(v) => { root.picture(m.id, 5, v); } }
+                            if m.has-windows: Slide { title: "Windows gamma"; value: m.windows.gamma; least: 30; most: 280; middle: 100; shown: (m.windows.gamma / 100).to-fixed(2); moved(v) => { root.picture(m.id, 6, v); } }
+                        }
+                    }
                 }
             }
 

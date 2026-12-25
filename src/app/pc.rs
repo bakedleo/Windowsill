@@ -2,6 +2,7 @@
 //! and what it does when asked. What of it goes out is decided in core/pc.rs.
 
 use crate::app::ui_queue::{post, Cmd};
+use crate::app::{media, picture, programs, sound, wol};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 use windows::core::{w, PCWSTR, PWSTR};
@@ -20,10 +21,15 @@ use windows::Win32::System::SystemInformation::*;
 use windows::Win32::System::Threading::{GetCurrentProcess, GetSystemTimes, OpenProcessToken};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windowsill::core::pc::{Facts, PcAction};
+use windowsill::core::pc::{Facts, PcAction, Shared, Sound, Wish};
 
 /// Whether anybody listens.
 static WATCHING: AtomicBool = AtomicBool::new(false);
+/// What is looked up only where the user shares it.
+static PROGRAMS: AtomicBool = AtomicBool::new(false);
+static MEDIA: AtomicBool = AtomicBool::new(false);
+/// Something was changed here: look at once.
+static LOOK_NOW: AtomicBool = AtomicBool::new(false);
 /// As Windows last said: 0 off, 1 on, 2 dimmed; 9 not yet.
 pub static MONITORS: AtomicU8 = AtomicU8::new(9);
 
@@ -38,6 +44,19 @@ const LOOK: Duration = Duration::from_secs(1);
 /// Loads are averages over this time.
 const MEASURE: Duration = Duration::from_secs(30);
 
+/// How often the lists of monitors and sound devices are read.
+const LISTS: Duration = Duration::from_secs(5);
+
+pub fn shares(s: &Shared) {
+    PROGRAMS.store(s.see_program, SeqCst);
+    MEDIA.store(s.see_media, SeqCst);
+}
+
+/// Reads the lists again, and tells what is known also if it is the same.
+pub fn look_now() {
+    LOOK_NOW.store(true, SeqCst);
+}
+
 pub fn watch(on: bool) {
     WATCHING.store(on, SeqCst);
 }
@@ -51,6 +70,8 @@ pub fn start() {
         let mut facts = Facts { user: user(), boot: boot(), ..Default::default() };
         let mut told: Option<Facts> = None;
         let mut load = Load::new();
+        let mut names = programs::Programs::default();
+        let mut lists_at = Instant::now();
         // (the first look at the load comes soon, the others are averages)
         let mut measure_at = Instant::now() + Duration::from_secs(3);
         loop {
@@ -71,7 +92,16 @@ pub fn start() {
                 Err(_) if dry() => (Some(PRETEND.load(SeqCst) & 127), Some(PRETEND.load(SeqCst) >= 128)),
                 Err(_) => (None, None),
             };
+            (facts.program, facts.programs) = if PROGRAMS.load(SeqCst) { names.look() } else { (None, vec![]) };
+            facts.media = MEDIA.load(SeqCst).then(media::look);
+            let now = LOOK_NOW.swap(false, SeqCst);
+            if now || Instant::now() >= lists_at {
+                lists_at = Instant::now() + LISTS;
+                facts.screens = picture::look();
+                facts.sound = if dry() { Some(pretend_sound()) } else { sound::look() };
+            }
             if Instant::now() >= measure_at {
+                facts.adapters = wol::adapters().into_iter().map(|a| a.mac).collect();
                 measure_at = Instant::now() + MEASURE;
                 facts.cpu = load.cpu();
                 facts.gpu = load.gpu();
@@ -79,7 +109,7 @@ pub fn start() {
                 facts.disks = disks();
                 (facts.battery, facts.charging) = battery();
             }
-            if told.as_ref() != Some(&facts) {
+            if now || told.as_ref() != Some(&facts) {
                 told = Some(facts.clone());
                 post(Cmd::PcFacts(Box::new(facts.clone())));
             }
@@ -305,6 +335,37 @@ pub fn act(a: PcAction, force: bool, tray: isize, seq: Option<i64>) {
         }
         post(Cmd::PcDone { seq, error: result.err().map(|e| words(a, &e)) });
     });
+}
+
+/// The same for what is not a PcAction. The app itself does the rest of them.
+pub fn wish(w: Wish, seq: Option<i64>) {
+    std::thread::spawn(move || {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let result = match &w {
+            Wish::Picture(m, way, data) => picture::set(m.as_deref(), *way, data),
+            Wish::PictureNormal(m, way) => picture::normal(m.as_deref(), *way),
+            _ if dry() => {
+                log::info!("would do {w:?}");
+                Ok(())
+            }
+            Wish::Sound(which, name) => sound::choose(*which, name),
+            Wish::Media(key) => media::press(*key),
+            Wish::Camera(_) | Wish::Cancel => Ok(()),
+        };
+        if let Err(e) = &result {
+            log::warn!("{w:?} did not work: {e}");
+        }
+        look_now();
+        post(Cmd::PcDone { seq, error: result.err() });
+    });
+}
+
+fn pretend_sound() -> Sound {
+    let all = |n: &[&str]| n.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let one = |n: &str| Some(n.to_string());
+    Sound { outputs: all(&["Speakers", "Headset"]), inputs: all(&["Headset microphone", "Webcam"]), output: one("Speakers"), output_calls: one("Headset"), input: one("Webcam"), input_calls: one("Headset microphone") }
 }
 
 fn words(a: PcAction, e: &windows::core::Error) -> String {

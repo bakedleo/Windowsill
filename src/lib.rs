@@ -18,6 +18,7 @@ pub mod core {
     pub mod monitor;
     pub mod notice;
     pub mod pc;
+    pub mod picture;
     pub mod place;
     pub mod protocol;
     pub mod risk;

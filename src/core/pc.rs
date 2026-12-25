@@ -1,7 +1,8 @@
 //! The PC as a device in Home Assistant: what it tells, what it can be asked for, and what the user
-//! lets it (Settings > This PC). Never told, whatever the settings: which program is in front, window
-//! titles, what plays, and whether microphone or camera are in use.
+//! lets it (Settings > This PC). The program in front and what plays are told only once that is turned on.
+//! Never told, whatever the settings: window titles, and whether microphone or camera are in use.
 
+use crate::core::picture::{Levels, Way};
 use crate::core::protocol::{Action, Device};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -18,6 +19,10 @@ pub struct Shared {
     pub see_full_screen: bool,
     pub see_load: bool,
     pub see_volume: bool,
+    /// The names of the program in front and of those with a window. Off until it is turned on here.
+    pub see_program: bool,
+    /// Title and artist of what plays. The same.
+    pub see_media: bool,
     pub do_lock: bool,
     /// Shut down and sleep.
     pub do_power: bool,
@@ -26,6 +31,16 @@ pub struct Shared {
     pub do_sign_out: bool,
     pub do_monitors: bool,
     pub do_volume: bool,
+    /// Choose the sound devices.
+    pub do_sound: bool,
+    /// Play, pause, next and previous.
+    pub do_media: bool,
+    /// Brightness, contrast and gamma of the monitors.
+    pub do_picture: bool,
+    /// Open the window of a shared camera.
+    pub do_camera: bool,
+    /// Home Assistant learns the address of the network adapter, to wake this PC.
+    pub wake: bool,
     /// Shows what Home Assistant sends.
     pub notify: bool,
     /// Says what Home Assistant has it say.
@@ -49,12 +64,19 @@ impl Default for Shared {
             see_full_screen: true,
             see_load: true,
             see_volume: true,
+            see_program: false,
+            see_media: false,
             do_lock: true,
             do_power: true,
             do_restart: false,
             do_sign_out: false,
             do_monitors: true,
             do_volume: true,
+            do_sound: true,
+            do_media: true,
+            do_picture: true,
+            do_camera: true,
+            wake: true,
             notify: true,
             speak: true,
             force: false,
@@ -83,6 +105,118 @@ pub struct Facts {
     pub disks: BTreeMap<char, f64>,
     pub volume: Option<u8>,
     pub muted: Option<bool>,
+    pub sound: Option<Sound>,
+    pub screens: Vec<Screen>,
+    /// The program in front, and all that have a window. By name only.
+    pub program: Option<String>,
+    pub programs: Vec<String>,
+    pub media: Option<Media>,
+    /// Addresses of the network adapters that can wake this PC.
+    pub adapters: Vec<String>,
+}
+
+/// The sound devices that are plugged in, and which of them Windows uses. "calls": what it calls the
+/// default communications device.
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+pub struct Sound {
+    pub outputs: Vec<String>,
+    pub inputs: Vec<String>,
+    pub output: Option<String>,
+    pub output_calls: Option<String>,
+    pub input: Option<String>,
+    pub input_calls: Option<String>,
+}
+
+/// A monitor and its picture.
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+pub struct Screen {
+    pub id: String,
+    pub name: String,
+    /// Through NVIDIA's driver. None: it is not on an NVIDIA card.
+    pub nvidia: Option<Levels>,
+    /// Whether those also show what is changed in NVIDIA Control Panel.
+    pub followed: bool,
+    /// Through Windows, which has no vibrance.
+    pub windows: Option<Levels>,
+    /// Why it cannot be set now.
+    #[serde(skip)]
+    pub problem: String,
+    /// There is something to go back to.
+    #[serde(skip)]
+    pub changed: bool,
+}
+
+/// What plays. Without a title: nothing does.
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+pub struct Media {
+    pub title: String,
+    pub artist: String,
+    pub playing: bool,
+}
+
+/// What Home Assistant can ask for beside the things in `PcAction`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Wish {
+    /// Which of the four, and the name of the device.
+    Sound(SoundUse, String),
+    Media(MediaKey),
+    /// The monitor (None: all of them), through what, and what changes.
+    Picture(Option<String>, Way, Value),
+    /// Back to what it was before. Without a way: both.
+    PictureNormal(Option<String>, Option<Way>),
+    Camera(String),
+    /// Not to shut down after all.
+    Cancel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SoundUse {
+    Output,
+    OutputCalls,
+    Input,
+    InputCalls,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MediaKey {
+    PlayPause,
+    Next,
+    Previous,
+}
+
+impl Wish {
+    pub fn read(name: &str, data: &Value) -> Option<Wish> {
+        let text = |key: &str| data.get(key).and_then(Value::as_str).map(String::from);
+        Some(match name {
+            "sound" => {
+                let which = match data.get("use")?.as_str()? {
+                    "output" => SoundUse::Output,
+                    "output_calls" => SoundUse::OutputCalls,
+                    "input" => SoundUse::Input,
+                    "input_calls" => SoundUse::InputCalls,
+                    _ => return None,
+                };
+                Wish::Sound(which, text("device")?)
+            }
+            "media" => Wish::Media(match data.get("key")?.as_str()? {
+                "play_pause" => MediaKey::PlayPause,
+                "next" => MediaKey::Next,
+                "previous" => MediaKey::Previous,
+                _ => return None,
+            }),
+            "picture" if data.get("normal").and_then(Value::as_bool) == Some(true) => match text("way") {
+                None => Wish::PictureNormal(text("monitor"), None),
+                Some(w) => Wish::PictureNormal(text("monitor"), Some(Way::read(&w)?)),
+            },
+            "picture" => {
+                Levels::default().changed(data)?;
+                Wish::Picture(text("monitor"), Way::read(&text("way")?)?, data.clone())
+            }
+            "show_camera" => Wish::Camera(text("id")?),
+            "cancel" => Wish::Cancel,
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -115,6 +249,21 @@ impl PcAction {
         })
     }
 
+    /// As Home Assistant calls it.
+    fn name(&self) -> &'static str {
+        match self {
+            PcAction::Lock => "lock",
+            PcAction::Sleep => "sleep",
+            PcAction::Hibernate => "hibernate",
+            PcAction::ShutDown => "shut_down",
+            PcAction::Restart => "restart",
+            PcAction::SignOut => "sign_out",
+            PcAction::Monitors(_) => "monitors",
+            PcAction::Volume(_) => "volume",
+            PcAction::Muted(_) => "muted",
+        }
+    }
+
     /// Whoever sits at the PC gets some time to object.
     pub fn counts_down(&self) -> bool {
         matches!(self, PcAction::Sleep | PcAction::Hibernate | PcAction::ShutDown | PcAction::Restart | PcAction::SignOut)
@@ -143,6 +292,8 @@ pub struct Plan {
     pub warning: bool,
     /// Whether it closes programs that object. None: as it is set here.
     pub force: Option<bool>,
+    /// When it happens, by the clock: seconds since 1970.
+    pub ends: i64,
 }
 
 const MINUTE: u64 = 60_000;
@@ -153,11 +304,12 @@ impl Plan {
     pub fn new(action: PcAction, data: &Value, now: u64, delay: u32) -> Plan {
         let warn = data.get("warn").and_then(Value::as_u64).filter(|m| *m <= 60);
         let span = warn.map_or(delay.min(3600) as u64 * 1000, |m| m * MINUTE);
-        Plan { action, at: now + span, span, warning: warn.is_some_and(|m| m > 0), force: data.get("force").and_then(Value::as_bool) }
+        Plan { action, at: now + span, span, warning: warn.is_some_and(|m| m > 0), force: data.get("force").and_then(Value::as_bool), ends: 0 }
     }
 
     pub fn put_off(&mut self) {
         self.at += LATER_MINUTES * MINUTE;
+        self.ends += LATER_MINUTES as i64 * 60;
     }
 
     /// Whether it is time to say so.
@@ -220,8 +372,23 @@ impl Shared {
         }
     }
 
+    pub fn grants(&self, w: &Wish) -> bool {
+        match w {
+            Wish::Sound(..) => self.do_sound,
+            Wish::Media(_) => self.do_media,
+            Wish::Picture(..) | Wish::PictureNormal(..) => self.do_picture,
+            Wish::Camera(_) => self.do_camera,
+            Wish::Cancel => self.counts_down(),
+        }
+    }
+
+    /// Whether anything is allowed that is announced before it happens.
+    fn counts_down(&self) -> bool {
+        self.do_power || self.do_restart || self.do_sign_out
+    }
+
     /// The message for Home Assistant: only what is allowed.
-    pub fn message(&self, f: &Facts) -> String {
+    pub fn message(&self, f: &Facts, plan: Option<&Plan>) -> String {
         let mut facts = Map::new();
         let mut tell = |yes: bool, items: &[(&str, Value)]| {
             if yes {
@@ -244,6 +411,13 @@ impl Shared {
             ("disks", json!(f.disks.iter().map(|(k, v)| (k.to_string(), *v)).collect::<BTreeMap<_, _>>())),
         ];
         tell(self.see_load, &load);
+        tell(self.see_program, &[("program", json!(f.program)), ("programs", json!(f.programs))]);
+        tell(self.see_media, &[("media", json!(f.media))]);
+        tell(self.do_sound, &[("sound", json!(f.sound))]);
+        tell(self.do_picture, &[("screens", json!(f.screens))]);
+        tell(self.wake, &[("adapters", json!(f.adapters))]);
+        let plan = plan.map(|p| json!({"action": p.action.name(), "ends": p.ends}));
+        tell(self.counts_down(), &[("countdown", json!(plan))]);
         let can = [
             ("lock", PcAction::Lock),
             ("sleep", PcAction::Sleep),
@@ -255,6 +429,8 @@ impl Shared {
             ("volume", PcAction::Muted(true)),
         ];
         let mut can: Vec<&str> = can.into_iter().filter(|(_, a)| self.allows(*a)).map(|(n, _)| n).collect();
+        let more = [("sound", self.do_sound), ("media", self.do_media), ("picture", self.do_picture), ("show_camera", self.do_camera), ("cancel", self.counts_down()), ("wake", self.wake)];
+        can.extend(more.iter().filter(|m| m.1).map(|m| m.0));
         if self.notify && self.speak {
             can.push("speak");
         }
@@ -295,7 +471,7 @@ mod tests {
     }
 
     fn told(s: &Shared, f: &Facts) -> Value {
-        serde_json::from_str(&s.message(f)).unwrap()
+        serde_json::from_str(&s.message(f, None)).unwrap()
     }
 
     #[test]
@@ -303,7 +479,8 @@ mod tests {
         let f = Facts { locked: Some(false), user: Some("alex".into()), cpu: Some(12), disks: [('C', 412.0)].into(), ..Default::default() };
         let all = told(&Shared::default(), &f);
         assert_eq!((&all["facts"]["user"], &all["facts"]["disks"]["C"], &all["facts"]["idle"]), (&json!("alex"), &json!(412.0), &Value::Null));
-        assert_eq!(all["can"], json!(["lock", "sleep", "shut_down", "monitors", "volume", "speak", "notify"]));
+        assert_eq!(all["can"], json!(["lock", "sleep", "shut_down", "monitors", "volume", "sound", "media", "picture", "show_camera", "cancel", "wake", "speak", "notify"]));
+        assert!(all["facts"].get("program").is_none() && all["facts"].get("media").is_none());
         let none = Shared {
             see_locked: false,
             see_idle: false,
@@ -316,6 +493,11 @@ mod tests {
             do_power: false,
             do_monitors: false,
             do_volume: false,
+            do_sound: false,
+            do_media: false,
+            do_picture: false,
+            do_camera: false,
+            wake: false,
             notify: false,
             ..Default::default()
         };
@@ -334,13 +516,48 @@ mod tests {
     }
 
     #[test]
+    fn what_plays_and_what_runs_are_told_only_when_that_is_on() {
+        let media = Media { title: "Song".into(), artist: "Band".into(), playing: true };
+        let screens = vec![Screen { id: "a".into(), name: "Left".into(), windows: Some(Levels::default()), ..Default::default() }];
+        let f = Facts { program: Some("Game".into()), media: Some(media), screens, ..Default::default() };
+        let quiet = told(&Shared::default(), &f);
+        assert!(!quiet.to_string().contains("Game") && !quiet.to_string().contains("Song"));
+        assert_eq!(quiet["facts"]["screens"][0], json!({"id": "a", "name": "Left", "nvidia": null, "followed": false, "windows": {"brightness": 50, "contrast": 50, "gamma": 1.0, "vibrance": 50}}));
+        let open = told(&Shared { see_program: true, see_media: true, ..Default::default() }, &f);
+        assert_eq!((&open["facts"]["program"], &open["facts"]["media"]["title"]), (&json!("Game"), &json!("Song")));
+    }
+
+    #[test]
+    fn a_countdown_is_told() {
+        let s = Shared::default();
+        let mut p = Plan::new(PcAction::ShutDown, &json!({"warn": 10}), 0, 15);
+        p.ends = 1_800_000_000;
+        let told = |p: Option<&Plan>| serde_json::from_str::<Value>(&s.message(&Facts::default(), p)).unwrap()["facts"]["countdown"].clone();
+        assert_eq!((told(None), told(Some(&p))), (Value::Null, json!({"action": "shut_down", "ends": 1_800_000_000})));
+        p.put_off();
+        assert_eq!(p.ends, 1_800_001_800);
+    }
+
+    #[test]
+    fn wishes() {
+        let read = |n: &str, d: Value| Wish::read(n, &d);
+        assert_eq!(read("sound", json!({"use": "input_calls", "device": "Headset"})), Some(Wish::Sound(SoundUse::InputCalls, "Headset".into())));
+        assert_eq!(read("media", json!({"key": "next"})), Some(Wish::Media(MediaKey::Next)));
+        assert_eq!(read("picture", json!({"monitor": "a", "normal": true})), Some(Wish::PictureNormal(Some("a".into()), None)));
+        assert!(matches!(read("picture", json!({"way": "nvidia", "vibrance": 60})), Some(Wish::Picture(None, Way::Nvidia, _))));
+        assert_eq!((read("picture", json!({"gamma": 1.2})), read("picture", json!({"way": "x", "normal": true}))), (None, None));
+        assert_eq!((read("picture", json!({"way": "windows", "gamma": 7})), read("sound", json!({"use": "x", "device": "y"})), read("run", json!({}))), (None, None, None));
+        assert!(!Shared { do_media: false, ..Default::default() }.grants(&Wish::Media(MediaKey::Next)));
+    }
+
+    #[test]
     fn a_shutdown_with_a_warning() {
         let mut p = Plan::new(PcAction::ShutDown, &json!({"warn": 10}), 1000, 15);
         assert_eq!((p.at, p.warning, p.shows(1000)), (601_000, true, true));
         p.put_off();
         assert!(!p.shows(1000) && !p.shows(1_800_999) && p.shows(1_801_000));
         for other in [json!({}), json!({"warn": 9999}), json!({"warn": "x"})] {
-            assert_eq!(Plan::new(PcAction::ShutDown, &other, 0, 60), Plan { action: PcAction::ShutDown, at: 60_000, span: 60_000, warning: false, force: None });
+            assert_eq!(Plan::new(PcAction::ShutDown, &other, 0, 60), Plan { action: PcAction::ShutDown, at: 60_000, span: 60_000, warning: false, force: None, ends: 0 });
         }
         let now = Plan::new(PcAction::Restart, &json!({"warn": 0, "force": true}), 7, 60);
         assert_eq!((now.at, now.warning, now.force), (7, false, Some(true)));

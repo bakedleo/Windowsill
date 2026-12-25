@@ -31,17 +31,22 @@ mod app {
     pub mod notify;
     pub mod numbers;
     pub mod weather;
+    pub mod nvidia;
     pub mod out;
     pub mod paint;
     pub mod panel;
     pub mod pc;
+    pub mod media;
+    pub mod picture;
     pub mod pictures;
     pub mod popupstack;
+    pub mod programs;
     pub mod setup;
     pub mod sheet;
     pub mod shortcuts;
     pub mod slotmark;
     pub mod state;
+    pub mod sound;
     pub mod sys;
     pub mod text;
     pub mod theme;
@@ -53,6 +58,7 @@ mod app {
     pub mod ui_queue;
     pub mod updater;
     pub mod voice;
+    pub mod wol;
 }
 
 #[cfg(windows)]

@@ -5,13 +5,15 @@ use crate::app::auto::AutoAct;
 use crate::app::state::App;
 use crate::app::theme;
 use crate::app::ui_queue::{push, Cmd};
-use crate::app::{net, notes, shortcuts, sys, tray};
-use crate::{IconTile, Look, SettingsWindow, SwitchRow};
+use crate::app::{net, notes, pc, picture, shortcuts, sys, tray};
+use crate::{IconTile, Look, PictureLevels, ScreenRow, SettingsWindow, SwitchRow};
+use serde_json::json;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use windows::Win32::Foundation::HWND;
 use windowsill::core::appearance::{ThemeMode, DEFAULT_SCHEME};
 use windowsill::core::icon::{render_icon, ICONS};
-use windowsill::core::pc::{Shared, DELAYS};
+use windowsill::core::pc::{Shared, Wish, DELAYS};
+use windowsill::core::picture::{Levels, Way};
 use windowsill::core::settings::Notes;
 use windowsill::core::stack::Corner;
 use windowsill::core::{address, protocol};
@@ -45,6 +47,9 @@ pub enum UiAct {
     PickIcon(i32),
     /// Whether of "can do" (else "can see"), which row, on.
     SharePc(bool, i32, bool),
+    /// Which monitor, which slider, where to.
+    Picture(String, i32, i32),
+    PictureBack(String),
     SaveUpdates,
     CheckUpdates,
     InstallUpdate,
@@ -151,6 +156,8 @@ impl App {
         }
         self.restyle_windows();
         bring_to_front(self.settings_win.as_ref().unwrap().window());
+        // (for the page Picture; refresh() says how long)
+        pc::watch(true);
     }
 
     fn fill_settings(&mut self) {
@@ -166,6 +173,7 @@ impl App {
         w.set_autostart(sys::autostart_enabled());
         self.fill_appearance();
         self.fill_pc();
+        self.fill_picture();
         w.set_setup_note(s(""));
         w.set_setup_undo(false);
         w.set_update_mode(self.settings.updates.mode);
@@ -173,6 +181,61 @@ impl App {
         w.set_version(s(windowsill::VERSION));
         self.refresh_settings();
         self.refresh_update_ui();
+    }
+
+    /// What Windows knows comes a moment later: until then the slider stays where it was put.
+    fn picture_moved(&mut self, id: String, which: i32, to: i32) {
+        // (first those of NVIDIA, as in the list)
+        let way = if which < 4 { Way::Nvidia } else { Way::Windows };
+        let data = match which % 4 {
+            0 => json!({ "brightness": to }),
+            1 => json!({ "contrast": to }),
+            2 => json!({ "gamma": to as f32 / 100.0 }),
+            _ => json!({ "vibrance": to }),
+        };
+        if let Some(s) = self.facts.as_mut().and_then(|f| f.screens.iter_mut().find(|s| s.id == id)) {
+            let l = if way == Way::Nvidia { &mut s.nvidia } else { &mut s.windows };
+            *l = l.and_then(|l| l.changed(&data)).or(*l);
+        }
+        self.pictured_at = sys::mono_ms();
+        self.fill_picture();
+        picture::later(id, way, data);
+    }
+
+    pub(super) fn fill_picture(&self) {
+        let Some(w) = self.settings_win.as_ref().filter(|w| w.window().is_visible()) else { return };
+        let screens = self.facts.as_ref().map(|f| f.screens.as_slice()).unwrap_or_default();
+        let rows: Vec<ScreenRow> = screens
+            .iter()
+            .map(|m| {
+                let levels = |l: Option<Levels>| {
+                    let l = l.unwrap_or_default();
+                    PictureLevels { brightness: l.brightness as i32, contrast: l.contrast as i32, gamma: (l.gamma * 100.0).round() as i32, vibrance: l.vibrance as i32 }
+                };
+                ScreenRow {
+                    id: s(&m.id),
+                    name: s(&m.name),
+                    problem: s(&m.problem),
+                    changed: m.changed,
+                    has_nvidia: m.nvidia.is_some(),
+                    has_windows: m.windows.is_some(),
+                    nvidia: levels(m.nvidia),
+                    windows: levels(m.windows),
+                }
+            })
+            .collect();
+        // (a list made anew would take the slider out of the hand that moves it)
+        let now = w.get_screens();
+        let ids = |r: &ScreenRow| r.id.clone();
+        if now.iter().map(|r| ids(&r)).eq(rows.iter().map(ids)) {
+            for (i, r) in rows.into_iter().enumerate() {
+                if now.row_data(i).as_ref() != Some(&r) {
+                    now.set_row_data(i, r);
+                }
+            }
+        } else {
+            w.set_screens(ModelRc::new(VecModel::from(rows)));
+        }
     }
 
     fn fill_pc(&self) {
@@ -356,6 +419,8 @@ impl App {
                     self.tell_pc();
                 }
             }
+            UiAct::Picture(id, which, to) => self.picture_moved(id, which, to),
+            UiAct::PictureBack(id) => pc::wish(Wish::PictureNormal(Some(id), None), None),
             UiAct::SaveUpdates => {
                 self.settings.updates.mode = w.get_update_mode().clamp(0, 2);
                 self.settings.updates.pre_releases = w.get_update_channel() == 1;
@@ -560,6 +625,8 @@ fn wire(w: &SettingsWindow) {
     w.on_set_autostart(|on| q(UiAct::SetAutostart(on)));
     w.on_save_appearance(|| q(UiAct::SaveAppearance));
     w.on_pick_icon(|i| q(UiAct::PickIcon(i)));
+    w.on_picture(|id, which, to| q(UiAct::Picture(id.to_string(), which, to)));
+    w.on_picture_back(|id| q(UiAct::PictureBack(id.to_string())));
     w.on_share_pc(|act, i, on| q(UiAct::SharePc(act, i, on)));
     let weak = w.as_weak();
     w.on_save_pc_delay(move || {

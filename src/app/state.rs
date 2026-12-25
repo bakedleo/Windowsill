@@ -31,7 +31,7 @@ use windowsill::core::glyph;
 use windowsill::core::home::{badge, from_level, group_volumes, short_name, song_at, stepped, Home, TOGETHER};
 use windowsill::core::limit::Side;
 use windowsill::core::notice::{self, History, Notice, Used};
-use windowsill::core::pc::{self as pc_core, Facts, PcAction, Plan};
+use windowsill::core::pc::{self as pc_core, Facts, PcAction, Plan, Wish};
 use windowsill::core::protocol::{self, Action, Device, FromHome, Room};
 use windowsill::core::settings::{Pin, Settings};
 use windowsill::core::shortcut::Shortcut;
@@ -121,6 +121,8 @@ pub struct App {
     pub(super) design: Designer,
     pub(super) note: Option<(String, u64)>,
     slid_at: u64,
+    /// When a picture slider was moved here.
+    pub(super) pictured_at: u64,
     slide: Option<(String, u8)>,
     /// While the common volume of a group moves: whose, and the volumes it began with.
     together: Option<(String, Vec<(String, u8)>)>,
@@ -205,6 +207,7 @@ impl App {
             design: Designer::default(),
             note: None,
             slid_at: 0,
+            pictured_at: 0,
             slide: None,
             together: None,
             steps: HashMap::new(),
@@ -293,7 +296,8 @@ impl App {
         let (Online::Yes, Some(l), Some(f)) = (&self.online, &self.link, &self.facts) else {
             return;
         };
-        let text = self.settings.pc.message(f);
+        // (one that happens at once is none)
+        let text = self.settings.pc.message(f, self.countdown.as_ref().filter(|p| p.span > 0));
         if text != self.told {
             l.say(text.clone());
             self.told = text;
@@ -433,6 +437,9 @@ impl App {
         if matches!(action, "notify" | "clear_notification") {
             return self.notified(seq, action, data);
         }
+        if let Some(w) = Wish::read(action, data) {
+            return self.wished(seq, w);
+        }
         let error = match PcAction::read(action, data) {
             None => "This version of Windowsill cannot do that",
             Some(a) if !self.settings.pc.allows(a) => "This PC does not allow that",
@@ -445,19 +452,42 @@ impl App {
                 }
                 // (asked again: the time that runs already counts)
                 if self.countdown.map(|c| c.action) != Some(a) {
-                    let plan = Plan::new(a, data, sys::mono_ms(), self.settings.pc.delay);
+                    let mut plan = Plan::new(a, data, sys::mono_ms(), self.settings.pc.delay);
+                    plan.ends = chrono::Utc::now().timestamp() + (plan.span / 1000) as i64;
                     self.countdown = Some(plan);
                     // (at once: the next tick does it, when the answer is on its way)
                     self.countdown_shown = plan.span > 0;
                     if self.countdown_shown {
                         self.show_countdown(&plan);
                     }
+                    self.tell_pc();
                 }
                 self.answer(seq, None);
                 return;
             }
         };
         log::warn!("Home Assistant asked for {action}: {error}");
+        self.answer(seq, Some(error));
+    }
+
+    fn wished(&mut self, seq: i64, w: Wish) {
+        let error = match &w {
+            w if !self.settings.pc.grants(w) => "This PC does not allow that",
+            Wish::Cancel => {
+                self.end_countdown(false);
+                return self.answer(seq, None);
+            }
+            Wish::Camera(id) if self.home.device(id).is_some_and(|d| d.kind == "camera") => {
+                self.open_camera(id);
+                return self.answer(seq, None);
+            }
+            Wish::Camera(_) => "This PC does not have that camera",
+            _ => {
+                log::info!("Home Assistant asks: {w:?}");
+                return pc::wish(w, Some(seq));
+            }
+        };
+        log::warn!("Home Assistant asked for {w:?}: {error}");
         self.answer(seq, Some(error));
     }
 
@@ -479,6 +509,7 @@ impl App {
             if !self.countdown_shown {
                 self.hide_countdown();
             }
+            self.tell_pc();
         }
     }
 
@@ -489,6 +520,7 @@ impl App {
         };
         self.countdown_shown = false;
         self.hide_countdown();
+        self.tell_pc();
         log::info!("{a:?}: {}", if now { "now" } else { "cancelled" });
         if now {
             self.save();
@@ -1003,7 +1035,8 @@ impl App {
         // (this PC is looked at for Home Assistant, and for its volume on the popup)
         let volume = "pc:volume";
         let own = self.settings.is_device_pinned(volume) || self.settings.popup.tile(volume).is_some() && (panel::is_open() || self.settings_open());
-        pc::watch(self.is_online() || own || self.holds_back() || self.settings.autos.any());
+        pc::shares(&self.settings.pc);
+        pc::watch(self.is_online() || own || self.holds_back() || self.settings.autos.any() || self.settings_open());
         self.set_ears();
         let (light, status) = self.status();
         let dot = match light {
@@ -1466,6 +1499,7 @@ impl App {
                 self.try_now();
             }
             Cmd::PcFacts(f) => {
+                let screens = self.facts.as_ref().map(|f| f.screens.clone());
                 let sound = |f: &Facts| (f.volume, f.muted);
                 let new = self.facts.as_deref().map(sound) != Some(sound(&f));
                 // (not while the slider is moved here: it would jump back)
@@ -1475,7 +1509,15 @@ impl App {
                 } else {
                     self.facts = Some(f);
                 }
+                // (the same)
+                if sys::mono_ms() < self.pictured_at + 1000 {
+                    if let (Some(f), Some(s)) = (&mut self.facts, screens) {
+                        f.screens = s;
+                    }
+                    pc::look_now();
+                }
                 self.tell_pc();
+                self.fill_picture();
                 self.set_ears();
                 if new && (self.settings.popup.tile("pc:volume").is_some() || self.settings.is_device_pinned("pc:volume")) {
                     self.refresh();
@@ -1685,6 +1727,7 @@ impl App {
     pub fn quit(&mut self) {
         log::info!("quitting");
         self.save();
+        crate::app::picture::leave();
         sys::end_soon();
         self.shutdown();
         sys::closing("event loop");
