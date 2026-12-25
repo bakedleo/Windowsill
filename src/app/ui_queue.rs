@@ -66,6 +66,8 @@ pub enum Cmd {
         seq: Option<i64>,
         error: Option<String>,
     },
+    /// About the background service.
+    Service(crate::app::service::Msg),
     /// A button of the countdown.
     Countdown(Chosen),
     /// Test hook: what this PC says about itself.

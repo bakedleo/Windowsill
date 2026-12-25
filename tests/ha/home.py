@@ -228,7 +228,7 @@ class Pc:
             | changes
         )
         first = await self.ws.receive_json(timeout=10)
-        if first["type"] == "auth_ok":
+        if first["type"] == "auth_ok" and changes.get("type") != "auth_service":
             await self.read("rooms")
         return first
 

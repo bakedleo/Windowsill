@@ -16,7 +16,7 @@ import probatio
 from .const import CONF_PC_ID, DOMAIN
 from .hub import Hub
 from .names import name_of
-from .pc import SOUND_USES, WAYS, Report
+from .pc import BACKGROUND_ACTIONS, SOUND_USES, WAYS, Report
 from .wake import wake
 
 if TYPE_CHECKING:
@@ -158,16 +158,16 @@ async def _handle(hass: HomeAssistant, call: ServiceCall) -> None:
     for pc, name in chosen.items():
         report, connection = hub.report(pc), hub.connections.get(pc)
         # (one that is off is passed over, as Home Assistant does with everything that is not available)
-        if report is None or connection is None:
+        if report is None or (report.background and call.service not in BACKGROUND_ACTIONS):
             continue
         try:
             requests = request(call.service, call.data, name, report)
-            if call.service == SHOW_CAMERA:
+            if call.service == SHOW_CAMERA and connection:
                 requests = [(SHOW_CAMERA, {"id": _camera(connection, call.data["camera"], name)})]
         except ServiceValidationError as err:
             refused.append(err)
         else:
-            asked.extend(connection.ask(action, data) for action, data in requests)
+            asked.extend(hub.ask(pc, action, data) for action, data in requests)
     if not asked and refused:
         raise refused[0]
     for answer in await asyncio.gather(*asked, return_exceptions=True):

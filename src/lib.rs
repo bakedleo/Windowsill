@@ -23,6 +23,7 @@ pub mod core {
     pub mod place;
     pub mod protocol;
     pub mod risk;
+    pub mod service;
     pub mod settings;
     pub mod setup;
     pub mod shortcut;

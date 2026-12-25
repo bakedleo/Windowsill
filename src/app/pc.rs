@@ -1,24 +1,21 @@
 //! What this PC knows about itself, looked up on a thread of its own while Home Assistant is connected,
 //! and what it does when asked. What of it goes out is decided in core/pc.rs.
 
+use crate::app::machine::{allow_shutdown, battery, boot, disks, memory, Load};
 use crate::app::ui_queue::{post, Cmd};
 use crate::app::{media, picture, programs, sound, wol};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::SeqCst};
 use std::time::{Duration, Instant};
-use windows::core::{w, PCWSTR, PWSTR};
+use windows::core::PWSTR;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{eMultimedia, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
-use windows::Win32::Security::*;
-use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives};
 use windows::Win32::System::Com::*;
-use windows::Win32::System::Performance::*;
 use windows::Win32::System::Power::*;
 use windows::Win32::System::RemoteDesktop::*;
 use windows::Win32::System::Shutdown::*;
 use windows::Win32::System::SystemInformation::*;
-use windows::Win32::System::Threading::{GetCurrentProcess, GetSystemTimes, OpenProcessToken};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windowsill::core::pc::{Facts, PcAction, Shared, Sound, Wish};
@@ -126,14 +123,6 @@ fn user() -> Option<String> {
     std::env::var("USERNAME").ok().filter(|u| !u.is_empty())
 }
 
-fn boot() -> Option<String> {
-    let up = chrono::Duration::milliseconds(unsafe { GetTickCount64() } as i64);
-    let at = chrono::Utc::now() - up;
-    // (to the minute: worked out anew after every start of the app, it should come out the same)
-    use chrono::{DurationRound, SecondsFormat};
-    Some(at.duration_round(chrono::Duration::minutes(1)).ok()?.to_rfc3339_opts(SecondsFormat::Secs, true))
-}
-
 /// Whether the user signed in to Windows a moment ago, so that this start of the app belongs to it.
 pub fn just_signed_in() -> bool {
     unsafe {
@@ -198,110 +187,6 @@ fn full_screen() -> bool {
         }
         let s = m.rcMonitor;
         r.left <= s.left && r.top <= s.top && r.right >= s.right && r.bottom >= s.bottom
-    }
-}
-
-fn memory() -> Option<u8> {
-    let mut m = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
-    unsafe { GlobalMemoryStatusEx(&mut m) }.ok()?;
-    Some(m.dwMemoryLoad.min(100) as u8)
-}
-
-fn battery() -> (Option<u8>, Option<bool>) {
-    let mut s = SYSTEM_POWER_STATUS::default();
-    // (flags: 128 no battery, 255 unknown, 8 charging)
-    if unsafe { GetSystemPowerStatus(&mut s) }.is_err() || s.BatteryFlag & 128 != 0 || s.BatteryLifePercent > 100 {
-        return (None, None);
-    }
-    (Some(s.BatteryLifePercent), Some(s.BatteryFlag & 8 != 0))
-}
-
-/// Free space of the built-in drives. In whole GB, or it would change all the time.
-fn disks() -> std::collections::BTreeMap<char, f64> {
-    const FIXED: u32 = 3;
-    let there = unsafe { GetLogicalDrives() };
-    (0..26u32)
-        .filter(|i| there >> i & 1 == 1)
-        .filter_map(|i| {
-            let letter = (b'A' + i as u8) as char;
-            let root = crate::app::sys::wide(&format!("{letter}:\\"));
-            let root = PCWSTR(root.as_ptr());
-            let mut free = 0u64;
-            unsafe {
-                if GetDriveTypeW(root) != FIXED {
-                    return None;
-                }
-                GetDiskFreeSpaceExW(root, None, None, Some(&mut free)).ok()?;
-            }
-            Some((letter, (free as f64 / 1e9).round()))
-        })
-        .collect()
-}
-
-struct Load {
-    /// Idle and total time when last asked.
-    cpu: Option<(u64, u64)>,
-    /// The query and its counter.
-    gpu: Option<(isize, isize)>,
-}
-
-impl Load {
-    fn new() -> Load {
-        let mut l = Load { cpu: None, gpu: None };
-        l.cpu();
-        let (mut q, mut c) = (0isize, 0isize);
-        unsafe {
-            if PdhOpenQueryW(PCWSTR::null(), 0, &mut q) == 0 {
-                if PdhAddEnglishCounterW(q, w!("\\GPU Engine(*)\\Utilization Percentage"), 0, &mut c) == 0 {
-                    PdhCollectQueryData(q);
-                    l.gpu = Some((q, c));
-                } else {
-                    PdhCloseQuery(q);
-                }
-            }
-        }
-        l
-    }
-
-    fn cpu(&mut self) -> Option<u8> {
-        let (mut idle, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default());
-        unsafe { GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)) }.ok()?;
-        let n = |f: FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64;
-        // (kernel time includes the idle time)
-        let now = (n(idle), n(kernel) + n(user));
-        let was = self.cpu.replace(now)?;
-        let (idle, all) = (now.0.saturating_sub(was.0), now.1.saturating_sub(was.1));
-        (all > 0).then(|| (100.0 * (1.0 - idle as f64 / all as f64)).round().clamp(0.0, 100.0) as u8)
-    }
-
-    /// The busiest part of the GPU, as Task Manager shows it: what all programs use of each part, added up.
-    fn gpu(&mut self) -> Option<u8> {
-        let (q, c) = self.gpu?;
-        unsafe {
-            if PdhCollectQueryData(q) != 0 {
-                return None;
-            }
-            let (mut size, mut count) = (0u32, 0u32);
-            PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE, &mut size, &mut count, None);
-            if size == 0 {
-                return None;
-            }
-            // (of u64: the items need that alignment)
-            let mut buf = vec![0u64; size as usize / 8 + 1];
-            let items = buf.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
-            if PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE, &mut size, &mut count, Some(items)) != 0 {
-                return None;
-            }
-            let mut parts = std::collections::HashMap::<String, f64>::new();
-            for i in std::slice::from_raw_parts(items, count as usize) {
-                // pid_4711_luid_0x00000000_0x0000D3A5_phys_0_eng_0_engtype_3D
-                let name = i.szName.to_string().unwrap_or_default();
-                if let Some((_, part)) = name.split_once("_luid_").filter(|_| i.FmtValue.CStatus == 0) {
-                    *parts.entry(part.to_string()).or_default() += i.FmtValue.Anonymous.doubleValue;
-                }
-            }
-            parts.into_values().fold(None, |most: Option<f64>, v| Some(most.unwrap_or(0.0).max(v))).map(|v| v.round().clamp(0.0, 100.0) as u8)
-        }
     }
 }
 
@@ -409,17 +294,4 @@ unsafe fn run(a: PcAction, force: bool, tray: HWND) -> windows::core::Result<()>
         PcAction::Restart => allow_shutdown().and_then(|_| ExitWindowsEx(how(EWX_REBOOT), reason)),
         PcAction::SignOut => ExitWindowsEx(how(EWX_LOGOFF), reason),
     }
-}
-
-/// Every user has this right, but a program has to switch it on.
-unsafe fn allow_shutdown() -> windows::core::Result<()> {
-    let mut token = HANDLE::default();
-    OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut token)?;
-    let mut p = TOKEN_PRIVILEGES { PrivilegeCount: 1, ..Default::default() };
-    let r = LookupPrivilegeValueW(PCWSTR::null(), SE_SHUTDOWN_NAME, &mut p.Privileges[0].Luid).and_then(|_| {
-        p.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-        AdjustTokenPrivileges(token, false, Some(&p), 0, None, None)
-    });
-    let _ = CloseHandle(token);
-    r
 }

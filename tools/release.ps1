@@ -47,6 +47,12 @@ New-Item -ItemType Directory -Force $stage | Out-Null
 # (with the capital: Task Manager shows the name of the file)
 Copy-Item target\release\windowsill.exe (Join-Path $stage "Windowsill.exe")
 Set-CodeSignature (Join-Path $stage "Windowsill.exe")
+# The background service. It is installed with administrator rights, and only if this signature is right
+$service = Join-Path $stage "windowsill-service.exe"
+Copy-Item target\release\windowsill-service.exe $service
+Set-CodeSignature $service
+& (Join-Path $PSScriptRoot "release-key.ps1") -Sign $service -Version $version
+if (-not (Test-Path "$service.minisig")) { throw "signing the service failed" }
 Copy-Item README.md, LICENSE, THIRD-PARTY.md, assets\mdi-license.txt $stage
 # The uninstaller program goes into the zip too, so that an in-app update can replace the installed one
 $iscc = Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"

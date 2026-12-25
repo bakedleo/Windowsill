@@ -87,7 +87,7 @@ class ConnectedSensor(BinarySensorEntity):
     @property
     def is_on(self) -> bool:
         """Whether the PC is connected."""
-        return self._pc in self._hub.connections
+        return self._hub.is_connected(self._pc)
 
     async def async_added_to_hass(self) -> None:
         """Follow the connections."""

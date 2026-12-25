@@ -14,6 +14,11 @@ path = "src/lib.rs"
 name = "windowsill"
 path = "src/main.rs"
 
+# (what stays while nobody is signed in: see src/core/service.rs)
+[[bin]]
+name = "windowsill-service"
+path = "src/service/main.rs"
+
 [dependencies]
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
@@ -84,6 +89,10 @@ windows = { version = "0.58", features = [
     "Win32_System_RemoteDesktop",
     "Win32_System_Shutdown",
     "Win32_System_SystemInformation",
+    "Win32_System_Services",
+    "Win32_System_Pipes",
+    "Win32_System_IO",
+    "Win32_Security_Authorization",
 ] }
 
 [build-dependencies]

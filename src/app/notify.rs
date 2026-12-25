@@ -149,6 +149,7 @@ impl App {
                 None => ("bell-outline".into(), notes::ORANGE),
             },
             Used::Updates => ("update".into(), notes::BLUE),
+            Used::ThisPc => ("information-outline".into(), notes::BLUE),
             Used::Notices => ("bell-outline".into(), notes::BLUE),
             _ => ("information-outline".into(), notes::ORANGE),
         };

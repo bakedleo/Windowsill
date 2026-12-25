@@ -1,11 +1,13 @@
 """Keeps the connected PCs in step with Home Assistant."""
 
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .const import CONF_ADAPTERS, CONF_ASSISTANT, CONF_KEY_HASH, CONF_PC_ID, DOMAIN, SUBENTRY_PC
@@ -16,6 +18,7 @@ from .timers import Timers
 
 if TYPE_CHECKING:
     from .connection import Connection
+    from .link import Background, PcLink
     from .pc import Report
 
 # Notifications of a PC that may still be answered
@@ -35,6 +38,8 @@ class Hub:
         self.pairing = Pairing(hass)
         self.timers = Timers(hass, self)
         self.connections: dict[str, Connection] = {}
+        # the services of the PCs: each takes over while its app is not connected
+        self.background: dict[str, Background] = {}
         self._listeners: list[Callable[[], None]] = []
         self._sent: dict[str, dict[str, Sent]] = {}
 
@@ -52,8 +57,8 @@ class Hub:
         """Let go of every PC."""
         self.pairing.stop()
         self.timers.stop()
-        for connection in list(self.connections.values()):
-            connection.close("stopping")
+        for link in [*self.connections.values(), *self.background.values()]:
+            link.close("stopping")
 
     @callback
     def pcs(self) -> list[ConfigSubentry]:
@@ -94,8 +99,9 @@ class Hub:
         data = {CONF_PC_ID: pc_id, CONF_KEY_HASH: hash_key(key)}
         entries = self.hass.config_entries
         if pc := self._pc_by_id(pc_id):
-            if connection := self.connections.get(pc.subentry_id):
-                connection.close("replaced")
+            for links in (self.connections, self.background):
+                if link := links.get(pc.subentry_id):
+                    link.close("replaced")
             entries.async_update_subentry(self.entry, pc, data={**pc.data, **data})
         else:
             pc = ConfigSubentry(
@@ -128,8 +134,59 @@ class Hub:
     @callback
     def report(self, pc: str) -> Report | None:
         """Return what a connected PC told about itself."""
-        connection = self.connections.get(pc)
-        return connection.report if connection else None
+        link, service = self.link(pc), self.background.get(pc)
+        if link is None or link.report is None:
+            return None
+        waiting = service.report if service and service is not link else None
+        if waiting and "countdown" in waiting.facts and "countdown" not in link.report.facts:
+            # (somebody signed in while the service counted down: that goes on)
+            also = {key: waiting.facts[key] for key in ("countdown", "countdown_action")}
+            return replace(link.report, facts={**link.report.facts, **also})
+        return link.report
+
+    @callback
+    def link(self, pc: str) -> PcLink | None:
+        """Return who speaks for a PC: the app once it has told something, and until then the service."""
+        app, service = self.connections.get(pc), self.background.get(pc)
+        if service and service.report and (app is None or app.report is None):
+            return service
+        return app
+
+    @callback
+    def is_connected(self, pc: str) -> bool:
+        """Return whether the app or the service of a PC is there."""
+        return pc in self.connections or pc in self.background
+
+    async def ask(self, pc: str, action: str, data: dict[str, Any]) -> None:
+        """Have a PC do something."""
+        link, service = self.link(pc), self.background.get(pc)
+        if link is None:
+            raise HomeAssistantError("The PC is not connected")
+        if action == "cancel" and service and service is not link:
+            if service.report and "countdown" in service.report.facts:
+                await service.ask(action, data)
+        await link.ask(action, data)
+
+    @callback
+    def background_connected(self, service: Background) -> None:
+        """Take on the service of a PC. A newer one takes the older one's place."""
+        if old := self.background.get(service.pc):
+            old.close("replaced")
+        self.background[service.pc] = service
+        self._tell()
+
+    @callback
+    def background_disconnected(self, service: Background) -> None:
+        """Forget the service of a PC."""
+        if self.background.get(service.pc) is service:
+            del self.background[service.pc]
+            self._tell()
+
+    @callback
+    def background_reported(self, service: Background) -> None:
+        """Pass on that a service told something new."""
+        if self.background.get(service.pc) is service:
+            self._tell()
 
     @callback
     def reported(self, connection: Connection) -> None:
@@ -210,6 +267,9 @@ class Hub:
             else:
                 connection.refresh()
                 connection.timers([])
+        for pc, service in list(self.background.items()):
+            if pc not in self.entry.subentries:
+                service.close("removed")
         registry = dr.async_get(self.hass)
         for pc in self.pcs():
             device = registry.async_get_device_by_identifier(

@@ -20,6 +20,8 @@ use windowsill::core::{address, protocol};
 
 #[derive(Debug, Clone)]
 pub enum UiAct {
+    /// The background service: on or off. On is also a newer version of it.
+    Service(bool),
     /// Live cards: a device more, its target, its minutes, and one less.
     LiveAdd(i32),
     Door(usize, i32),
@@ -90,6 +92,7 @@ pub const PAGE_CONNECTION: i32 = 0;
 pub const PAGE_POPUP: i32 = 1;
 pub const PAGE_PINS: i32 = 2;
 pub const PAGE_NOTIFICATIONS: i32 = 3;
+pub const PAGE_THIS_PC: i32 = 5;
 pub const PAGE_UPDATES: i32 = 6;
 pub const PAGE_ASSISTANT: i32 = 8;
 pub const PAGE_AUTO: i32 = 9;
@@ -296,6 +299,7 @@ impl App {
             let rows: Vec<SwitchRow> = rows.iter().map(|r| SwitchRow { icon: s(r.0), title: s(r.1), text: s(r.2), on: *(r.3)(&mut now) }).collect();
             ModelRc::new(VecModel::from(rows))
         };
+        self.fill_service();
         w.set_pc_see(rows(&SEE));
         w.set_pc_do(rows(&DO));
         w.set_wake(self.settings.pc.wake);
@@ -430,6 +434,7 @@ impl App {
         match a {
             UiAct::Pair => self.start_pairing(&w.get_address(), &w.get_code(), &w.get_pc_name()),
             UiAct::Forget => self.forget_home(),
+            UiAct::Service(on) => self.turn_service(on),
             UiAct::TryAgain => self.try_now(),
             UiAct::Pin { id, room: true, on } => self.pin(&id, on),
             UiAct::Pin { id, room: false, on } => self.pin_device(&id, on),
@@ -726,6 +731,7 @@ fn wire(w: &SettingsWindow) {
     w.on_forget(|| q(UiAct::Forget));
     w.on_try_again(|| q(UiAct::TryAgain));
     w.on_drag_window(|| q(UiAct::DragWindow));
+    w.on_set_service(|on| q(UiAct::Service(on)));
     w.on_set_autostart(|on| q(UiAct::SetAutostart(on)));
     w.on_save_appearance(|| q(UiAct::SaveAppearance));
     w.on_pick_icon(|i| q(UiAct::PickIcon(i)));

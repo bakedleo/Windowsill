@@ -85,8 +85,9 @@ fn main() {
         let nums: Vec<u32> = ver.split(['.', '-']).take(3).map(|p| p.parse().unwrap_or(0)).collect();
         let (a, b, c) = (nums[0], nums.get(1).copied().unwrap_or(0), nums.get(2).copied().unwrap_or(0));
         let esc = |p: &std::path::Path| p.display().to_string().replace('\\', "\\\\");
-        let rc = format!(
-            r#"#include <winver.h>
+        let rc = |desc: &str, exe: &str| {
+            format!(
+                r#"#include <winver.h>
 1 ICON "{ico}"
 1 24 "{man}"
 VS_VERSION_INFO VERSIONINFO
@@ -100,12 +101,12 @@ BEGIN
     BLOCK "040904b0"
     BEGIN
       VALUE "CompanyName", "Zehner Software"
-      VALUE "FileDescription", "Windowsill"
+      VALUE "FileDescription", "{desc}"
       VALUE "FileVersion", "{ver}"
       VALUE "ProductName", "Windowsill"
       VALUE "ProductVersion", "{ver}"
-      VALUE "InternalName", "Windowsill"
-      VALUE "OriginalFilename", "Windowsill.exe"
+      VALUE "InternalName", "{desc}"
+      VALUE "OriginalFilename", "{exe}"
       VALUE "LegalCopyright", "MIT licence"
     END
   END
@@ -115,12 +116,17 @@ BEGIN
   END
 END
 "#,
-            ico = esc(&ico),
-            man = esc(&manifest),
-        );
-        let rc_path = out.join("windowsill.rc");
-        std::fs::write(&rc_path, rc).unwrap();
-        let _ = embed_resource::compile(&rc_path, embed_resource::NONE);
+                ico = esc(&ico),
+                man = esc(&manifest),
+            )
+        };
+        for (bin, desc, exe) in [("windowsill", "Windowsill", "Windowsill.exe"), ("windowsill-service", "Windowsill background service", "windowsill-service.exe")] {
+            let path = out.join(format!("{bin}.rc"));
+            std::fs::write(&path, rc(desc, exe)).unwrap();
+            let _ = embed_resource::compile_for(&path, [bin], embed_resource::NONE);
+        }
+        // (it is started as an administrator from a folder that others can write to: libraries only from Windows)
+        println!("cargo:rustc-link-arg-bin=windowsill-service=/DEPENDENTLOADFLAG:0x800");
     }
 }
 

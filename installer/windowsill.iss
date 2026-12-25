@@ -49,8 +49,12 @@ LicenseFile={#SrcDir}\LICENSE
 [Tasks]
 Name: "startup"; Description: "Start Windowsill when Windows starts"; GroupDescription: "Options:"
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Options:"; Flags: unchecked
+; src/service: needs an administrator, so Windows asks. Declined, the app is there without it.
+Name: "service"; Description: "Keep this PC in Home Assistant while nobody is signed in (a background service; Windows asks for your approval)"; GroupDescription: "Options:"
 
 [Files]
+Source: "{#SrcDir}\windowsill-service.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SrcDir}\windowsill-service.exe.minisig"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcDir}\Windowsill.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
@@ -86,8 +90,41 @@ Type: filesandordirs; Name: "{localappdata}\Windowsill\icons"
 Type: filesandordirs; Name: "{localappdata}\Windowsill\notification-pictures"
 
 [Code]
+procedure TurnOnService;
+var
+  Code: Integer;
+begin
+  // (this user was asked: the app does not have to tell of it)
+  ForceDirectories(ExpandConstant('{localappdata}\Windowsill'));
+  SaveStringToFile(ExpandConstant('{localappdata}\Windowsill\service-told'), '', False);
+  if not WizardIsTaskSelected('service') then
+    exit;
+  if not Exec(ExpandConstant('{app}\windowsill-service.exe'), 'turn-on --window ' + IntToStr(WizardForm.Handle), '', SW_SHOWNORMAL, ewWaitUntilTerminated, Code) then
+    Code := 1;
+  // (1223: declined)
+  if (Code <> 0) and (Code <> 1223) then
+    MsgBox('The background service could not be installed. Windowsill works without it. You can try again in its Settings, under This PC.', mbInformation, MB_OK);
+end;
+
+procedure TurnOffService;
+var
+  Code: Integer;
+  Exe: String;
+begin
+  Exe := ExpandConstant('{commonpf64}\Windowsill Service\windowsill-service.exe');
+  if not FileExists(Exe) then
+    exit;
+  // (it leaves the one of another account alone)
+  if not Exec(Exe, 'turn-off', '', SW_SHOWNORMAL, ewWaitUntilTerminated, Code) then
+    Code := 1;
+  if Code <> 0 then
+    MsgBox('The background service of Windowsill is still there. You can remove it in Windows'' settings, under Installed apps.', mbInformation, MB_OK);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  if (CurStep = ssPostInstall) and not WizardSilent then
+    TurnOnService;
   // Unticking "start with Windows" on a re-install removes an older entry too.
   if (CurStep = ssPostInstall) and not WizardIsTaskSelected('startup') then
     RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Windowsill');
@@ -95,6 +132,8 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
+  if (CurUninstallStep = usUninstall) and not UninstallSilent then
+    TurnOffService;
   if CurUninstallStep = usPostUninstall then
   begin
     RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Windowsill');

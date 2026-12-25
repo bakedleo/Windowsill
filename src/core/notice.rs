@@ -80,6 +80,8 @@ pub enum Used {
     Notices,
     /// A click on one about an update.
     Updates,
+    /// A click on one about what this PC shares.
+    ThisPc,
     /// It only had to go away.
     Stop,
     /// Just a click.
@@ -98,6 +100,7 @@ impl Used {
             },
             "device" => Used::Device(rest.into()),
             "updates" => Used::Updates,
+            "this-pc" => Used::ThisPc,
             "again" => Used::Again(rest.into()),
             "notices" => Used::Notices,
             "stop" => Used::Stop,

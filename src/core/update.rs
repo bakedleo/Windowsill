@@ -85,9 +85,14 @@ pub fn verify_package(zip: &[u8], sha256_text: &str, minisig_text: &str, public_
     if want != got {
         bail!("SHA-256 mismatch");
     }
+    verify_signed(zip, minisig_text, public_key_b64, expected_version)
+}
+
+/// The signature alone.
+pub fn verify_signed(data: &[u8], minisig_text: &str, public_key_b64: &str, expected_version: &Version) -> Result<()> {
     let pk = minisign_verify::PublicKey::from_base64(public_key_b64.trim()).map_err(|e| anyhow!("bad public key: {e}"))?;
     let sig = minisign_verify::Signature::decode(minisig_text).map_err(|e| anyhow!("bad signature file: {e}"))?;
-    pk.verify(zip, &sig, false).map_err(|e| anyhow!("signature check failed: {e}"))?;
+    pk.verify(data, &sig, false).map_err(|e| anyhow!("signature check failed: {e}"))?;
     let comment = sig.trusted_comment();
     let named = comment.split('\t').find_map(|kv| kv.strip_prefix("version:")).and_then(parse_version).ok_or_else(|| anyhow!("signature does not name a version"))?;
     if &named != expected_version {

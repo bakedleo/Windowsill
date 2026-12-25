@@ -414,6 +414,12 @@ export component SettingsWindow inherits Window {
     in-out property <int> note-width;
     callback save-notes();
     callback try-note();
+    in-out property <bool> service-on;
+    in property <bool> service-can;
+    in property <bool> service-update;
+    in property <string> service-text;
+    in property <string> service-note;
+    callback set-service(bool);
     in property <string> setup-note;
     in property <bool> setup-bad;
     in property <bool> setup-undo;
@@ -1067,6 +1073,14 @@ export component SettingsWindow inherits Window {
                         Switch { checked <=> root.autostart; toggled => { root.set-autostart(self.checked); } }
                     }
                     if root.general-status != "": Text { text: root.general-status; wrap: word-wrap; color: Look.bad; }
+                    SettingCard {
+                        icon: "\u{E912}";
+                        title: "Background service";
+                        description: root.service-text;
+                        control-width: 120px;
+                        Switch { checked <=> root.service-on; enabled: root.service-can; accessible-label: "Background service"; toggled => { root.set-service(self.checked); } }
+                    }
+                    if root.service-note != "": Text { text: root.service-note; wrap: word-wrap; color: Look.bad; }
                     Rectangle { height: 10px; }
                     SectionTitle { text: "Home Assistant can see"; }
                     Hint { text: "This PC is a device in Home Assistant. What you turn off here is not sent, and goes away there."; }
@@ -1224,6 +1238,13 @@ export component SettingsWindow inherits Window {
                             Text { text: "What's new"; color: Look.text; font-weight: 600; }
                             Text { text: root.update-notes; color: Look.text-dim; wrap: word-wrap; }
                         }
+                    }
+                    if root.service-update: SettingCard {
+                        icon: "\u{E912}";
+                        title: "The background service has an update too";
+                        description: root.service-note != "" ? root.service-note : "Windows asks for your approval. Until then the one you have goes on working";
+                        control-width: 120px;
+                        Button { text: "Update"; enabled: root.service-can; accessible-label: "Update the background service"; clicked => { root.set-service(true); } }
                     }
                     Rectangle { height: 6px; }
                     SettingCard {

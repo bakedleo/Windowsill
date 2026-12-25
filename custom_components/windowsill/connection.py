@@ -13,7 +13,6 @@ from homeassistant.core import (
     Context,
     Event,
     EventStateChangedData,
-    HomeAssistant,
     callback,
 )
 from homeassistant.exceptions import HomeAssistantError
@@ -25,33 +24,27 @@ from .forecast import forecast
 from .history import last_day
 from .hub import Hub
 from .kinds import KINDS, BadCommand, describe, service_call, when
+from .link import SEND_TIMEOUT, PcLink
 from .music import describe_group, group_call, with_age
-from .pc import Report, read_report
+from .pc import read_report
 from .sharing import SharedDevice, SharedRoom, device_name, rooms_for
 from .speech import LONGEST as LONGEST_SPEECH, Speech, has_voice
 from .video import Outbox, Watches, still
 from .words import load_icons
 
-SEND_TIMEOUT = 15
 MAX_RUNNING_COMMANDS = 20
 # (a media player or a sensor is in none of these)
 LASTING = {"open", "unlocked", "on"}
-# How long a PC may take to say that it does what it was asked
-ANSWER_TIMEOUT = 10
 # (a cover is a few dozen KB; one far larger is not worth the wait)
 MAX_PICTURE = 2_000_000
 
 
-class Connection:
+class Connection(PcLink):
     """One connected PC. It sees the devices shared with it and nothing else."""
 
     def __init__(self, hub: Hub, pc: str, name: str, ws: web.WebSocketResponse) -> None:
         """Take over a socket whose PC has shown its key."""
-        self._hub = hub
-        self._hass: HomeAssistant = hub.hass
-        self.pc = pc
-        self._name = name
-        self._ws = ws
+        super().__init__(hub, pc, name, ws)
         self._rooms: list[SharedRoom] = []
         self._devices: dict[str, SharedDevice] = {}
         self._by_entity: dict[str, str] = {}
@@ -59,13 +52,7 @@ class Connection:
         # What still has to be sent. A device that changes ten times before it is sent goes out once.
         self._rooms_due = True
         self._devices_due: dict[str, None] = {}
-        self._replies: list[dict[str, Any]] = []
-        self._wake = asyncio.Event()
-        self._closing: str | None = None
         self._commands: set[asyncio.Task[None]] = set()
-        self.report: Report | None = None
-        self._asked: dict[int, asyncio.Future[str | None]] = {}
-        self._asked_last = 0
         self._talk = Talk(self._hass, self._say)
         self._outbox = Outbox(self._wake.set)
         self._watches = Watches(self._hass, self._outbox, self._say)
@@ -90,9 +77,7 @@ class Connection:
             self._talk.stop()
             self._speech.stop()
             self._watches.keep(())
-            for answer in self._asked.values():
-                if not answer.done():
-                    answer.set_result("The PC disconnected")
+            self._give_up_asking()
             if self._untrack:
                 self._untrack()
             self._hub.disconnected(self)
@@ -104,47 +89,12 @@ class Connection:
     @callback
     def close(self, reason: str) -> None:
         """End the connection. From here on, nothing the PC asks for is done."""
-        self._closing = self._closing or reason
+        super().close(reason)
         self._devices = {}
         self._rooms = []
         self._talk.stop()
         self._speech.stop()
         self._watches.keep(())
-        self._wake.set()
-
-    @callback
-    def _say(self, message: dict[str, Any]) -> None:
-        self._replies.append(message)
-        self._wake.set()
-
-    async def ask(self, action: str, data: dict[str, Any]) -> None:
-        """Have the PC do something it offers. Returns once it says that it does."""
-        if self.report is None or self._closing is not None:
-            raise HomeAssistantError("The PC is not connected")
-        self._asked_last += 1
-        seq = self._asked_last
-        answer = self._asked[seq] = self._hass.loop.create_future()
-        self._replies.append({"type": "pc_command", "seq": seq, "action": action, "data": data})
-        self._wake.set()
-        try:
-            async with asyncio.timeout(ANSWER_TIMEOUT):
-                error = await answer
-        except TimeoutError:
-            error = "The PC does not answer"
-        finally:
-            del self._asked[seq]
-        if error:
-            raise HomeAssistantError(error)
-
-    @callback
-    def _answered(self, message: dict[str, Any]) -> None:
-        seq = message.get("seq")
-        answer = self._asked.get(seq) if type(seq) is int else None
-        if answer is None or answer.done():
-            return
-        text = message.get("message")
-        refused = text[:200] if isinstance(text, str) and text else "The PC did not do it"
-        answer.set_result(None if message.get("ok") is True else refused)
 
     @callback
     def timers(self, done: list[str]) -> None:

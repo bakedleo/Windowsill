@@ -13,11 +13,14 @@ from homeassistant.helpers.http import KEY_HASS, HomeAssistantView
 from .connection import Connection
 from .const import DOMAIN, LOGGER, PROTOCOL
 from .hub import Hub
+from .link import Background
 from .names import name_of
 
 AUTH_TIMEOUT = 10
 MAX_MESSAGE = 16 * 1024
 PC_ID = re.compile(r"[0-9a-f]{32}")
+# How the service of a PC says hello. Up to 0.16 nothing answers to it, so it can never push the app out.
+SERVICE = "auth_service"
 CODE = re.compile(r"[0-9]{6}")
 
 
@@ -107,7 +110,8 @@ class SocketView(HomeAssistantView):
         if pc is None:
             LOGGER.warning("A PC with an unknown key tried to connect from %s", request.remote)
             return await self._refuse(ws, "not_paired", hub)
-        connection = Connection(hub, pc.subentry_id, name_of(pc), ws)
+        kind = Background if hello["type"] == SERVICE else Connection
+        connection = kind(hub, pc.subentry_id, name_of(pc), ws)
         try:
             await ws.send_json(
                 {
@@ -134,7 +138,7 @@ class SocketView(HomeAssistantView):
             hello = msg.json() if msg.type is WSMsgType.TEXT else None
         except TimeoutError, ValueError:
             return None
-        if not isinstance(hello, dict) or hello.get("type") != "auth":
+        if not isinstance(hello, dict) or hello.get("type") not in ("auth", SERVICE):
             return None
         return hello
 

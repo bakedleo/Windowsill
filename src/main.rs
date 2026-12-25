@@ -27,6 +27,7 @@ mod app {
     pub mod graph;
     pub mod live;
     pub mod look;
+    pub mod machine;
     pub mod net;
     pub mod notes;
     pub mod notify;
@@ -42,6 +43,8 @@ mod app {
     pub mod pictures;
     pub mod popupstack;
     pub mod programs;
+    pub mod scm;
+    pub mod service;
     pub mod setup;
     pub mod sheet;
     pub mod shortcuts;

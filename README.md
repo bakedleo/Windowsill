@@ -266,6 +266,25 @@ actions:
       warning: "00:10:00"
 ```
 
+## While nobody is signed in
+
+Windowsill itself runs only while you are signed in. *Settings > This PC > Background service* adds a small Windows service
+that is always there. While Windowsill is not running it keeps the PC in Home Assistant: load, disks, battery and last boot
+stay up to date, and Home Assistant can shut it down, restart it or send it to sleep, as far as you allow that to
+Windowsill. Everything else about the PC (who is signed in, volume, monitors, notifications) is *unavailable* until Windowsill
+is back.
+
+- With nobody signed in a shutdown happens at once. While somebody is, it waits as long as you have set, and Windows shows
+  its own notice of a shutdown or restart. There is none for sleep.
+- The installer offers it, and Windows asks for an administrator's approval. It asks again only when you turn it off, or
+  for the rare update of the service itself, which *Settings > Updates* then offers.
+- It needs version 0.18 or later of the integration.
+- It runs under Windows' limited account *Local Service*, with the right to shut down and no other. It starts no
+  programs, and takes orders only from Home Assistant and from the Windows account that turned it on.
+- It has a copy of the PC's key in its folder in Program Files, which only administrators and the service can read.
+- It belongs to one Windows account of the PC. To remove it, turn it off there, or uninstall it in Windows under
+  *Installed apps*.
+
 ## Assistant
 
 It is off until you allow it for a PC: in Home Assistant, *Settings > Devices & services > Windowsill*, in the menu of
@@ -310,7 +329,8 @@ Each PC that may use the assistant also has a sensor *Timers* with the time when
   [assistant](#assistant). This is checked in Home Assistant, not in the app.
 - The PC never tells what windows are called, or whether the microphone or camera is in use. It tells which programs
   have a window, and what it plays, only after you have turned that on. What is turned off under *This PC* is not sent, and the app refuses requests for it.
-- Home Assistant keeps only a fingerprint of the key. On the PC it is encrypted for your Windows account.
+- Home Assistant keeps only a fingerprint of the key. On the PC it is encrypted for your Windows account. The
+  [background service](#while-nobody-is-signed-in), if you turn it on, has a copy that only it and administrators can read.
 - To take the key back, remove the PC on the Windowsill page.
 - Over `http://` the connection is not encrypted, as with every other use of Home Assistant that way.
   With `https://` and a certificate of your own making, the app remembers the certificate it saw
@@ -326,6 +346,10 @@ fix, so that a window that was moved is still painted in the right place.
 The integration: [tests/ha](tests/ha) starts a real, empty Home Assistant and drives it from outside
 (`pip install -r tests/ha/requirements.txt`, then `pytest` in that folder; Linux). `python demo.py` there
 starts one to try the app with.
+
+`windowsill-service.exe try <folder> <pipe>` runs the background service as an ordinary program that shuts nothing down.
+An app with `WINDOWSILL_HOME` and the same pipe in `WINDOWSILL_SERVICE_PIPE` talks to it. Raise `VERSION` in
+[src/core/service.rs](src/core/service.rs) when the service changes, and only then: everybody has to approve the new one.
 
 `tools/release.ps1` makes a release.
 

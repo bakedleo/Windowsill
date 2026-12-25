@@ -15,7 +15,7 @@ use crate::app::pictures::Art;
 use crate::app::tiles::{self, Mate, TileView};
 use crate::app::timing::Timing;
 use crate::app::tray::{self, Look, MenuItem, Spec};
-use crate::app::ui::{PAGE_CONNECTION, PAGE_POPUP, PAGE_UPDATES};
+use crate::app::ui::{PAGE_CONNECTION, PAGE_POPUP, PAGE_THIS_PC, PAGE_UPDATES};
 use crate::app::ui_queue::{push, Chosen, Cmd};
 use crate::app::updater::{self, UpdateMsg};
 use crate::app::voice::Voice;
@@ -179,6 +179,7 @@ pub struct App {
     countdown: Option<Plan>,
     countdown_shown: bool,
     pub(super) auto: Autos,
+    pub(super) background: crate::app::service::Background,
 }
 
 impl App {
@@ -245,6 +246,7 @@ impl App {
             countdown: None,
             countdown_shown: false,
             auto: Autos::default(),
+            background: Default::default(),
         };
         a.set_shortcuts();
         a.refresh();
@@ -389,6 +391,7 @@ impl App {
             Used::Notices => self.show_notices(),
             Used::Stop => {}
             Used::Updates => self.open_settings(Some(PAGE_UPDATES)),
+            Used::ThisPc => self.open_settings(Some(PAGE_THIS_PC)),
             Used::Nothing => self.open_settings(None),
         }
     }
@@ -1560,6 +1563,7 @@ impl App {
                     self.report("Windowsill", &e, "");
                 }
             }
+            Cmd::Service(m) => self.on_service(m),
             Cmd::Countdown(c) => self.countdown_chosen(c),
             Cmd::Pretend(what) => self.pretend(&what),
             Cmd::Panel(a) => self.on_panel(a),
@@ -1684,6 +1688,7 @@ impl App {
             }
         }
         self.auto_tick(now);
+        self.service_tick(now);
         if now >= self.slid_at + SLIDE_MS {
             if let Some((device, level)) = self.slide.take() {
                 self.slide(device, level, true);

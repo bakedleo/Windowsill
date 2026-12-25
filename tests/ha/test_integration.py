@@ -1055,6 +1055,88 @@ async def test_a_countdown_is_told(s, den):
     assert state["attributes"]["action"] == "shut_down"
 
 
+LOAD = {"cpu": 5, "gpu": None, "memory": 20, "boot": FACTS["boot"], "disks": {"C": 400}}
+POWER = ["sleep", "shut_down", "restart", "cancel"]
+
+
+async def test_the_service_takes_turns_with_the_app(s, den):
+    await den.close()
+    await s.home.wait_state("binary_sensor.den_connected", "off")
+    service = Pc(s.home, "DEN")
+    service.pc_id, service.key = den.pc_id, den.key
+
+    async def report(can: list = POWER, **more) -> dict[str, str]:
+        await service.ws.send_json({"type": "pc", "facts": LOAD | more, "can": can})
+        await asyncio.sleep(0.4)
+        return await den_states(s)
+
+    try:
+        # with the app, first: what only that has must outlive its going
+        await den.connect()
+        with_app = await tell(s, den, ["lock", *POWER, "volume"], gpu=7)
+        assert (await service.connect(type="auth_service"))["type"] == "auth_ok"
+        now = await report()
+        assert now == with_app, "it is silent while the app is there"
+        assert not [m for m in service.seen if m["type"] in ("rooms", "state", "timers", "assist")]
+        await den.close()
+        await s.home.wait_state("sensor.den_cpu_load", "5")
+        now = await den_states(s)
+        assert set(now) == set(with_app)
+        assert now["binary_sensor.connected"] == "on"
+        assert (now["sensor.memory_used"], now["sensor.free_space_c"]) == ("20", "400")
+        for gone in ("sensor.idle_time", "sensor.gpu_load", "number.volume", "switch.mute", "button.lock"):
+            assert now[gone] == "unavailable", gone
+        for there in ("button.shut_down", "button.cancel_countdown", "sensor.countdown"):
+            assert now[there] != "unavailable", there
+
+        # it is asked for what it can, and only for that
+        device = await s.home.ws(type="config/device_registry/list")
+        device = next(d["id"] for d in device if d["name"] == "DEN")
+        pressed = asyncio.create_task(s.home.call("windowsill.shut_down", [], device_id=device))
+        asked = await service.read("pc_command")
+        assert (asked["action"], asked["data"]) == ("shut_down", {"warn": 10, "force": False})
+        await service.ws.send_json({"type": "pc_result", "seq": asked["seq"], "ok": True})
+        await pressed
+        with pytest.raises(AssertionError):
+            await s.home.call("windowsill.hibernate", [], device_id=device)
+        await s.home.call("windowsill.lock", [], device_id=device)
+        await s.home.call("button.press", "button.den_lock")
+        await service.watch(0.3)
+        assert len([m for m in service.seen if m["type"] == "pc_command"]) == 1
+        # what it must not offer is not taken either
+        now = await report([*POWER, "lock", "volume"])
+        assert now["button.lock"] == "unavailable"
+
+        # somebody signs in while it counts down
+        now = await report(countdown={"action": "shut_down", "ends": 1798230000})
+        assert now["sensor.countdown"] == "2026-12-25T20:20:00+00:00"
+        await den.connect()
+        assert (await den_states(s))["sensor.cpu_load"] == "5", "no gap until the app has told something"
+        now = await tell(s, den, ["lock", *POWER, "volume"])
+        assert now["sensor.cpu_load"] == "12" and now["button.lock"] != "unavailable"
+        assert now["sensor.countdown"] == "2026-12-25T20:20:00+00:00"
+        pressed = asyncio.create_task(s.home.call("button.press", "button.den_cancel_countdown"))
+        for side in (service, den):
+            asked = await side.read("pc_command")
+            assert asked["action"] == "cancel"
+            await side.ws.send_json({"type": "pc_result", "seq": asked["seq"], "ok": True})
+        await pressed
+        # what is turned off at the PC goes for good, as before
+        assert "sensor.cpu_load" not in await tell(s, den, ["lock"], cpu="leave out")
+    finally:
+        await den.close()
+        await service.close()
+    await s.home.wait_state("binary_sensor.den_connected", "off")
+
+
+async def test_the_service_needs_the_key(s, den):
+    service = Pc(s.home, "DEN")
+    service.pc_id, service.key = den.pc_id, "wrong"
+    answer = await service.connect(type="auth_service")
+    assert (answer["type"], answer["reason"]) == ("auth_invalid", "not_paired")
+    await service.close()
+
+
 async def test_pc_controls(s, den):
     await den.connect()
     can = ["sound", "media", "picture", "cancel", "show_camera"]

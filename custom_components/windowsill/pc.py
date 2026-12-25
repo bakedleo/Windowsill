@@ -12,7 +12,6 @@ from typing import Any
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity, EntityDescription
@@ -31,6 +30,8 @@ ACTIONS = frozenset(
         *("sound", "media", "picture", "show_camera", "cancel", "wake"),
     }
 )
+# What the service of a PC can do while the app is not there
+BACKGROUND_ACTIONS = frozenset({"sleep", "shut_down", "restart", "hibernate", "cancel", "force"})
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,14 @@ class Report:
     # the lists of presets, one for each way of each monitor
     presets: Mapping[str, Control] = field(default_factory=dict)
     monitors: frozenset[str] = frozenset()
+    # told by the service, which knows only a part of it
+    background: bool = False
+
+    def has(self, key: str) -> bool:
+        """Return whether there is something to show or to press under a key at the moment."""
+        if not self.background or key in self.can or self.facts.get(key) is not None:
+            return True
+        return key == "countdown" and "cancel" in self.can
 
     def waits(self, key: str) -> bool:
         """Return whether something is only away: a monitor that is off or unplugged comes back."""
@@ -191,18 +200,19 @@ def _more(told: dict[str, Any]) -> dict[str, Any]:
     return facts
 
 
-def read_report(message: Mapping[str, Any]) -> Report:
+def read_report(message: Mapping[str, Any], background: bool = False) -> Report:
     """Read a PC's message. What a newer app may tell beyond this is left out."""
-    told, can = message.get("facts"), message.get("can")
+    told, offers = message.get("facts"), message.get("can")
     told = told if isinstance(told, dict) else {}
     facts = {key: read(told[key]) for key, read in _FACTS.items() if key in told}
     disks = told.get("disks")
     for letter, free in (disks if isinstance(disks, dict) else {}).items():
         if len(letter) == 1 and "A" <= letter <= "Z":
             facts[DISK + letter.lower()] = _number(0, 10_000_000)(free)
-    offered = {a for a in can if isinstance(a, str)} if isinstance(can, list) else set()
+    offered = {a for a in offers if isinstance(a, str)} if isinstance(offers, list) else set()
+    can = (BACKGROUND_ACTIONS if background else ACTIONS) & offered
     pictures, controls, presets, monitors = _pictures(told.get("screens"))
-    return Report(facts | _more(told) | pictures, ACTIONS & offered, controls, presets, monitors)
+    return Report(facts | _more(told) | pictures, can, controls, presets, monitors, background)
 
 
 class PcEntity(Entity):
@@ -224,8 +234,9 @@ class PcEntity(Entity):
 
     @property
     def available(self) -> bool:
-        """Whether the PC tells anything at the moment."""
-        return self._hub.report(self._pc) is not None
+        """Whether the PC tells this at the moment."""
+        report = self._hub.report(self._pc)
+        return report is not None and report.has(self.entity_description.key)
 
     @property
     def fact(self) -> Any:
@@ -235,9 +246,7 @@ class PcEntity(Entity):
 
     async def ask(self, action: str, **data: Any) -> None:
         """Have the PC do something."""
-        if (connection := self._hub.connections.get(self._pc)) is None:
-            raise HomeAssistantError("The PC is not connected")
-        await connection.ask(action, data)
+        await self._hub.ask(self._pc, action, data)
 
     async def async_added_to_hass(self) -> None:
         """Follow the PC."""
@@ -261,7 +270,7 @@ def follow_pcs(
     hub = entry.runtime_data
     registry = er.async_get(hass)
     known: dict[str, set[str]] = {}
-    looked_at: dict[str, tuple[frozenset[str], frozenset[str]]] = {}
+    looked_at: dict[str, tuple[frozenset[str], frozenset[str], bool]] = {}
 
     @callback
     def update() -> None:
@@ -276,11 +285,13 @@ def follow_pcs(
             here = known.setdefault(sub, set())
             prefix = f"{pc.data[CONF_PC_ID]}_"
             ready = frozenset(k for k in offers if report.facts.get(k, True) is not None)
-            now = (frozenset(offers), ready)
+            now = (frozenset(offers), ready, report.background)
             if looked_at.get(sub) == now:
                 continue
             looked_at[sub] = now
-            for item in er.async_entries_for_config_entry(registry, entry.entry_id):
+            # (the service offers less than the app: the rest is only away until somebody signs in)
+            listed = [] if report.background else er.async_entries_for_config_entry(registry, entry.entry_id)
+            for item in listed:
                 if item.domain != platform or not item.unique_id.startswith(prefix):
                     continue
                 key = item.unique_id.removeprefix(prefix)
