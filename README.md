@@ -90,6 +90,10 @@ actions:
 For a reply, `action` is `reply` and `reply` the text. The event also has the `tag`, the name of the PC as `pc`, and its
 `device_id`. Each notification can be answered once, and not any more after Home Assistant has restarted.
 
+With `critical: true` a notification also shows while *Do not disturb* is on (Windows 11 22H2 or later), once you have
+allowed it: with the first critical one Windows asks whether Windowsill may send important notifications. So send one as a
+test and press **Allow**. Windows keeps the choice in *Settings > System > Notifications > Windowsill*.
+
 **Windowsill: Clear notification** takes the one with a `tag` away again. For plain text, `notify.send_message` works too.
 
 A PC that is off or not connected does not get a notification later. The last 30 are in the popup, under the bell.
