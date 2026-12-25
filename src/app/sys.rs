@@ -85,7 +85,7 @@ pub fn exe_path() -> std::io::Result<PathBuf> {
 }
 
 /// Gives the file and the start with Windows the capital that they lack after an update.
-/// (The shortcuts: `shortcuts::sync`.)
+/// (Shortcuts work as they are: Windows goes by the name on the disk.)
 pub fn name_the_exe() {
     let Ok(exe) = exe_path() else { return };
     let there = std::fs::read_dir(exe_dir()).into_iter().flatten().flatten().map(|e| e.file_name()).find(|n| n.eq_ignore_ascii_case(EXE));
