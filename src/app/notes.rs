@@ -73,6 +73,8 @@ pub enum Then {
     Live(String, bool),
     /// The light at the door, on or off.
     Lamp,
+    /// What an automation asks before it does something risky.
+    Auto(u32, bool),
     /// A camera, in a window of its own.
     Camera(String),
 }

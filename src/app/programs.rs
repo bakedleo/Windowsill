@@ -4,14 +4,18 @@
 use std::collections::{BTreeSet, HashMap};
 use windows::core::{w, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, TRUE};
-use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWM_CLOAKED_SHELL};
 use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 use windows::Win32::System::Threading::{GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-/// Names by the path of the file: they do not change while it runs.
 #[derive(Default)]
-pub struct Programs(HashMap<String, String>);
+pub struct Programs {
+    /// Names by the path of the file: they do not change while it runs.
+    names: HashMap<String, String>,
+    /// What was last in the frames of apps from the Store.
+    framed: HashMap<isize, String>,
+}
 
 /// The frame around apps from the Store; the app itself is a window in it.
 const FRAME: &str = "applicationframehost.exe";
@@ -35,7 +39,7 @@ fn path(pid: u32) -> Option<String> {
 }
 
 /// What the file calls itself, as in Task Manager; else the name of the file.
-fn name(path: &str) -> String {
+pub fn name(path: &str) -> String {
     let stem = std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let told = || unsafe {
         let file = crate::app::sys::wide(path);
@@ -71,12 +75,14 @@ fn counts(h: HWND) -> bool {
         if GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid()) && style & WS_EX_APPWINDOW.0 == 0 {
             return false;
         }
-        // (apps from the Store leave hidden windows behind)
         let mut cloaked = 0u32;
         let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
         let mut class = [0u16; 32];
         let n = GetClassNameW(h, &mut class).max(0) as usize;
-        cloaked == 0 && !matches!(String::from_utf16_lossy(&class[..n]).as_str(), "WorkerW" | "Progman" | "Shell_TrayWnd")
+        let class = String::from_utf16_lossy(&class[..n]);
+        // Hidden by Windows: it is on another virtual desktop. But apps from the Store leave such windows behind when they close.
+        let there = cloaked == 0 || cloaked == DWM_CLOAKED_SHELL && !matches!(class.as_str(), "ApplicationFrameWindow" | "Windows.UI.Core.CoreWindow");
+        there && !matches!(class.as_str(), "WorkerW" | "Progman" | "Shell_TrayWnd")
     }
 }
 
@@ -84,13 +90,23 @@ impl Programs {
     fn of(&mut self, h: HWND) -> Option<String> {
         let mut pid = process(h);
         let mut file = path(pid)?;
-        if file.to_lowercase().ends_with(FRAME) {
-            // (a minimized one has none in it: then its name is not known)
-            let inner = unsafe { FindWindowExW(h, None, w!("Windows.UI.Core.CoreWindow"), None) }.ok()?;
+        let frame = file.to_lowercase().ends_with(FRAME);
+        if frame {
+            // (a minimized one has none in it)
+            let Ok(inner) = (unsafe { FindWindowExW(h, None, w!("Windows.UI.Core.CoreWindow"), None) }) else {
+                return self.framed.get(&(h.0 as isize)).cloned();
+            };
             pid = process(inner);
             file = path(pid)?;
         }
-        (pid != unsafe { GetCurrentProcessId() }).then(|| self.0.entry(file).or_insert_with_key(|f| name(f)).clone())
+        if pid == unsafe { GetCurrentProcessId() } {
+            return None;
+        }
+        let name = self.names.entry(file).or_insert_with_key(|f| name(f)).clone();
+        if frame {
+            self.framed.insert(h.0 as isize, name.clone());
+        }
+        Some(name)
     }
 
     pub fn look(&mut self) -> (Option<String>, Vec<String>) {
@@ -105,6 +121,7 @@ impl Programs {
             let _ = EnumWindows(Some(each), LPARAM(&mut windows as *mut _ as isize));
             GetForegroundWindow()
         };
+        self.framed.retain(|h, _| windows.iter().any(|w| w.0 as isize == *h));
         let all: BTreeSet<String> = windows.iter().filter_map(|h| self.of(*h)).collect();
         let front = windows.contains(&front).then(|| self.of(front)).flatten();
         (front, all.into_iter().take(100).collect())

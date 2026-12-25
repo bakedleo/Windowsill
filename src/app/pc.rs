@@ -47,8 +47,9 @@ const MEASURE: Duration = Duration::from_secs(30);
 /// How often the lists of monitors and sound devices are read.
 const LISTS: Duration = Duration::from_secs(5);
 
-pub fn shares(s: &Shared) {
-    PROGRAMS.store(s.see_program, SeqCst);
+/// `programs`: something here needs to know them.
+pub fn shares(s: &Shared, programs: bool) {
+    PROGRAMS.store(s.see_program || programs, SeqCst);
     MEDIA.store(s.see_media, SeqCst);
 }
 
@@ -92,7 +93,8 @@ pub fn start() {
                 Err(_) if dry() => (Some(PRETEND.load(SeqCst) & 127), Some(PRETEND.load(SeqCst) >= 128)),
                 Err(_) => (None, None),
             };
-            (facts.program, facts.programs) = if PROGRAMS.load(SeqCst) { names.look() } else { (None, vec![]) };
+            facts.looked = PROGRAMS.load(SeqCst);
+            (facts.program, facts.programs) = if facts.looked { names.look() } else { (None, vec![]) };
             facts.media = MEDIA.load(SeqCst).then(media::look);
             let now = LOOK_NOW.swap(false, SeqCst);
             if now || Instant::now() >= lists_at {

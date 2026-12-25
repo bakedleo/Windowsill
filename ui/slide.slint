@@ -1,0 +1,66 @@
+import { Look } from "look.slint";
+
+// The picture of a monitor. Gamma in hundredths.
+// preset: its place in the list (0: none of them). chosen: the one that was chosen last, also if a slider was moved since.
+export struct PictureLevels { brightness: int, contrast: int, gamma: int, vibrance: int, preset: int, chosen: string }
+
+// A slider that shows what it is given, and tells every step while it is moved.
+export component Slide inherits HorizontalLayout {
+    in property <string> title;
+    in property <int> value;
+    in property <int> least: 0;
+    in property <int> most: 100;
+    in property <int> middle: 50;
+    in property <string> shown;
+    in property <bool> enabled: true;
+    callback moved(int);
+    function go(to: int) {
+        if (root.enabled && to >= root.least && to <= root.most && to != root.value) { root.moved(to); }
+    }
+    height: 34px;
+    spacing: 12px;
+    Text { width: 140px; text: root.title; vertical-alignment: center; color: root.enabled ? Look.text : Look.text-faint; }
+    area := Rectangle {
+        horizontal-stretch: 1;
+        min-width: 120px;
+        accessible-role: slider;
+        accessible-label: root.title;
+        accessible-value: root.value;
+        accessible-value-minimum: root.least;
+        accessible-value-maximum: root.most;
+        accessible-value-step: 1;
+        accessible-enabled: root.enabled;
+        accessible-action-increment => { root.go(root.value + 1); }
+        accessible-action-decrement => { root.go(root.value - 1); }
+        private property <length> way: self.width - 18px;
+        private property <length> knob: 9px + self.way * (root.value - root.least) / (root.most - root.least);
+        Rectangle { x: 9px; width: area.way; height: 4px; border-radius: 2px; background: Look.line; }
+        Rectangle { x: 9px; width: area.knob - 9px; height: 4px; border-radius: 2px; background: root.enabled ? Look.accent : Look.text-faint; }
+        // (where it changes nothing)
+        Rectangle { x: 8px + area.way * (root.middle - root.least) / (root.most - root.least); y: parent.height / 2 + 7px; width: 2px; height: 5px; background: Look.text-faint; }
+        Rectangle {
+            x: area.knob - 9px; width: 18px; height: 18px; border-radius: 9px;
+            background: root.enabled ? Look.accent : Look.text-faint;
+            border-width: ta.pressed || ta.has-hover ? 3px : 5px;
+            border-color: Look.card;
+            drop-shadow-blur: 3px; drop-shadow-color: #00000060;
+        }
+        Rectangle { visible: fs.has-focus; border-width: 2px; border-color: Look.text; border-radius: 5px; }
+        fs := FocusScope {
+            enabled: root.enabled;
+            key-pressed(e) => {
+                if (e.text == Key.LeftArrow || e.text == Key.DownArrow) { root.go(root.value - 1); return accept; }
+                if (e.text == Key.RightArrow || e.text == Key.UpArrow) { root.go(root.value + 1); return accept; }
+                return reject;
+            }
+        }
+        ta := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            function follow() { root.go(round(root.least + (root.most - root.least) * clamp((self.mouse-x - 9px) / area.way, 0, 1))); }
+            pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { self.follow(); } }
+            moved => { self.follow(); }
+        }
+    }
+    Text { width: 46px; text: root.shown; horizontal-alignment: right; vertical-alignment: center; color: root.enabled ? Look.text : Look.text-faint; }
+}

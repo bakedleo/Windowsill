@@ -8,7 +8,7 @@ use crate::app::{shortcuts, sys};
 use crate::SettingsWindow;
 use slint::ComponentHandle;
 use std::path::{Path, PathBuf};
-use windows::core::{w, Interface, HSTRING};
+use windows::core::{w, Interface, HSTRING, PCWSTR};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
@@ -84,6 +84,7 @@ impl App {
     fn take_setup(&mut self, new: Settings) {
         self.free_shortcuts();
         self.runs_now.clear();
+        self.leave_autos();
         self.settings = new;
         (self.page, self.settings.popup_at) = (0, None);
         self.design = Default::default();
@@ -104,25 +105,27 @@ impl App {
 /// Windows' own dialog, on a thread of its own: meanwhile the app goes on.
 fn ask(w: &SettingsWindow, save: bool) {
     let owner = hwnd_of(w.window()).map_or(0, |h| h.0 as isize);
-    std::thread::spawn(move || match dialog(owner, save) {
+    let name = save.then(|| format!("My setup {}.windowsill", chrono::Local::now().format("%Y-%m-%d")));
+    std::thread::spawn(move || match dialog(owner, name, w!("Windowsill setup"), w!("*.windowsill")) {
         Ok(file) => post(Cmd::SetupFile { save, file }),
         // (mostly: cancelled)
         Err(e) => log::info!("no setup file was chosen: {e}"),
     });
 }
 
-fn dialog(owner: isize, save: bool) -> windows::core::Result<PathBuf> {
+/// `save`: under this name. None: one that is there.
+pub(super) fn dialog(owner: isize, save: Option<String>, what: PCWSTR, files: PCWSTR) -> windows::core::Result<PathBuf> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let d: IFileDialog = if save {
+        let d: IFileDialog = if save.is_some() {
             CoCreateInstance::<_, IFileSaveDialog>(&FileSaveDialog, None, CLSCTX_ALL)?.cast()?
         } else {
             CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_ALL)?.cast()?
         };
-        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Windowsill setup"), pszSpec: w!("*.windowsill") }])?;
-        d.SetDefaultExtension(w!("windowsill"))?;
-        if save {
-            d.SetFileName(&HSTRING::from(format!("My setup {}.windowsill", chrono::Local::now().format("%Y-%m-%d"))))?;
+        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: what, pszSpec: files }])?;
+        if let Some(name) = save {
+            d.SetDefaultExtension(w!("windowsill"))?;
+            d.SetFileName(&HSTRING::from(name))?;
         }
         d.Show(HWND(owner as *mut _))?;
         let name = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;

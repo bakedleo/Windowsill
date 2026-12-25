@@ -1,7 +1,7 @@
 //! The Settings window: filling it, and what its controls do.
 
 use crate::app::assistant::Set;
-use crate::app::auto::AutoAct;
+use crate::app::autoedit::AutoAct;
 use crate::app::state::App;
 use crate::app::theme;
 use crate::app::ui_queue::{push, Cmd};
@@ -162,7 +162,7 @@ impl App {
             wire(&w);
             crate::app::designer::wire(&w);
             crate::app::buttons::wire(&w);
-            crate::app::auto::wire(&w);
+            crate::app::autoedit::wire(&w);
             self.settings_win = Some(w);
         }
         self.fill_settings();

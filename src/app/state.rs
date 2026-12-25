@@ -456,24 +456,35 @@ impl App {
                     pc::act(a, false, tray::window(), Some(seq));
                     return;
                 }
-                // (asked again: the time that runs already counts)
-                if self.countdown.map(|c| c.action) != Some(a) {
-                    let mut plan = Plan::new(a, data, sys::mono_ms(), self.settings.pc.delay);
-                    plan.ends = chrono::Utc::now().timestamp() + (plan.span / 1000) as i64;
-                    self.countdown = Some(plan);
-                    // (at once: the next tick does it, when the answer is on its way)
-                    self.countdown_shown = plan.span > 0;
-                    if self.countdown_shown {
-                        self.show_countdown(&plan);
-                    }
-                    self.tell_pc();
-                }
+                self.announce_power(Plan::new(a, data, sys::mono_ms(), self.settings.pc.delay));
                 self.answer(seq, None);
                 return;
             }
         };
         log::warn!("Home Assistant asked for {action}: {error}");
         self.answer(seq, Some(error));
+    }
+
+    pub(super) fn announce_power(&mut self, mut plan: Plan) {
+        // (asked again: the time that runs already counts)
+        if self.countdown.map(|c| c.action) == Some(plan.action) {
+            return;
+        }
+        plan.ends = chrono::Utc::now().timestamp() + (plan.span / 1000) as i64;
+        self.countdown = Some(plan);
+        // (at once: the next tick does it, when the answer is on its way)
+        self.countdown_shown = plan.span > 0;
+        if self.countdown_shown {
+            self.show_countdown(&plan);
+        }
+        self.tell_pc();
+    }
+
+    /// What an automation announced does not come after all.
+    pub(super) fn cancel_power(&mut self, action: &str) {
+        if self.countdown.is_some_and(|c| c.warning && Some(c.action) == PcAction::read(action, &serde_json::Value::Null)) {
+            self.end_countdown(false);
+        }
     }
 
     fn wished(&mut self, seq: i64, mut w: Wish) {
@@ -610,6 +621,7 @@ impl App {
         if let Some(mut d) = self.home.device(id) {
             match d.kind.as_str() {
                 "sensor" => d.text = Some(value.into()),
+                _ if d.on.is_some() => d.on = Some(value == "on"),
                 _ => (d.state, d.text) = (Some(value.into()), Some(value.into())),
             }
             self.on_net(NetMsg::Message(FromHome::State { id: id.into(), device: d }));
@@ -698,7 +710,7 @@ impl App {
             }
             NetMsg::Message(FromHome::Result { seq, ok, message }) => {
                 self.home.answered(seq, ok, sys::mono_ms());
-                if self.button_answered(seq, ok, &message) {
+                if self.button_answered(seq, ok, &message) || self.auto_answered(seq, ok, &message) {
                     return self.refresh();
                 }
                 if !ok {
@@ -1049,8 +1061,8 @@ impl App {
         // (this PC is looked at for Home Assistant, and for its volume on the popup)
         let volume = "pc:volume";
         let own = self.settings.is_device_pinned(volume) || self.settings.popup.tile(volume).is_some() && (panel::is_open() || self.settings_open());
-        pc::shares(&self.settings.pc);
-        pc::watch(self.is_online() || own || self.holds_back() || self.settings.autos.any() || self.settings_open());
+        pc::shares(&self.settings.pc, self.needs_programs());
+        pc::watch(self.is_online() || own || self.holds_back() || self.has_autos() || self.settings_open());
         self.set_ears();
         let (light, status) = self.status();
         let dot = match light {
@@ -1541,6 +1553,7 @@ impl App {
                 self.asked(seq, &action, &data);
                 self.refresh();
             }
+            Cmd::PcDone { seq: Some(seq), error } if seq < 0 => self.auto_done(seq, error),
             Cmd::PcDone { seq: Some(seq), error } => self.answer(seq, error.as_deref()),
             Cmd::PcDone { seq: None, error } => {
                 if let Some(e) = error {

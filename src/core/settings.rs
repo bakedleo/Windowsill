@@ -1,7 +1,7 @@
 //! What the app remembers. The key is stored encrypted for the Windows user (src/app/sys.rs).
 
 use crate::core::appearance::Appearance;
-use crate::core::auto::Autos;
+use crate::core::auto::{Olds, Rule};
 use crate::core::button::Button;
 use crate::core::limit::Limit;
 use crate::core::live::Wish;
@@ -49,8 +49,11 @@ pub struct Settings {
     pub quiet: Quiet,
     /// Where notifications are shown.
     pub notes: Notes,
-    /// What happens when the PC is locked, and the like.
-    pub autos: Autos,
+    pub rules: Vec<Rule>,
+    pub last_rule: u32,
+    /// The ready-made ones up to version 0.16: only read, and turned into `rules`.
+    #[serde(skip_serializing)]
+    pub autos: Olds,
     pub door: Door,
     /// How loud a camera is, 0 to 100. Missing: 100.
     pub volumes: BTreeMap<String, u32>,
@@ -213,6 +216,7 @@ impl Settings {
         }
         s.popup.tidy();
         s.assistant.take_old();
+        s.take_old_autos();
         s
     }
 
@@ -251,6 +255,23 @@ impl Settings {
             self.last_pin_id = self.last_pin_id.max(100) + 1;
             self.pins.push(Pin { id: self.last_pin_id, ..pin });
         }
+    }
+
+    pub fn take_old_autos(&mut self) {
+        for r in std::mem::take(&mut self.autos).rules() {
+            self.add_rule(r);
+        }
+    }
+
+    /// Returns its number.
+    pub fn add_rule(&mut self, r: Rule) -> u32 {
+        self.last_rule += 1;
+        self.rules.push(Rule { id: self.last_rule, ..r });
+        self.last_rule
+    }
+
+    pub fn rule(&self, id: u32) -> Option<&Rule> {
+        self.rules.iter().find(|r| r.id == id)
     }
 
     pub fn button(&self, id: &str) -> Option<&Button> {
@@ -304,6 +325,12 @@ mod tests {
             s.save(&file).unwrap();
             assert_eq!(Settings::load(&file).assistant.shortcut, now);
         }
+        // the ready-made automations of version 0.16
+        std::fs::write(&file, r#"{"autos":{"lock":{"on":true,"devices":["l"]},"away":{"on":false,"devices":["l"]}}}"#).unwrap();
+        let s = Settings::load(&file);
+        assert_eq!((s.rules.len(), s.rules[0].id, s.last_rule), (1, 1, 1));
+        s.save(&file).unwrap();
+        assert_eq!(Settings::load(&file), s);
         std::fs::write(&file, "{").unwrap();
         assert_eq!(Settings::load(&file), Settings::default());
         assert!(dir.join("settings.bad.json").exists());

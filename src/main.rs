@@ -13,6 +13,7 @@ slint::include_modules!();
 mod app {
     pub mod assistant;
     pub mod auto;
+    pub mod autoedit;
     pub mod buttons;
     pub mod camera;
     pub mod camwin;
@@ -249,6 +250,9 @@ fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::A
                     _ => app::ui_queue::Chosen::Skip,
                 })),
                 "pretend" => push(Cmd::Pretend(arg.clone())),
+                // an automation as in settings.json (~ for ; and ' for "), and what the editor does: see AutoAct::read
+                "rule" => state.borrow_mut().pretend_auto(&arg.replace('~', ";").replace('\'', "\"")),
+                "auto" => push(Cmd::Ui(app::ui::UiAct::Auto(app::autoedit::AutoAct::read(&arg)))),
                 // stands in for the Windows theme
                 "wintheme" => {
                     std::env::set_var("WINDOWSILL_THEME", &arg);

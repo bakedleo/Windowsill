@@ -2,6 +2,9 @@ import { Button, CheckBox, ComboBox, LineEdit, Switch, ScrollView, Palette } fro
 import { Look, Icon, Hint, PageTitle, SectionTitle, ShortcutBox } from "look.slint";
 import { PopupPage, DesignRow, DesignTile, IconTile } from "popup.slint";
 import { StepRow } from "button.slint";
+import { Slide, PictureLevels } from "slide.slint";
+import { AutoPage, AutoRow, AutoPart, AutoField, AutoGroup, AutoKind } from "auto.slint";
+export { PictureLevels, AutoRow, AutoPart, AutoField, AutoGroup, AutoKind }
 export { Look, DesignRow, DesignTile, IconTile, StepRow }
 
 // an icon beside the clock; acts: what a click can do instead of opening the controls
@@ -11,75 +14,9 @@ export struct PinChoice { header: bool, id: string, name: string, kind: string, 
 export struct WatchRow { header: bool, id: string, name: string, kind: string, icon: image, choices: [string], index: int }
 export struct LiveRow { id: string, name: string, about: string, icon: image, counts: bool, target: string, index: int, note: string }
 export struct LimitRow { id: string, name: string, about: string, icon: image, below: string, above: string, note: string }
-// something that happens by itself; minutes: -1 where there is no choice of them
-export struct AutoRow { icon: string, title: string, about: string, on: bool, back: bool, back-label: string, minutes: int, devices: string, none: bool, open: bool }
-export struct AutoDevice { name: string, on: bool }
-// A monitor and its picture. Gamma in hundredths.
-// preset: its place in the list (0: none of them). chosen: the one that was chosen last, also if a slider was moved since.
-export struct PictureLevels { brightness: int, contrast: int, gamma: int, vibrance: int, preset: int, chosen: string }
+// A monitor and its picture.
 export struct PresetRow { id: int, name: string, nvidia: bool, text: string }
 export struct ScreenRow { id: string, name: string, problem: string, changed: bool, has-nvidia: bool, has-windows: bool, nvidia: PictureLevels, windows: PictureLevels }
-
-// A slider that shows what it is given, and tells every step while it is moved.
-component Slide inherits HorizontalLayout {
-    in property <string> title;
-    in property <int> value;
-    in property <int> least: 0;
-    in property <int> most: 100;
-    in property <int> middle: 50;
-    in property <string> shown;
-    in property <bool> enabled: true;
-    callback moved(int);
-    function go(to: int) {
-        if (root.enabled && to >= root.least && to <= root.most && to != root.value) { root.moved(to); }
-    }
-    height: 34px;
-    spacing: 12px;
-    Text { width: 140px; text: root.title; vertical-alignment: center; color: root.enabled ? Look.text : Look.text-faint; }
-    area := Rectangle {
-        horizontal-stretch: 1;
-        min-width: 120px;
-        accessible-role: slider;
-        accessible-label: root.title;
-        accessible-value: root.value;
-        accessible-value-minimum: root.least;
-        accessible-value-maximum: root.most;
-        accessible-value-step: 1;
-        accessible-enabled: root.enabled;
-        accessible-action-increment => { root.go(root.value + 1); }
-        accessible-action-decrement => { root.go(root.value - 1); }
-        private property <length> way: self.width - 18px;
-        private property <length> knob: 9px + self.way * (root.value - root.least) / (root.most - root.least);
-        Rectangle { x: 9px; width: area.way; height: 4px; border-radius: 2px; background: Look.line; }
-        Rectangle { x: 9px; width: area.knob - 9px; height: 4px; border-radius: 2px; background: root.enabled ? Look.accent : Look.text-faint; }
-        // (where it changes nothing)
-        Rectangle { x: 8px + area.way * (root.middle - root.least) / (root.most - root.least); y: parent.height / 2 + 7px; width: 2px; height: 5px; background: Look.text-faint; }
-        Rectangle {
-            x: area.knob - 9px; width: 18px; height: 18px; border-radius: 9px;
-            background: root.enabled ? Look.accent : Look.text-faint;
-            border-width: ta.pressed || ta.has-hover ? 3px : 5px;
-            border-color: Look.card;
-            drop-shadow-blur: 3px; drop-shadow-color: #00000060;
-        }
-        Rectangle { visible: fs.has-focus; border-width: 2px; border-color: Look.text; border-radius: 5px; }
-        fs := FocusScope {
-            enabled: root.enabled;
-            key-pressed(e) => {
-                if (e.text == Key.LeftArrow || e.text == Key.DownArrow) { root.go(root.value - 1); return accept; }
-                if (e.text == Key.RightArrow || e.text == Key.UpArrow) { root.go(root.value + 1); return accept; }
-                return reject;
-            }
-        }
-        ta := TouchArea {
-            enabled: root.enabled;
-            mouse-cursor: pointer;
-            function follow() { root.go(round(root.least + (root.most - root.least) * clamp((self.mouse-x - 9px) / area.way, 0, 1))); }
-            pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { self.follow(); } }
-            moved => { self.follow(); }
-        }
-    }
-    Text { width: 46px; text: root.shown; horizontal-alignment: right; vertical-alignment: center; color: root.enabled ? Look.text : Look.text-faint; }
-}
 
 component PresetChoice inherits HorizontalLayout {
     in property <string> of;
@@ -422,13 +359,49 @@ export component SettingsWindow inherits Window {
     callback try-door();
     in property <[LimitRow]> limit-rows;
     callback set-limit(string, bool, string);
-    in property <[AutoRow]> auto-rows;
-    in property <[AutoDevice]> auto-devices;
-    callback auto-set-on(int, bool);
-    callback auto-set-back(int, bool);
-    callback auto-set-minutes(int, int);
-    callback auto-choose(int);
-    callback auto-set-device(int, bool);
+    in property <[AutoRow]> a-rows;
+    in property <string> a-gone;
+    in property <bool> a-full;
+    in property <bool> a-editing;
+    in-out property <string> a-name;
+    in property <string> a-sentence;
+    in property <string> a-missing;
+    in property <bool> a-is-new;
+    in property <bool> a-leaving;
+    in property <int> a-any;
+    in property <int> a-end;
+    in property <bool> a-ends;
+    in property <int> a-taken;
+    in property <bool> a-trying;
+    in property <string> a-said;
+    in property <int> a-adding: -1;
+    in property <[AutoGroup]> a-groups;
+    in property <[AutoPart]> a-when;
+    in property <[AutoPart]> a-ifs;
+    in property <[AutoPart]> a-then;
+    in property <[AutoPart]> a-after;
+    callback a-new(int);
+    callback a-edit(int);
+    callback a-turn(int, bool);
+    callback a-undo();
+    callback a-back();
+    callback a-drop();
+    callback a-named(string);
+    callback a-add(int);
+    callback a-kind(int, int);
+    callback a-choose(int, int, int, int);
+    callback a-typed(int, int, int, string, bool);
+    callback a-day(int, int, int);
+    callback a-level(int, int, int, int);
+    callback a-normal(int, int);
+    callback a-move(int, int, bool);
+    callback a-out(int, int);
+    callback a-set-any(int);
+    callback a-set-end(int);
+    callback a-save();
+    callback a-try();
+    callback a-copy();
+    callback a-remove();
     in-out property <bool> notify;
     callback set-notify(bool);
     in-out property <bool> speak;
@@ -1271,74 +1244,50 @@ export component SettingsWindow inherits Window {
                 }
             }
 
-            if root.page == 9: sv9 := ScrollView {
-                content-width: self.visible-width;
-                content-height: sv9-body.preferred-height;
-                sv9-body := VerticalLayout {
-                    width: sv9.visible-width;
-                    padding: 28px;
-                    padding-top: 20px;
-                    spacing: 6px;
-                    alignment: start;
-                    PageTitle { text: "Automations"; }
-                    Rectangle { height: 8px; }
-                    Hint { text: "Turn one on and choose its devices. They work while Windowsill runs and Home Assistant can be reached, and nothing has to be set up there."; }
-                    Rectangle { height: 4px; }
-                    for r[i] in root.auto-rows: VerticalLayout {
-                        spacing: 0px;
-                        SettingCard {
-                            icon: r.icon;
-                            title: r.title;
-                            description: r.about;
-                            control-width: 120px;
-                            Switch { checked: r.on; accessible-label: r.title; toggled => { root.auto-set-on(i, self.checked); } }
-                        }
-                        if r.on: Card {
-                            VerticalLayout {
-                                padding: 14px;
-                                padding-left: 54px;
-                                padding-right: 18px;
-                                spacing: 10px;
-                                HorizontalLayout {
-                                    spacing: 12px;
-                                    VerticalLayout {
-                                        alignment: center;
-                                        horizontal-stretch: 1;
-                                        Text { text: r.devices; color: r.none ? Look.bad : Look.text; font-size: 13px; wrap: word-wrap; }
-                                    }
-                                    VerticalLayout {
-                                        alignment: center;
-                                        horizontal-stretch: 0;
-                                        Button { text: r.open ? "Done" : "Choose devices"; clicked => { root.auto-choose(i); } }
-                                    }
-                                }
-                                if r.open: Rectangle {
-                                    property <int> rows: ceil(root.auto-devices.length / 2);
-                                    height: self.rows * 32px;
-                                    if root.auto-devices.length == 0: Text { text: "No lights, switches, fans or speakers are shared with this PC."; color: Look.text-dim; font-size: 13px; }
-                                    for d[n] in root.auto-devices: CheckBox {
-                                        x: mod(n, 2) * parent.width / 2;
-                                        y: floor(n / 2) * 32px;
-                                        width: parent.width / 2 - 8px;
-                                        height: 32px;
-                                        text: d.name;
-                                        checked: d.on;
-                                        toggled => { root.auto-set-device(n, self.checked); }
-                                    }
-                                }
-                                if r.minutes >= 0: HorizontalLayout {
-                                    spacing: 12px;
-                                    alignment: start;
-                                    VerticalLayout { alignment: center; Text { text: "After"; color: Look.text; font-size: 13px; } }
-                                    ComboBox { width: 150px; model: ["5 minutes", "10 minutes", "15 minutes", "20 minutes", "30 minutes", "1 hour"]; current-index: r.minutes; accessible-label: "After"; selected => { root.auto-set-minutes(i, self.current-index); } }
-                                }
-                                if r.back-label != "": CheckBox { text: r.back-label; checked: r.back; toggled => { root.auto-set-back(i, self.checked); } }
-                            }
-                        }
-                    }
-                    Rectangle { height: 6px; }
-                    Hint { text: "Speakers are paused and play on. Locks, garage doors and thermostats cannot be chosen here."; }
-                }
+            if root.page == 9: AutoPage {
+                rows: root.a-rows;
+                gone: root.a-gone;
+                full: root.a-full;
+                editing: root.a-editing;
+                name <=> root.a-name;
+                sentence: root.a-sentence;
+                missing: root.a-missing;
+                is-new: root.a-is-new;
+                leaving: root.a-leaving;
+                any: root.a-any;
+                end: root.a-end;
+                ends: root.a-ends;
+                taken: root.a-taken;
+                trying: root.a-trying;
+                said: root.a-said;
+                adding: root.a-adding;
+                groups: root.a-groups;
+                when: root.a-when;
+                ifs: root.a-ifs;
+                then: root.a-then;
+                after: root.a-after;
+                new(a) => { root.a-new(a); }
+                edit(a) => { root.a-edit(a); }
+                turn(a, b) => { root.a-turn(a, b); }
+                undo() => { root.a-undo(); }
+                back() => { root.a-back(); }
+                drop() => { root.a-drop(); }
+                named(a) => { root.a-named(a); }
+                add(a) => { root.a-add(a); }
+                kind(a, b) => { root.a-kind(a, b); }
+                choose(a, b, c, d) => { root.a-choose(a, b, c, d); }
+                typed(a, b, c, d, e) => { root.a-typed(a, b, c, d, e); }
+                day(a, b, c) => { root.a-day(a, b, c); }
+                level(a, b, c, d) => { root.a-level(a, b, c, d); }
+                normal(a, b) => { root.a-normal(a, b); }
+                move(a, b, c) => { root.a-move(a, b, c); }
+                out(a, b) => { root.a-out(a, b); }
+                set-any(a) => { root.a-set-any(a); }
+                set-end(a) => { root.a-set-end(a); }
+                save() => { root.a-save(); }
+                try() => { root.a-try(); }
+                copy() => { root.a-copy(); }
+                remove() => { root.a-remove(); }
             }
             if root.page == 8: sv8 := ScrollView {
                 content-width: self.visible-width;

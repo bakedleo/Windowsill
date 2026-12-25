@@ -111,6 +111,8 @@ pub struct Facts {
     /// The program in front, and all that have a window. By name only.
     pub program: Option<String>,
     pub programs: Vec<String>,
+    /// Whether those two were looked up.
+    pub looked: bool,
     pub media: Option<Media>,
     /// Addresses of the network adapters that can wake this PC.
     pub adapters: Vec<String>,

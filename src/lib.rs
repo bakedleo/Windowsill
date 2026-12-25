@@ -9,6 +9,7 @@ pub mod core {
     pub mod chat;
     pub mod demo;
     pub mod film;
+    pub mod follow;
     pub mod glyph;
     pub mod graph;
     pub mod home;
@@ -28,6 +29,7 @@ pub mod core {
     pub mod stack;
     pub mod tiles;
     pub mod timers;
+    pub mod undo;
     pub mod update;
     pub mod wake;
     pub mod watch;

@@ -8,7 +8,7 @@ use serde_json::{json, Map, Value};
 const FORMAT: u64 = 1;
 const LARGEST: usize = 4_000_000;
 /// What goes over, as settings.json calls it.
-const PARTS: [&str; 13] = ["popup", "pins", "buttons", "lastButton", "lastPinId", "shortcut", "watched", "limits", "appearance", "quiet", "autos", "presets", "lastPreset"];
+const PARTS: [&str; 15] = ["popup", "pins", "buttons", "lastButton", "lastPinId", "shortcut", "watched", "limits", "appearance", "quiet", "autos", "rules", "lastRule", "presets", "lastPreset"];
 
 pub const NOT_ONE: &str = "This is not a Windowsill setup file";
 
@@ -50,6 +50,8 @@ pub fn read(file: &[u8], now: &Settings) -> Result<Settings, &'static str> {
     s.last_pin_id = s.last_pin_id.max(now.last_pin_id).max(s.pins.iter().map(|p| p.id).max().unwrap_or(0));
     s.last_preset = s.last_preset.max(now.last_preset).max(s.presets.iter().map(|p| p.id).max().unwrap_or(0));
     s.last_button = s.last_button.max(now.last_button);
+    s.last_rule = s.last_rule.max(now.last_rule).max(s.rules.iter().map(|r| r.id).max().unwrap_or(0));
+    s.take_old_autos();
     s.popup.tidy();
     s.assistant.take_old();
     Ok(s)
@@ -71,6 +73,7 @@ mod tests {
         from.pc.force = true;
         from.door = crate::core::settings::Door { camera: "camera.x".into(), on: Some(true), ..Default::default() };
         from.presets.push(crate::core::picture::Preset { id: 4, name: "Night".into(), way: crate::core::picture::Way::Nvidia, levels: Default::default() });
+        from.add_rule(crate::core::auto::Rule { name: "Evening".into(), on: true, ..Default::default() });
         let file = write(&from);
         for private in ["SECRETKEY", "PCID", "connection", "wake", "force"] {
             assert!(!file.contains(private), "{private}");
@@ -80,7 +83,7 @@ mod tests {
         here.last_pin_id = 900;
         let got = read(file.as_bytes(), &here).unwrap();
         assert_eq!((&got.popup, &got.pins, &got.buttons), (&from.popup, &from.pins, &from.buttons));
-        assert_eq!(got.presets, from.presets);
+        assert_eq!((&got.presets, &got.rules), (&from.presets, &from.rules));
         assert_eq!((got.door.camera.as_str(), got.door.on), ("camera.x", None));
         assert_eq!(got.assistant.bar, crate::core::settings::Bar::Top);
         assert_eq!((got.connection.key.as_str(), got.assistant.shortcut.as_str(), got.assistant.wake, got.pc.force, got.last_pin_id), ("mine", "Ctrl+Alt+Q", false, false, 900));
@@ -94,5 +97,8 @@ mod tests {
         }
         assert!(read(&[0xff, 0xfe], &s).is_err());
         assert_eq!(read(b"{\"windowsillSetup\":1,\"setup\":{}}", &s).unwrap(), s);
+        // from version 0.16
+        let old = read(br#"{"windowsillSetup":1,"setup":{"autos":{"full":{"on":true,"devices":["l"]}}}}"#, &s).unwrap();
+        assert_eq!(old.rules.len(), 1);
     }
 }

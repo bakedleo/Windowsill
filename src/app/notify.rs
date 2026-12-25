@@ -195,6 +195,7 @@ impl App {
             Some(Then::Used(u)) => self.used(u, typed),
             Some(Then::Countdown(c)) => self.countdown_chosen(c),
             Some(Then::Live(id, end)) => self.live_pressed(&id, end),
+            Some(Then::Auto(id, yes)) => self.auto_allowed(id, yes),
             Some(Then::Lamp) => self.lamp_pressed(),
             Some(Then::Camera(id)) => self.open_camera(&id),
             None => {}
