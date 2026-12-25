@@ -170,6 +170,33 @@ impl G {
         }
     }
 
+    /// A line through all these places.
+    pub fn curve(&self, at: &[(f32, f32)], color: u32, width: f32) {
+        let points: Vec<PointF> = at.iter().map(|(x, y)| PointF { X: *x, Y: *y }).collect();
+        unsafe {
+            let mut pen = std::ptr::null_mut();
+            let _ = GdipCreatePen1(argb(color, 255), width, UnitPixel, &mut pen);
+            let _ = GdipSetPenLineJoin(pen, LineJoinRound);
+            let _ = GdipDrawLines(self.g, pen, points.as_ptr(), points.len() as i32);
+            let _ = GdipDeletePen(pen);
+        }
+    }
+
+    /// What is between such a line and `base` below it.
+    pub fn area(&self, at: &[(f32, f32)], base: f32, color: u32, alpha: u8) {
+        let (Some(first), Some(last)) = (at.first(), at.last()) else {
+            return;
+        };
+        let ends = [(last.0, base), (first.0, base)];
+        let points: Vec<PointF> = at.iter().chain(&ends).map(|(x, y)| PointF { X: *x, Y: *y }).collect();
+        unsafe {
+            let mut b = std::ptr::null_mut();
+            let _ = GdipCreateSolidFill(argb(color, alpha), &mut b);
+            let _ = GdipFillPolygon(self.g, b as *mut GpBrush, points.as_ptr(), points.len() as i32, FillModeAlternate);
+            let _ = GdipDeleteBrush(b as *mut GpBrush);
+        }
+    }
+
     pub fn circle(&self, cx: f32, cy: f32, r: f32, color: u32) {
         unsafe {
             let mut b = std::ptr::null_mut();

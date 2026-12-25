@@ -20,6 +20,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_state_change_event
 
 from .const import LOGGER
+from .history import last_day
 from .hub import Hub
 from .kinds import KINDS, BadCommand, describe, service_call
 from .pc import Report, read_report
@@ -226,6 +227,8 @@ class Connection:
                 self._start(message)
             elif message.get("type") == "picture" and len(self._commands) < MAX_RUNNING_COMMANDS:
                 self._run(self._picture(message.get("id")))
+            elif message.get("type") == "history" and len(self._commands) < MAX_RUNNING_COMMANDS:
+                self._run(self._history(message.get("id")))
             elif message.get("type") == "pc":
                 report = read_report(message)
                 if report != self.report:
@@ -281,6 +284,20 @@ class Connection:
         if data and len(data) <= MAX_PICTURE and ref in self._devices:
             encoded = base64.b64encode(data).decode()
             self._replies.append({"type": "picture", "id": ref, "picture": mark, "data": encoded})
+            self._wake.set()
+
+    async def _history(self, ref: Any) -> None:
+        """Send the last day of a shared sensor that shows a number."""
+        device = self._devices.get(ref) if isinstance(ref, str) else None
+        if device is None or device.kind != "sensor":
+            return
+        points = None
+        try:
+            points = await last_day(self._hass, device.entity_id)
+        except Exception:  # noqa: BLE001 - the graph is not worth the connection
+            LOGGER.exception("No history of %s", device.entity_id)
+        if ref in self._devices:
+            self._replies.append({"type": "history", "id": ref, "points": points})
             self._wake.set()
 
     @callback

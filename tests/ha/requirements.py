@@ -19,7 +19,7 @@ todo = {
     *("config", "onboarding", "input_boolean", "input_number", "input_text", "template"),
     *("light", "switch", "binary_sensor", "ffmpeg", "camera", "tts", "infrared", "radio_frequency"),
     *("climate", "cover", "fan", "generic_thermostat", "input_select", "lock", "media_player", "scene"),
-    *("script", "sensor", "universal", "vacuum"),
+    *("script", "sensor", "universal", "vacuum", "recorder"),
 }
 seen: set[str] = set()
 packages: set[str] = set()

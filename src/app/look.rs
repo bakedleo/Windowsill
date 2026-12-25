@@ -28,6 +28,12 @@ const CORAL: (u32, u32) = (0xff9d8a, 0xdf5767);
 const BLUE: (u32, u32) = (0x7fb8ff, 0x436fdc);
 const YELLOW: (u32, u32) = (0xffc857, 0xf09a2a);
 
+/// The line of a graph: the color of the device, as far as it is seen well on a card.
+pub fn graph(p: &Palette, id: &str, d: &Device) -> u32 {
+    let (light, deep) = hues(p, id, d);
+    tone(if p.dark { light } else { mix(deep, 0x000000, 0.1) })
+}
+
 /// The colors of a device: from the lighter to the deeper one.
 pub fn hues(p: &Palette, id: &str, d: &Device) -> (u32, u32) {
     let state = d.state.as_deref().unwrap_or("");

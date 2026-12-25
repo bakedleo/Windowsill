@@ -18,6 +18,8 @@ use windowsill::core::protocol::{self, FromHome, PairRefused, PairRequest, Paire
 pub enum NetMsg {
     Online {
         home: String,
+        /// The version of the integration.
+        version: String,
     },
     Message(FromHome),
     /// The cover asked for; None when it cannot be read.
@@ -78,7 +80,7 @@ pub fn demo(rt: &tokio::runtime::Runtime, run: u64) -> Link {
     rt.spawn(async move {
         let mut home = windowsill::core::demo::Demo::default();
         let say = |msg| post(Cmd::Net { run, msg });
-        say(NetMsg::Online { home: windowsill::core::demo::HOME.into() });
+        say(NetMsg::Online { home: windowsill::core::demo::HOME.into(), version: windowsill::VERSION.into() });
         say(NetMsg::Message(home.everything()));
         while let Some(m) = rx.recv().await {
             if let ToHome::Say(text) = m {
@@ -182,7 +184,7 @@ async fn session(run: u64, t: &Target, tls: Arc<rustls::ClientConfig>, rx: &mut 
                     Some(FromHome::AuthOk { home, integration_version, .. }) => {
                         log::info!("connected (integration {integration_version})");
                         online = true;
-                        post(Cmd::Net { run, msg: NetMsg::Online { home } });
+                        post(Cmd::Net { run, msg: NetMsg::Online { home, version: integration_version } });
                     }
                     Some(FromHome::AuthInvalid { reason, protocol, integration_version }) => {
                         return match reason.as_str() {

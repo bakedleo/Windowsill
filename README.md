@@ -31,7 +31,12 @@ A click opens the controls; for a device you can choose that a left click switch
 keyboard shortcut. While Home Assistant cannot be reached, the icons are gray.
 
 Windows can tell you when a device changes, such as a door that opens or a lock that is unlocked. Choose
-the devices under *Settings > Notifications*; none is chosen to begin with.
+the devices under *Settings > Notifications*; none is chosen to begin with. For a sensor that shows a number,
+such as a temperature or humidity, you can type a lowest and a highest number there, and are told once when it
+passes one of them.
+
+The page of such a sensor (right-click its tile) has a graph of the last 24 hours, from the history that Home
+Assistant keeps. Point at it to see the number at that time.
 
 It does lights, fans, switches, thermostats, humidifiers, media players, covers, valves, locks, vacuums,
 scenes, scripts, buttons, lists, numbers, on/off helpers and sensors. Fifteen icons, each with a color

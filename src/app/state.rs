@@ -3,6 +3,7 @@
 use crate::app::cards;
 use crate::app::designer::Designer;
 use crate::app::net::{self, Link, NetMsg, Target};
+use crate::app::numbers::Known;
 use crate::app::panel::{self, Act, Light, NoticeRow, Question, RoomRow, State, View};
 use crate::app::pictures::Art;
 use crate::app::tiles::{self, TileView};
@@ -18,6 +19,7 @@ use std::sync::Arc;
 use windowsill::core::demo::Demo;
 use windowsill::core::glyph;
 use windowsill::core::home::{badge, from_level, short_name, stepped, Home};
+use windowsill::core::limit::Side;
 use windowsill::core::notice::{self, History, Notice, Used};
 use windowsill::core::pc::{self as pc_core, Facts, PcAction};
 use windowsill::core::protocol::{self, Action, Device, FromHome, Room};
@@ -98,6 +100,8 @@ pub struct App {
     link: Option<Link>,
     runs: u64,
     online: Online,
+    /// The version of the integration that was reached last.
+    pub(super) integration: Option<semver::Version>,
     /// Home Assistant removed this PC.
     thrown_out: bool,
     seq: u64,
@@ -115,6 +119,12 @@ pub struct App {
     ran: Option<(String, u64)>,
     /// Covers by device: the mark of the one asked for, and the picture once it came.
     art: HashMap<String, (String, Option<Arc<Art>>)>,
+    /// The last day of the sensors that were looked at, and when it was asked for.
+    pub(super) days: HashMap<String, (u64, Known)>,
+    /// Sensors that are beyond a limit, and on which side.
+    pub(super) beyond: HashMap<String, Side>,
+    /// What is wrong with a limit that was typed, and whose it is.
+    pub(super) limit_note: (String, String),
     pub(super) facts: Option<Box<Facts>>,
     /// The last settled state of each device, and when something was last asked of one here.
     seen: HashMap<String, String>,
@@ -162,6 +172,10 @@ impl App {
             ask: None,
             ran: None,
             art: HashMap::new(),
+            integration: None,
+            days: HashMap::new(),
+            beyond: HashMap::new(),
+            limit_note: Default::default(),
             facts: None,
             seen: HashMap::new(),
             did: HashMap::new(),
@@ -375,6 +389,8 @@ impl App {
         self.home.forget_wishes();
         self.steps.clear();
         self.art.clear();
+        // (what was missed meanwhile has to come from Home Assistant)
+        self.days.clear();
         (self.slide, self.ask) = (None, None);
     }
 
@@ -402,6 +418,8 @@ impl App {
         self.set_shortcuts();
         self.settings.popup = Default::default();
         self.settings.watched.clear();
+        self.settings.limits.clear();
+        self.beyond.clear();
         self.unsent.clear();
         self.sent.clear();
         self.history.clear();
@@ -423,7 +441,8 @@ impl App {
 
     fn on_net(&mut self, m: NetMsg) {
         match m {
-            NetMsg::Online { home } => {
+            NetMsg::Online { home, version } => {
+                self.integration = semver::Version::parse(&version).ok();
                 self.online = Online::Yes;
                 self.told.clear();
                 self.tell_pc();
@@ -452,6 +471,8 @@ impl App {
             }
             NetMsg::Message(FromHome::Rooms { rooms, devices }) => {
                 self.home.set_rooms(rooms, devices);
+                let all: Vec<(String, Device)> = self.home.known().filter(|(_, d)| d.kind == "sensor").map(|(id, d)| (id.clone(), d.clone())).collect();
+                all.iter().for_each(|(id, d)| self.number_came(id, d));
                 let mut changed = false;
                 for p in &mut self.settings.pins {
                     let new = match self.home.device(&p.device) {
@@ -478,6 +499,7 @@ impl App {
             }
             NetMsg::Message(FromHome::State { id, device }) => {
                 self.watch(&id, &device);
+                self.number_came(&id, &device);
                 self.home.set_device(id, device);
             }
             NetMsg::Message(FromHome::Result { seq, ok, message }) if self.sent.remove(&seq) => {
@@ -498,6 +520,7 @@ impl App {
                     a.1 = art;
                 }
             }
+            NetMsg::Message(FromHome::History { id, points }) => self.day_came(id, points),
             NetMsg::Message(FromHome::PcCommand { seq, action, data }) => self.asked(seq, &action, &data),
             NetMsg::Message(_) => {}
         }
@@ -541,12 +564,31 @@ impl App {
         if self.did.get(id).is_some_and(|at| sys::mono_ms() < at + OWN_MS) {
             return;
         }
-        let room = self.room_of(id).filter(|r| !device.name.starts_with(r)).map_or(String::new(), |r| format!(" ({r})"));
         log::info!("a watched device has changed");
-        toast::plain(&format!("{}{room}", self.name_of(id, device)), &text, &format!("device:{id}"));
+        toast::plain(&self.name_with_room(id, device), &text, &format!("device:{id}"));
+    }
+
+    /// For a notification.
+    pub(super) fn name_with_room(&self, id: &str, d: &Device) -> String {
+        let room = self.room_of(id).filter(|r| !d.name.starts_with(r)).map_or(String::new(), |r| format!(" ({r})"));
+        format!("{}{room}", self.name_of(id, d))
+    }
+
+    pub(super) fn say(&self, text: String) {
+        if let Some(l) = &self.link {
+            l.say(text);
+        }
     }
 
     // ---------------------------------------------------------------- what is shown
+
+    /// The device whose page is open, or whose own panel.
+    pub(super) fn page_device(&self) -> Option<String> {
+        match &self.screen {
+            Screen::Page(id) | Screen::Pinned(id) => Some(id.clone()),
+            _ => None,
+        }
+    }
 
     /// A device of Home Assistant, or something of this PC.
     pub(super) fn device(&self, id: &str) -> Option<Device> {
@@ -636,6 +678,7 @@ impl App {
             ask,
             ran: self.ran.as_ref().map(|r| r.0.clone()),
             art,
+            graph: self.graph(),
         }
     }
 
@@ -780,6 +823,7 @@ impl App {
         tray::show(icons);
         if panel::is_open() {
             self.want_covers();
+            self.want_day();
             panel::update(self.panel_state());
         }
         if self.settings_open() {
@@ -823,6 +867,7 @@ impl App {
         self.screen = self.screen_of_icon(icon);
         (self.note, self.ask) = (None, None);
         self.want_covers();
+        self.want_day();
         panel::show(self.panel_state(), icon, None);
         self.refresh();
     }

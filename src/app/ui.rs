@@ -44,6 +44,8 @@ pub enum UiAct {
     SetNotify(bool),
     /// Which device, and the place in its list of choices.
     Watch(String, i32),
+    /// A number for a sensor to stay below (true) or above, as typed.
+    Limit(String, bool, String),
 }
 
 pub const PAGE_CONNECTION: i32 = 0;
@@ -250,7 +252,8 @@ impl App {
             PAGE_PINS => self.fill_pins(w),
             PAGE_NOTIFICATIONS => {
                 w.set_notify(self.settings.pc.notify);
-                self.fill_watched(w)
+                self.fill_watched(w);
+                self.fill_limits(w)
             }
             _ => {}
         }
@@ -383,6 +386,7 @@ impl App {
                 self.tell_pc();
             }
             UiAct::Watch(id, i) => self.set_watched(&id, i),
+            UiAct::Limit(id, above, text) => self.set_limit(&id, above, &text),
         }
     }
 
@@ -534,6 +538,7 @@ fn wire(w: &SettingsWindow) {
     w.on_watch_filtered(|| q(UiAct::Refill));
     w.on_set_notify(|on| q(UiAct::SetNotify(on)));
     w.on_set_watch(|id, i| q(UiAct::Watch(id.into(), i)));
+    w.on_set_limit(|id, above, text| q(UiAct::Limit(id.into(), above, text.into())));
     w.on_open_log_folder(|| q(UiAct::OpenLogFolder));
     w.window().on_close_requested(|| slint::CloseRequestResponse::HideWindow);
 }

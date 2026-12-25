@@ -5,6 +5,7 @@
 
 use crate::app::cards;
 use crate::app::gdi::{fill, Buffer};
+use crate::app::graph::{self, Graph};
 use crate::app::look;
 use crate::app::paint::G;
 use crate::app::pictures::{Art, SIDE};
@@ -165,6 +166,8 @@ pub struct State {
     pub ran: Option<String>,
     /// Covers of what the media players play.
     pub art: Vec<(String, Arc<Art>)>,
+    /// The last day of the sensor whose page is open.
+    pub graph: Option<Arc<Graph>>,
 }
 
 pub const AMBER: u32 = 0xffd76a;
@@ -231,6 +234,10 @@ pub enum Draw {
     Swatch {
         color: u32,
         chosen: bool,
+    },
+    Graph {
+        graph: Arc<Graph>,
+        color: u32,
     },
     /// Darkens what is behind it.
     Dim,
@@ -485,6 +492,10 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool) -> Plan {
             m.w = width.min(W);
             m.dx = (width - m.w) / 2.0;
             y = m.page(p, &now, id, device);
+            if let Some(graph) = &state.graph {
+                m.put(16.0, y, m.w - 32.0, graph::HEIGHT, Draw::Graph { graph: graph.clone(), color: look::graph(p, id, device) }, None);
+                y += graph::HEIGHT + 8.0;
+            }
             (m.w, m.dx) = (width, 0.0);
             y += 8.0;
         }
@@ -621,6 +632,8 @@ struct Panel {
     h: i32,
     scroll: i32,
     hover: Option<Act>,
+    /// Where the mouse is over a graph.
+    over: Option<i32>,
     pressed: Option<Act>,
     /// Only shown once the keyboard is used.
     focus: Option<Act>,
@@ -809,6 +822,7 @@ impl Panel {
                             g.circle(kx, y as f32 + th as f32 / 2.0, k, c);
                         }
                     }
+                    Draw::Graph { graph, color } => graph::paint(&g, dc, r, s, p, *color, graph, self.over),
                     Draw::Picture(art) => g.image_in(&art.px, SIDE as i32, r.left, r.top, w, h),
                     Draw::Slider { level, low, track, fill } => {
                         let k = 8.0 * s;
@@ -949,6 +963,7 @@ pub fn picture(t: &TileView, now: &Now, pal: &Palette, s: f32) -> (i32, i32, Vec
         ask: None,
         ran: None,
         art: vec![],
+        graph: None,
     };
     let mut p = Panel {
         hwnd: HWND::default(),
@@ -961,6 +976,7 @@ pub fn picture(t: &TileView, now: &Now, pal: &Palette, s: f32) -> (i32, i32, Vec
         h,
         scroll: 0,
         hover: None,
+        over: None,
         pressed: None,
         focus: None,
         hidden_at: 0,
@@ -1024,8 +1040,26 @@ pub fn show(state: State, icon: u32, at: Option<(i32, i32)>) {
     let pal = look::popup(&theme::palette());
     theme_frame(hwnd, &pal);
     let plan = Plan { els: vec![], w: 0, head: 0, body: 0, foot: 0, fixed: None, over: 0, lights: vec![] };
-    let mut p =
-        Panel { hwnd, state, pal, s: 1.0, icon, anchor, plan, h: 0, scroll: 0, hover: None, pressed: None, focus: None, hidden_at: 0, at, moving: None, flip: None, wheel: (0, 0) };
+    let mut p = Panel {
+        hwnd,
+        state,
+        pal,
+        s: 1.0,
+        icon,
+        anchor,
+        plan,
+        h: 0,
+        scroll: 0,
+        hover: None,
+        over: None,
+        pressed: None,
+        focus: None,
+        hidden_at: 0,
+        at,
+        moving: None,
+        flip: None,
+        wheel: (0, 0),
+    };
     let r = p.place();
     PANEL.with(|x| *x.borrow_mut() = Some(p));
     unsafe {
@@ -1163,6 +1197,11 @@ pub fn after_menu() {
     }
 }
 
+/// Test hook: as if the mouse was there, over a graph.
+pub fn point_at(x: i32) {
+    with(|p| p.over = Some(x));
+}
+
 /// Test hook: presses the n-th thing that can be pressed.
 pub fn press(n: usize) {
     let act = PANEL.with(|p| p.borrow().as_ref().and_then(|p| p.plan.els.iter().filter_map(|e| e.act.clone()).nth(n)));
@@ -1217,8 +1256,10 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     return false;
                 }
                 let h = p.hit(x, y).and_then(|e| e.act.clone());
-                let changed = h != p.hover;
-                p.hover = h;
+                let on_graph = p.plan.over == 0 && p.plan.els.iter().any(|e| matches!(e.draw, Draw::Graph { .. }) && inside(&p.spot(e), x, y));
+                let over = on_graph.then_some(x);
+                let changed = h != p.hover || over != p.over;
+                (p.hover, p.over) = (h, over);
                 changed
             });
             if let Some((x, y)) = go {
@@ -1235,7 +1276,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             LRESULT(0)
         }
         0x02A3 /* WM_MOUSELEAVE */ => {
-            with(|p| p.hover = None);
+            with(|p| (p.hover, p.over) = (None, None));
             again();
             LRESULT(0)
         }

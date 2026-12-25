@@ -253,10 +253,16 @@ pub fn reading(d: &Device) -> Option<String> {
     Some(with_unit(text, d.unit.as_deref()))
 }
 
+/// The number a sensor shows. None: it shows something else, or nothing.
+pub fn value(d: &Device) -> Option<f64> {
+    let text = d.text.as_deref().filter(|_| d.kind == "sensor" && d.available)?;
+    text.trim().parse().ok().filter(|v: &f64| v.is_finite())
+}
+
 /// A number as short as it has to be for a tray icon: "70°", "45%", "1.2", "12k". None: it has none.
 pub fn badge(d: &Device) -> Option<String> {
     let v = match d.kind.as_str() {
-        "sensor" => d.text.as_deref()?.trim().parse::<f64>().ok()?,
+        "sensor" => value(&Device { available: true, ..d.clone() })?,
         "climate" => d.current?,
         _ => return None,
     };

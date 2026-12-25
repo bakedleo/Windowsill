@@ -6,6 +6,7 @@ that changes the setup puts it back.
 
 import asyncio
 import base64
+import importlib.util
 import json
 from pathlib import Path
 
@@ -369,6 +370,49 @@ async def test_no_picture_of_anything_else(s, house):
         await house.ws.send_json({"type": "picture", "id": ref})
     assert (await house.command(id=house.device("Heater"), action="turn_off"))["ok"]
     assert not [m for m in house.seen if m["type"] == "picture"]
+
+
+async def test_the_last_day_of_a_sensor(s, pc):
+    for warmth in (13.5, 11, 14):
+        await s.home.call("input_number.set_value", "input_number.cellar_warmth", value=warmth)
+        await s.home.wait_state("sensor.cellar", str(float(warmth)))
+    room = await share(s, "Cellar", [s.pc_sub], more_devices=["sensor.cellar", "lock.front_door"])
+    await pc.read_until(lambda: len(pc.rooms) == 2)
+    cellar = pc.device("Cellar")
+    for _ in range(20):
+        await pc.ws.send_json({"type": "history", "id": cellar})
+        points = (await pc.read("history"))["points"]
+        # (it is written down with a little delay)
+        if points and points[-1][1] == 14:
+            break
+        await asyncio.sleep(0.3)
+    assert [p[1] for p in points if p[1] is not None][-2:] == [11, 14]
+    assert all(0 <= p[0] <= 86400 for p in points)
+    assert [p[0] for p in points] == sorted((p[0] for p in points), reverse=True)
+    # nothing about what is no sensor, or not shared with this PC
+    pc.seen.clear()
+    for ref in (pc.device("Front Door"), "sensor.cellar", "sensor.room_humidity", None, ["x"]):
+        await pc.ws.send_json({"type": "history", "id": ref})
+    await s.home.remove_subentry(s.entry, room["subentry_id"])
+    await pc.read_until(lambda: len(pc.rooms) == 1)
+    await pc.ws.send_json({"type": "history", "id": cellar})
+    assert (await pc.command(id=pc.device("Heater"), action="turn_off"))["ok"]
+    assert not [m for m in pc.seen if m["type"] == "history"]
+
+
+async def test_a_long_day_gets_short():
+    spec = importlib.util.spec_from_file_location("history", REPO / "custom_components/windowsill/history.py")
+    history = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(history)
+    day = [(86400 - i, float(i % 600)) for i in range(86400)]
+    day[40000] = (46400, 5000.0)
+    day[50000] = (36400, None)
+    short = history.thin(day)
+    assert len(short) < 3 * history.PARTS + 4
+    assert short == sorted(short, key=lambda p: -p[0])
+    assert (46400, 5000.0) in short and short[-1] == day[-1]
+    assert history.thin([]) == []
+    assert history.thin([(86400, None), (5, 1.0)]) == [(86400, None), (5, 1.0)]
 
 
 async def test_changes_from_elsewhere_arrive(s, pc):

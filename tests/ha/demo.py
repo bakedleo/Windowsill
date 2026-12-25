@@ -18,7 +18,7 @@ HOUSE = [
     *("fan.ceiling_fan", "climate.thermostat", "climate.hallway", "media_player.hi_fi", "media_player.radio"),
     *("cover.curtain", "lock.front_door", "input_select.mood", "input_number.dimness"),
     *("scene.lake_placid", "script.good_night", "sensor.room_temperature", "sensor.room_humidity"),
-    "binary_sensor.office_window",
+    *("binary_sensor.office_window", "sensor.cellar"),
 ]
 
 

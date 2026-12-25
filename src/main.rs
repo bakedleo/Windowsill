@@ -14,8 +14,10 @@ mod app {
     pub mod cards;
     pub mod designer;
     pub mod gdi;
+    pub mod graph;
     pub mod look;
     pub mod net;
+    pub mod numbers;
     pub mod paint;
     pub mod panel;
     pub mod pc;
@@ -208,6 +210,14 @@ fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::A
                 }
                 // a left click on this icon acts at once
                 "clickacts" => push(Cmd::Ui(app::ui::UiAct::PinClick(number, 1))),
+                // "sensor.x,above,75"
+                "over" => app::panel::point_at(number as i32),
+                "limit" => {
+                    let part: Vec<&str> = arg.split(',').collect();
+                    if let [id, side, text] = part[..] {
+                        state.borrow_mut().set_limit(id, side == "above", text);
+                    }
+                }
                 "offline" => state.borrow_mut().pretend_offline(),
                 // the page of a device on the popup
                 "open" => push(Cmd::Panel(app::panel::Act::Open { device: arg.clone() })),

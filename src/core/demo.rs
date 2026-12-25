@@ -142,6 +142,15 @@ fn dress(d: &mut Device) {
     }
 }
 
+/// A day that ends with `now`: cooler at night, and a small wave on top.
+fn made_up_day(now: f64) -> Vec<(i64, Option<f64>)> {
+    let wave = |ago: i64| {
+        let t = ago as f64 / 86_400.0 * std::f64::consts::TAU;
+        3.0 * (t.cos() - 1.0) + 0.9 * (t * 7.0).sin() + 0.5 * (t * 17.0).sin()
+    };
+    (0..=144).rev().map(|i| i * 600).map(|ago| (ago, Some(((now + wave(ago)) * 10.0).round() / 10.0))).collect()
+}
+
 fn read(name: &str, data: &Value) -> Option<Action> {
     let whole = |k: &str| data[k].as_u64().map(|v| v.min(100) as u8);
     Some(match name {
@@ -215,6 +224,9 @@ impl Demo {
     /// What Home Assistant would send back for a message of the app.
     pub fn answer(&mut self, text: &str) -> Vec<FromHome> {
         let m: Value = serde_json::from_str(text).unwrap_or_default();
+        if let (Some("history"), Some(id)) = (m["type"].as_str(), m["id"].as_str()) {
+            return self.devices.get(id).and_then(crate::core::home::value).map(|v| FromHome::History { id: id.into(), points: Some(made_up_day(v)) }).into_iter().collect();
+        }
         if m["type"] != "command" {
             return vec![];
         }
@@ -304,6 +316,9 @@ mod tests {
         // a scene has no state
         assert_eq!(home.answer(&command(7, "scene.movie", &Action::Press("run"))).len(), 1);
         assert!(home.answer("{}").is_empty());
+        let day = home.answer(&crate::core::protocol::history("sensor.kitchen_temperature"));
+        assert!(matches!(&day[..], [FromHome::History { points: Some(p), .. }] if p.len() == 145 && p[144] == (0, Some(71.4))));
+        assert!(home.answer(&crate::core::protocol::history("light.floor_lamp")).is_empty());
     }
 
     #[test]

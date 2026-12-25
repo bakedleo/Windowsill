@@ -1,7 +1,7 @@
 {
   "domain": "windowsill",
   "name": "Windowsill",
-  "after_dependencies": ["camera", "image"],
+  "after_dependencies": ["camera", "image", "recorder"],
   "codeowners": [],
   "config_flow": true,
   "dependencies": ["http"],
@@ -11,5 +11,5 @@
   "issue_tracker": "https://git.szehner.com/claude/windowsill/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.7.0"
+  "version": "0.8.0"
 }

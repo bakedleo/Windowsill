@@ -8,7 +8,26 @@ export struct PinRow { id: int, name: string, sub: string, icon: image, acts: st
 export struct PinChoice { header: bool, id: string, name: string, kind: string, icon: image, room: bool, pinned: bool }
 // a room, or a device whose changes can be reported
 export struct WatchRow { header: bool, id: string, name: string, kind: string, icon: image, choices: [string], index: int }
+export struct LimitRow { id: string, name: string, about: string, icon: image, below: string, above: string, note: string }
 export struct SwitchRow { icon: string, title: string, text: string, on: bool }
+
+// A number to type, with what it is for above it. Saved with Enter, or when something else is clicked.
+component NumberField inherits VerticalLayout {
+    in property <string> title;
+    in property <string> value;
+    in property <string> whose;
+    callback typed(string);
+    spacing: 3px;
+    horizontal-stretch: 1;
+    Text { text: root.title; color: Look.text-dim; font-size: 11px; }
+    LineEdit {
+        text: root.value;
+        min-width: 50px;
+        accessible-label: root.title + " " + root.whose;
+        accepted => { root.typed(self.text); }
+        changed has-focus => { if (!self.has-focus) { root.typed(self.text); } }
+    }
+}
 
 component NavItem inherits Rectangle {
     in property <string> text;
@@ -201,6 +220,8 @@ export component SettingsWindow inherits Window {
     in property <string> watch-nothing;
     callback watch-filtered();
     callback set-watch(string, int);
+    in property <[LimitRow]> limit-rows;
+    callback set-limit(string, bool, string);
     in-out property <bool> notify;
     callback set-notify(bool);
 
@@ -448,6 +469,28 @@ export component SettingsWindow inherits Window {
                         description: "Shows what your automations send to this PC. The last 30 stay in the popup, under the bell";
                         control-width: 120px;
                         Switch { checked <=> root.notify; accessible-label: "Notifications from Home Assistant"; toggled => { root.set-notify(self.checked); } }
+                    }
+                    if root.limit-rows.length > 0: VerticalLayout {
+                        spacing: 6px;
+                        padding-top: 10px;
+                        SectionTitle { text: "When a number gets too low or too high"; }
+                        Hint { text: "Type the lowest and the highest number that is fine, or only one of them. You are told once when a sensor passes it, while this PC is connected."; }
+                        Rectangle { height: 4px; }
+                        for r in root.limit-rows: VerticalLayout {
+                            spacing: 4px;
+                            SettingCard {
+                                picture: r.icon;
+                                title: r.name;
+                                description: r.about;
+                                control-width: 220px; fill: true;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    NumberField { title: "Tell me below"; whose: r.name; value: r.below; typed(t) => { root.set-limit(r.id, false, t); } }
+                                    NumberField { title: "Tell me above"; whose: r.name; value: r.above; typed(t) => { root.set-limit(r.id, true, t); } }
+                                }
+                            }
+                            if r.note != "": Text { text: "  " + r.note; color: Look.bad; font-size: 12px; wrap: word-wrap; }
+                        }
                     }
                     Rectangle { height: 10px; }
                     SectionTitle { text: "When a device changes"; }

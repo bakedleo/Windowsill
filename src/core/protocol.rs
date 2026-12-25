@@ -48,6 +48,12 @@ pub enum FromHome {
         /// Base64.
         data: String,
     },
+    /// The last day of a sensor, as asked for.
+    History {
+        id: String,
+        /// Seconds ago, and the number; the oldest first. None: Home Assistant keeps no history.
+        points: Option<Vec<(i64, Option<f64>)>>,
+    },
     /// Something for this PC to do.
     PcCommand {
         seq: i64,
@@ -199,6 +205,11 @@ pub fn picture(id: &str) -> String {
     json!({"type": "picture", "id": id}).to_string()
 }
 
+/// Asks for the last day of a sensor.
+pub fn history(id: &str) -> String {
+    json!({"type": "history", "id": id}).to_string()
+}
+
 pub fn read(text: &str) -> Option<FromHome> {
     // a message of a known type with odd contents is no better than an unknown one
     match serde_json::from_str::<FromHome>(text) {
@@ -226,6 +237,9 @@ mod tests {
         let Some(FromHome::Rooms { rooms, devices }) = m else { panic!("{m:?}") };
         assert_eq!((rooms[0].name.as_str(), devices["a"].brightness, devices["a"].on), ("Office", Some(40), Some(true)));
         assert_eq!(read(r#"{"type":"bye","reason":"removed"}"#), Some(FromHome::Bye { reason: "removed".into() }));
+        let day = read(r#"{"type":"history","id":"a","points":[[86400,20.5],[60,null],[5,21]]}"#);
+        assert_eq!(day, Some(FromHome::History { id: "a".into(), points: Some(vec![(86400, Some(20.5)), (60, None), (5, Some(21.0))]) }));
+        assert_eq!(read(r#"{"type":"history","id":"a","points":null}"#), Some(FromHome::History { id: "a".into(), points: None }));
         assert_eq!(read(r#"{"type":"weather","x":1}"#), Some(FromHome::Unknown));
         assert_eq!(read(r#"{"type":"state","id":5}"#), Some(FromHome::Unknown));
         assert_eq!(read("nonsense"), None);

@@ -124,7 +124,7 @@ fn model<T: Clone + 'static>(all: Vec<T>) -> ModelRc<T> {
 }
 
 /// Puts `new` into a list, changing only the lines that are different: what the mouse holds stays.
-fn renew<T: Clone + PartialEq + 'static>(old: ModelRc<T>, new: Vec<T>, set: impl FnOnce(ModelRc<T>)) {
+pub(super) fn renew<T: Clone + PartialEq + 'static>(old: ModelRc<T>, new: Vec<T>, set: impl FnOnce(ModelRc<T>)) {
     if old.row_count() != new.len() {
         return set(model(new));
     }
@@ -372,7 +372,7 @@ impl App {
         });
     }
 
-    fn icon_image(&self, name: &str) -> Image {
+    pub(super) fn icon_image(&self, name: &str) -> Image {
         self.design.icons.borrow_mut().entry(name.to_string()).or_insert_with(|| image(&glyph::argb(name, 56, 1.0, 0xffffff), 56)).clone()
     }
 
@@ -402,7 +402,7 @@ impl App {
     }
 
     /// Devices by room, this PC first.
-    fn by_room(&self) -> Vec<(String, Vec<(String, Device)>)> {
+    pub(super) fn by_room(&self) -> Vec<(String, Vec<(String, Device)>)> {
         let mut seen = std::collections::HashSet::new();
         let mut out = vec![("This PC".to_string(), OWN.iter().filter_map(|id| Some((id.to_string(), self.device(id)?))).collect())];
         for r in &self.home.rooms {

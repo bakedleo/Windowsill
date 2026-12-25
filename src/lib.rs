@@ -5,8 +5,10 @@ pub mod core {
     pub mod appearance;
     pub mod demo;
     pub mod glyph;
+    pub mod graph;
     pub mod home;
     pub mod icon;
+    pub mod limit;
     pub mod notice;
     pub mod pc;
     pub mod place;

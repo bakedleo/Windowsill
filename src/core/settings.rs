@@ -1,6 +1,7 @@
 //! What the app remembers. The key is stored encrypted for the Windows user (src/app/sys.rs).
 
 use crate::core::appearance::Appearance;
+use crate::core::limit::Limit;
 use crate::core::pc::Shared;
 use crate::core::tiles::{Layout, Tile};
 use crate::core::watch::When;
@@ -22,6 +23,8 @@ pub struct Settings {
     pub shortcut: String,
     /// Devices whose changes are reported by a Windows notification.
     pub watched: BTreeMap<String, When>,
+    /// Sensors that are reported when their number gets too low or too high.
+    pub limits: BTreeMap<String, Limit>,
     /// Where the popup was dragged to, while it stays open there.
     pub popup_at: Option<(i32, i32)>,
     /// Never given out twice: Windows remembers by it where the user put an icon.
