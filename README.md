@@ -61,7 +61,11 @@ down or put it to sleep, turn the monitors on and off, and set the volume. Befor
 hibernation or sign-out the PC counts down a minute, and whoever sits there can cancel. Each of these can be
 turned off under *Settings > This PC*; hibernating, restarting and signing out are off to begin with.
 
-Automations can send notifications to a PC: see [below](#notifications).
+Automations can send notifications to a PC, and have it say something: see [below](#notifications). While a game or a
+movie is full-screen they wait, and come when it is over.
+
+*Settings > This PC > Copy my setup* saves the popup, pins, buttons and the rest to a file, as a backup or for another PC
+of the same home. The connection is not in it, nor what Home Assistant may see and do on the PC.
 
 ## Set up
 
@@ -121,6 +125,21 @@ test and press **Allow**. Windows keeps the choice in *Settings > System > Notif
 
 **Windowsill: Clear notification** takes the one with a `tag` away again. For plain text, `notify.send_message` works too.
 
+**Windowsill: Announce** has the PC say something, after a short sound, with the voice that is set in Windows:
+
+```yaml
+action: windowsill.announce
+target:
+  entity_id: notify.study_notifications
+data:
+  message: Someone is at the front door.
+```
+
+With `aloud: true` a notification is shown and read out as well.
+
+While something is full-screen on the PC, such as a game or a movie, notifications wait and are shown afterwards, and
+so are announcements, as text. Those with `critical: true` come at once. *Settings > Notifications* turns this off.
+
 A PC that is off or not connected does not get a notification later. The last 30 are in the popup, under the bell.
 *Settings > Notifications* in the app turns all of it off.
 
@@ -138,6 +157,13 @@ Windowsill can also wait for the words "Okay Nabu". This is off until you turn i
 The PC listens for the two words itself, and keeps and sends nothing until it has heard them; what you say after them
 goes to Home Assistant. Windows shows that the microphone is in use for as long as it listens. The microphone
 button at the top of the popup mutes it, and it pauses while the PC is locked or not connected.
+
+### Timers
+
+"Set a timer for 10 minutes" counts down on the PC that was asked, by voice or by text. "Set a pizza timer for 12
+minutes", "how long is left on the pizza timer" and "cancel the pizza timer" work too. The popup shows what is left, with buttons
+to pause and cancel. When the time is up the PC rings until you press *Stop* or *1 more minute*, also if Home Assistant
+cannot be reached by then.
 
 ## What a PC can and cannot do
 

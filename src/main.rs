@@ -26,12 +26,14 @@ mod app {
     pub mod panel;
     pub mod pc;
     pub mod pictures;
+    pub mod setup;
     pub mod shortcuts;
     pub mod state;
     pub mod sys;
     pub mod text;
     pub mod theme;
     pub mod tiles;
+    pub mod timing;
     pub mod tls;
     pub mod toast;
     pub mod tray;
@@ -231,6 +233,7 @@ fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::A
                         state.borrow_mut().set_limit(id, side == "above", text);
                     }
                 }
+                "setup" => push(Cmd::SetupFile { save: arg.starts_with('+'), file: arg.trim_start_matches('+').into() }),
                 "offline" => state.borrow_mut().pretend_offline(),
                 // the page of a device on the popup
                 "open" => push(Cmd::Panel(app::panel::Act::Open { device: arg.clone() })),

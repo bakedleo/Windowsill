@@ -69,6 +69,7 @@ class Connection:
         await load_icons(self._hass)
         self._share()
         self._hub.connected(self)
+        self.timers([])
         LOGGER.debug("%s connected", self._name)
         reader = self._hass.async_create_background_task(self._read(), f"windowsill read {self._name}")
         try:
@@ -131,6 +132,12 @@ class Connection:
         text = message.get("message")
         refused = text[:200] if isinstance(text, str) and text else "The PC did not do it"
         answer.set_result(None if message.get("ok") is True else refused)
+
+    @callback
+    def timers(self, done: list[str]) -> None:
+        """Tell the PC about its timers. `done`: those that just ended."""
+        if self._closing is None:
+            self._say(self._hub.timers.message(self.pc, done))
 
     @callback
     def refresh(self) -> None:
@@ -264,6 +271,8 @@ class Connection:
                 self._notification_answer(message)
             elif message.get("type") == "assist":
                 self._assist(message)
+            elif message.get("type") == "timer" and len(self._commands) < MAX_RUNNING_COMMANDS:
+                self._run(self._hub.timers.do(self.pc, message))
 
     @callback
     def _assist(self, message: dict[str, Any]) -> None:

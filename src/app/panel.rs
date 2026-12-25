@@ -33,6 +33,8 @@ use windowsill::core::protocol::{Action, Device};
 #[derive(Debug, Clone, PartialEq)]
 pub enum Act {
     PinRoom(String),
+    /// A button beside a running timer.
+    Timer(String, windowsill::core::timers::Do),
     PinDevice(String),
     /// The page of a device.
     Open {
@@ -200,6 +202,7 @@ pub struct State {
     pub art: Vec<(String, Arc<Art>)>,
     /// The last day of the sensor whose page is open.
     pub graph: Option<Arc<Graph>>,
+    pub timers: Vec<windowsill::core::timers::Row>,
 }
 
 pub const AMBER: u32 = 0xffd76a;
@@ -347,17 +350,19 @@ pub struct Maker {
     /// Width of what is laid out, and how far it is moved to the right.
     pub w: f32,
     pub dx: f32,
+    /// And down.
+    dy: f32,
 }
 
 impl Maker {
     fn new(s: f32, zone: Zone, w: f32) -> Maker {
-        Maker { els: vec![], s, zone, tile: None, at: (60.0, w - 84.0), w, dx: 0.0 }
+        Maker { els: vec![], s, zone, tile: None, at: (60.0, w - 84.0), w, dx: 0.0, dy: 0.0 }
     }
     pub fn px(&self, v: f32) -> i32 {
         (v * self.s).round() as i32
     }
     pub fn put(&mut self, x: f32, y: f32, w: f32, h: f32, draw: Draw, act: Option<Act>) {
-        let r = RECT { left: self.px(x + self.dx), top: self.px(y), right: self.px(x + self.dx + w), bottom: self.px(y + h) };
+        let r = RECT { left: self.px(x + self.dx), top: self.px(y + self.dy), right: self.px(x + self.dx + w), bottom: self.px(y + self.dy + h) };
         self.els.push(El { zone: self.zone, r, draw, act, tile: self.tile });
     }
     pub fn text(&mut self, x: f32, y: f32, w: f32, h: f32, text: &str, size: f32, weight: u16, color: u32) {
@@ -378,6 +383,33 @@ impl Maker {
     pub fn icon(&mut self, x: f32, y: f32, w: f32, h: f32, name: &str, size: f32, color: u32) {
         let size = self.px(size);
         self.put(x, y, w, h, Draw::Icon { name: name.into(), color, size }, None);
+    }
+}
+
+/// The most timers that are shown; the others wait their turn.
+const TIMERS: usize = 3;
+
+impl Maker {
+    /// The running timers, one below the other. Returns the height.
+    fn timers(&mut self, p: &Palette, rows: &[windowsill::core::timers::Row]) -> f32 {
+        use windowsill::core::timers::Do;
+        let w = self.w - 28.0;
+        let mut y = 6.0;
+        for r in rows.iter().take(TIMERS) {
+            self.put(14.0, y, w, 42.0, Draw::Box { color: p.card, border: Some(p.line), radius: 14.0, hot: None }, None);
+            let color = if r.paused { p.text_dim } else { p.accent };
+            self.icon(24.0, y, 24.0, 42.0, if r.paused { "timer-pause-outline" } else { "timer-outline" }, 20.0, color);
+            let name = if rows.len() > TIMERS && r.id == rows[TIMERS - 1].id { format!("{} (+{} more)", r.name, rows.len() - TIMERS) } else { r.name.clone() };
+            self.text(56.0, y, w - 200.0, 42.0, &name, 13.0, 400, p.text);
+            let f = font(16.0, 600, self.s);
+            self.put(w - 148.0, y, 76.0, 42.0, Draw::Text { text: r.left.clone(), font: f, color: if r.paused { p.text_dim } else { p.text }, align: Align::Center }, None);
+            for (x, icon, what) in [(w - 66.0, if r.paused { "play" } else { "pause" }, if r.paused { Do::Resume } else { Do::Pause }), (w - 28.0, "close", Do::Cancel)] {
+                self.put(x, y + 4.0, 36.0, 34.0, Draw::Box { color: p.card, border: None, radius: 8.0, hot: Some(p.card_hover) }, Some(Act::Timer(r.id.clone(), what)));
+                self.icon(x, y + 4.0, 36.0, 34.0, icon, 18.0, p.text);
+            }
+            y += 48.0;
+        }
+        y
     }
 }
 
@@ -725,6 +757,9 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
 
     m.zone = Zone::Foot;
     let mut foot = 0.0;
+    // (the popup gets that much higher: what is on it stays as it is)
+    let strip = if (popup || matches!(state.view, View::Empty { .. })) && !state.timers.is_empty() { m.timers(p, &state.timers) } else { 0.0 };
+    m.dy = strip;
     if let Some(n) = &state.note {
         m.icon(16.0, 5.0, 18.0, 22.0, "alert-circle-outline", 17.0, p.err);
         m.text(40.0, 5.0, width - 56.0, 22.0, n, 12.0, 400, p.err);
@@ -773,6 +808,8 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
         }
         foot += 48.0;
     }
+    foot += strip;
+    m.dy = 0.0;
     let mut over = 0.0;
     if let Some(q) = &state.ask {
         m.zone = Zone::Over;
@@ -793,7 +830,7 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
         m.button(p, 26.0, 112.0, bw, 46.0, "Cancel", cards::Face::Usual, 12.0, Act::NotNow);
         m.button(p, 36.0 + bw, 112.0, bw, 46.0, &q.yes, cards::Face::Chosen, 12.0, Act::Yes);
     }
-    let fixed = popup.then(|| m.px(height));
+    let fixed = popup.then(|| m.px(height + strip));
     let (w, head, body, foot, over) = (m.px(width), m.px(head), m.px(body), m.px(foot), m.px(over));
     let lights = match &state.view {
         View::Grid { tiles, .. } => crate::app::tiles::lights(p, state.online, tiles, head as f32 / s),
@@ -1162,6 +1199,7 @@ pub fn picture(t: &TileView, now: &Now, pal: &Palette, s: f32) -> (i32, i32, Vec
         ran: None,
         art: vec![],
         graph: None,
+        timers: vec![],
     };
     let mut p = Panel {
         hwnd: HWND::default(),

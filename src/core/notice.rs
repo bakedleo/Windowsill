@@ -36,6 +36,10 @@ pub struct Notice {
     pub room: Option<String>,
     pub sound: String,
     pub critical: bool,
+    /// Read out, and with `only_aloud` not shown at all (after a chime, unless that is false).
+    pub aloud: bool,
+    pub only_aloud: bool,
+    pub chime: bool,
     /// Base64.
     pub picture: Option<String>,
 }
@@ -102,6 +106,16 @@ pub fn plain_xml(title: &str, text: &str, launch: &str) -> String {
     )
 }
 
+/// A timer that is over: rings until somebody reacts.
+pub fn timer_xml(title: &str, text: &str, name: &str) -> String {
+    format!(
+        "<toast launch=\"stop:\" scenario=\"alarm\"><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual><actions><action content=\"Stop\" arguments=\"stop:\" activationType=\"background\"/><action content=\"1 more minute\" arguments=\"{}\" activationType=\"background\"/></actions><audio src=\"ms-winsoundevent:Notification.Looping.Alarm2\" loop=\"true\"/></toast>",
+        clean(title, LONG_LINE),
+        clean(text, LONG_TEXT),
+        clean(&format!("again:{name}"), 200)
+    )
+}
+
 /// Windows allows 64 characters at most, and compares them without regard to case.
 pub fn name_of_tag(tag: &str) -> String {
     hex::encode(&Sha256::digest(tag.as_bytes())[..16])
@@ -151,8 +165,14 @@ pub enum Used {
     Reply(String),
     /// A click on the news about a device.
     Device(String),
+    /// "1 more minute" for the timer with this name.
+    Again(String),
+    /// A click on the summary of those that waited.
+    Notices,
     /// A click on one about an update.
     Updates,
+    /// It only had to go away.
+    Stop,
     /// Just a click.
     Nothing,
 }
@@ -169,6 +189,9 @@ impl Used {
             },
             "device" => Used::Device(rest.into()),
             "updates" => Used::Updates,
+            "again" => Used::Again(rest.into()),
+            "notices" => Used::Notices,
+            "stop" => Used::Stop,
             _ => Used::Nothing,
         }
     }
@@ -330,6 +353,9 @@ mod tests {
         assert_eq!(Used::read("device:lock.x:y"), Used::Device("lock.x:y".into()));
         assert_eq!(Used::read("press:a1"), Used::Nothing);
         assert_eq!(Used::read(""), Used::Nothing);
+        assert_eq!(Used::read("again:my: tea"), Used::Again("my: tea".into()));
+        assert_eq!(Used::read("stop:"), Used::Stop);
+        assert!(timer_xml("T", "x", "a\"&b").contains("arguments=\"again:a&quot;&amp;b\""));
         let a: Value = serde_json::from_str(&answer(3, "a1", "reply", Some("On my way"))).unwrap();
         assert_eq!(a, json!({"type": "notification_answer", "seq": 3, "id": "a1", "action": "reply", "reply": "On my way"}));
     }

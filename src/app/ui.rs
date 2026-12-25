@@ -43,6 +43,12 @@ pub enum UiAct {
     Design(crate::app::designer::Do),
     /// Whether Home Assistant may send notifications.
     SetNotify(bool),
+    SetSpeak(bool),
+    SetQuiet(bool),
+    /// The setup, to a file, from one, or as it was before.
+    SaveSetup,
+    LoadSetup,
+    UndoSetup,
     /// Which device, and the place in its list of choices.
     Watch(String, i32),
     /// A number for a sensor to stay below (true) or above, as typed.
@@ -142,6 +148,8 @@ impl App {
         w.set_autostart(sys::autostart_enabled());
         self.fill_appearance();
         self.fill_pc();
+        w.set_setup_note(s(""));
+        w.set_setup_undo(false);
         w.set_update_mode(self.settings.updates.mode);
         w.set_update_channel(self.settings.updates.pre_releases as i32);
         w.set_version(s(windowsill::VERSION));
@@ -213,7 +221,7 @@ impl App {
         }
     }
 
-    fn fill_appearance(&self) {
+    pub(super) fn fill_appearance(&self) {
         let Some(w) = &self.settings_win else { return };
         let a = &self.settings.appearance;
         w.set_theme_index(match a.theme {
@@ -258,6 +266,8 @@ impl App {
             PAGE_ASSISTANT => self.fill_assistant(w),
             PAGE_NOTIFICATIONS => {
                 w.set_notify(self.settings.pc.notify);
+                w.set_speak(self.settings.pc.speak);
+                w.set_quiet(self.settings.quiet.full_screen);
                 self.fill_watched(w);
                 self.fill_limits(w)
             }
@@ -391,6 +401,18 @@ impl App {
                 self.save();
                 self.tell_pc();
             }
+            UiAct::SetSpeak(on) => {
+                self.settings.pc.speak = on;
+                self.save();
+                self.tell_pc();
+            }
+            UiAct::SetQuiet(on) => {
+                self.settings.quiet.full_screen = on;
+                self.save();
+            }
+            UiAct::SaveSetup => self.save_setup(&w),
+            UiAct::LoadSetup => self.load_setup(&w),
+            UiAct::UndoSetup => self.undo_setup(&w),
             UiAct::Watch(id, i) => self.set_watched(&id, i),
             UiAct::Limit(id, above, text) => self.set_limit(&id, above, &text),
             UiAct::Button(e) => self.on_edit(&w, e),
@@ -523,7 +545,7 @@ fn style_window(w: &slint::Window, p: &theme::Palette) -> bool {
 }
 
 /// The native window, once there is one.
-fn hwnd_of(w: &slint::Window) -> Option<HWND> {
+pub(super) fn hwnd_of(w: &slint::Window) -> Option<HWND> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let handle = w.window_handle();
     let h = handle.window_handle().ok()?;
@@ -548,6 +570,11 @@ fn wire(w: &SettingsWindow) {
     w.on_page_changed(|| q(UiAct::Refill));
     w.on_watch_filtered(|| q(UiAct::Refill));
     w.on_set_notify(|on| q(UiAct::SetNotify(on)));
+    w.on_set_speak(|on| q(UiAct::SetSpeak(on)));
+    w.on_set_quiet(|on| q(UiAct::SetQuiet(on)));
+    w.on_setup_save(|| q(UiAct::SaveSetup));
+    w.on_setup_load(|| q(UiAct::LoadSetup));
+    w.on_setup_back(|| q(UiAct::UndoSetup));
     w.on_set_watch(|id, i| q(UiAct::Watch(id.into(), i)));
     w.on_set_limit(|id, above, text| q(UiAct::Limit(id.into(), above, text.into())));
     w.on_a_set_aloud(|on| q(UiAct::Assistant(Set::Aloud(on))));

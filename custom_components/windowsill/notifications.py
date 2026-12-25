@@ -19,6 +19,7 @@ from .sharing import rooms_for
 
 SEND = "send_notification"
 CLEAR = "clear_notification"
+ANNOUNCE = "announce"
 # Fired when a button is pressed on a PC, or a reply is sent
 EVENT_ACTION = "windowsill_notification_action"
 REPLY = "reply"
@@ -72,10 +73,16 @@ SEND_SCHEMA = probatio.All(
             probatio.Optional("tag"): _TAG,
             probatio.Optional("sound", default="default"): probatio.In(SOUNDS),
             probatio.Optional("critical", default=False): cv.boolean,
+            probatio.Optional("aloud", default=False): cv.boolean,
         }
     ),
     _few_enough,
 )
+ANNOUNCE_SCHEMA = {
+    probatio.Required("message"): cv.string,
+    probatio.Optional("chime", default=True): cv.boolean,
+    probatio.Optional("critical", default=False): cv.boolean,
+}
 CLEAR_SCHEMA = {probatio.Required("tag"): _TAG}
 
 
@@ -104,7 +111,11 @@ def register(hass: HomeAssistant) -> None:
     async def clear(entity: Any, call: Any) -> None:
         await entity.async_clear(call)
 
-    for name, schema, func in ((SEND, SEND_SCHEMA, send), (CLEAR, CLEAR_SCHEMA, clear)):
+    async def announce(entity: Any, call: Any) -> None:
+        await entity.async_announce(call)
+
+    actions = ((SEND, SEND_SCHEMA, send), (CLEAR, CLEAR_SCHEMA, clear), (ANNOUNCE, ANNOUNCE_SCHEMA, announce))
+    for name, schema, func in actions:
         async_register_platform_entity_service(
             hass, DOMAIN, name, entity_domain=Platform.NOTIFY, schema=schema, func=func
         )
@@ -122,6 +133,8 @@ async def build(
         "sound": wanted.get("sound", "default"),
         "critical": wanted.get("critical", False),
     }
+    if wanted.get("aloud"):
+        data["aloud"] = True
     data |= {key: wanted[key] for key in ("title", REPLY, "url", "tag") if wanted.get(key) is not None}
     if name := wanted.get("room"):
         rooms = rooms_for(hass, hub.entry, pc)

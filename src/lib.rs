@@ -17,8 +17,10 @@ pub mod core {
     pub mod protocol;
     pub mod risk;
     pub mod settings;
+    pub mod setup;
     pub mod shortcut;
     pub mod tiles;
+    pub mod timers;
     pub mod update;
     pub mod wake;
     pub mod watch;

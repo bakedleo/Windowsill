@@ -11,6 +11,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from .const import CONF_ASSISTANT, CONF_KEY_HASH, CONF_PC_ID, DOMAIN, SUBENTRY_PC
 from .notifications import EVENT_ACTION, MAX_REPLY, Sent
 from .pairing import Pairing, PairingCode, PairResult, hash_key, key_matches, new_key
+from .timers import Timers
 
 if TYPE_CHECKING:
     from .connection import Connection
@@ -31,6 +32,7 @@ class Hub:
         self.entry = entry
         self.version = version
         self.pairing = Pairing(hass)
+        self.timers = Timers(hass, self)
         self.connections: dict[str, Connection] = {}
         self._listeners: list[Callable[[], None]] = []
         self._sent: dict[str, dict[str, Sent]] = {}
@@ -38,6 +40,7 @@ class Hub:
     @callback
     def start(self) -> None:
         """Follow changes of the setup and of the entities."""
+        self.timers.sync()
         self.entry.async_on_unload(self.entry.add_update_listener(self._entry_changed))
         self.entry.async_on_unload(
             self.hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, self._registry_changed)
@@ -47,6 +50,7 @@ class Hub:
     def stop(self) -> None:
         """Let go of every PC."""
         self.pairing.stop()
+        self.timers.stop()
         for connection in list(self.connections.values()):
             connection.close("stopping")
 
@@ -111,6 +115,7 @@ class Hub:
             old.close("replaced")
         self.connections[connection.pc] = connection
         self._tell()
+        self.timers.sync()
 
     @callback
     def disconnected(self, connection: Connection) -> None:
@@ -173,12 +178,14 @@ class Hub:
             listener()
 
     async def _entry_changed(self, _hass: HomeAssistant, _entry: ConfigEntry) -> None:
+        self.timers.sync()
         for pc, connection in list(self.connections.items()):
             if pc not in self.entry.subentries:
                 connection.close("removed")
                 self._sent.pop(pc, None)
             else:
                 connection.refresh()
+                connection.timers([])
         registry = dr.async_get(self.hass)
         for pc in self.pcs():
             device = registry.async_get_device_by_identifier(

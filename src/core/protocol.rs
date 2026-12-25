@@ -1,6 +1,7 @@
 //! What the app and the integration say to each other (custom_components/windowsill/connection.py).
 
 use crate::core::chat::News;
+use crate::core::timers::Told;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -68,6 +69,13 @@ pub enum FromHome {
         voice: bool,
     },
     AssistEvent(News),
+    /// All timers of this PC. `run` changes when Home Assistant starts anew; `done`: those that just ended.
+    Timers {
+        run: String,
+        timers: Vec<Told>,
+        #[serde(default)]
+        done: Vec<String>,
+    },
     /// From a newer integration.
     #[serde(other)]
     Unknown,

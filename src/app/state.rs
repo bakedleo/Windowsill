@@ -10,6 +10,7 @@ use crate::app::numbers::Known;
 use crate::app::panel::{self, Act, Light, NoticeRow, Question, RoomRow, State, View};
 use crate::app::pictures::Art;
 use crate::app::tiles::{self, TileView};
+use crate::app::timing::Timing;
 use crate::app::tray::{self, Look, MenuItem, Spec};
 use crate::app::ui::{PAGE_CONNECTION, PAGE_POPUP, PAGE_UPDATES};
 use crate::app::ui_queue::{push, Cmd};
@@ -157,6 +158,9 @@ pub struct App {
     sent: HashSet<u64>,
     /// What Home Assistant was told of this PC over this connection.
     told: String,
+    pub(super) timing: Timing,
+    /// The settings before a setup file was loaded.
+    pub(super) previous: Option<Box<Settings>>,
     countdown: Option<(PcAction, u64)>,
     pub countdown_win: Option<CountdownWindow>,
 }
@@ -213,6 +217,8 @@ impl App {
             unsent: vec![],
             sent: HashSet::new(),
             told: String::new(),
+            timing: Timing::default(),
+            previous: None,
             countdown: None,
             countdown_win: None,
         };
@@ -282,17 +288,29 @@ impl App {
         if action == "clear_notification" {
             let tag = data.get("tag").and_then(|t| t.as_str()).unwrap_or_default();
             self.history.remove(tag);
+            self.never_mind(Some(tag));
             toast::clear(tag.into(), seq);
         } else {
             let Some(n) = Notice::read(data) else {
                 return self.answer(seq, Some("This version of Windowsill does not understand it"));
             };
             log::info!("a notification from Home Assistant");
+            if n.aloud && self.settings.pc.speak && (n.critical || !self.in_the_way()) {
+                let text = [n.title.as_deref().unwrap_or(""), &n.message].iter().map(|t| t.trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(". ");
+                self.announce(text, n.chime);
+                if n.only_aloud {
+                    return self.answer(seq, None);
+                }
+            }
             self.history.add(&n, chrono::Utc::now().timestamp());
             if panel::is_open() && self.screen == Screen::Notices {
                 self.history.see();
             }
-            toast::show(n, seq);
+            if self.hold_back(&n) {
+                self.answer(seq, None);
+            } else {
+                toast::show(n, Some(seq));
+            }
         }
         self.save_history();
     }
@@ -321,6 +339,9 @@ impl App {
                     self.refresh();
                 }
             }
+            Used::Again(name) => self.once_more(&name),
+            Used::Notices => self.show_notices(),
+            Used::Stop => {}
             Used::Updates => self.open_settings(Some(PAGE_UPDATES)),
             Used::Nothing => self.open_settings(None),
         }
@@ -344,7 +365,7 @@ impl App {
         self.refresh();
     }
 
-    fn see_notices(&mut self) {
+    pub(super) fn see_notices(&mut self) {
         if self.history.unseen() {
             self.history.see();
             self.save_history();
@@ -455,6 +476,8 @@ impl App {
         self.sent.clear();
         self.history.clear();
         self.save_history();
+        self.never_mind(None);
+        self.forget_timers();
         toast::clear_all();
         self.design = Designer::default();
         self.seen.clear();
@@ -561,6 +584,7 @@ impl App {
             }
             NetMsg::Message(FromHome::Assist { on, voice }) => self.offered(on, voice),
             NetMsg::Message(FromHome::AssistEvent(n)) => self.assistant_news(n),
+            NetMsg::Message(FromHome::Timers { run, timers, done }) => self.timers_came(&run, timers, &done),
             NetMsg::Message(FromHome::History { id, points }) => self.day_came(id, points),
             NetMsg::Message(FromHome::PcCommand { seq, action, data }) => self.asked(seq, &action, &data),
             NetMsg::Message(_) => {}
@@ -606,7 +630,7 @@ impl App {
             return;
         }
         log::info!("a watched device has changed");
-        toast::plain(&self.name_with_room(id, device), &text, &format!("device:{id}"));
+        self.report(&self.name_with_room(id, device), &text, &format!("device:{id}"));
     }
 
     /// For a notification.
@@ -730,6 +754,7 @@ impl App {
             ran: self.ran.as_ref().map(|r| r.0.clone()),
             art,
             graph: self.graph(),
+            timers: self.timer_rows(),
         }
     }
 
@@ -845,7 +870,7 @@ impl App {
         // (this PC is looked at for Home Assistant, and for its volume on the popup)
         let volume = "pc:volume";
         let own = self.settings.is_device_pinned(volume) || self.settings.popup.tile(volume).is_some() && (panel::is_open() || self.settings_open());
-        pc::watch(self.is_online() || own);
+        pc::watch(self.is_online() || own || self.holds_back());
         self.set_ears();
         let (light, status) = self.status();
         let dot = match light {
@@ -1165,6 +1190,7 @@ impl App {
             Act::ClearNotices => {
                 self.history.clear();
                 self.save_history();
+                self.never_mind(None);
                 toast::clear_all();
                 self.screen = Screen::Grid;
             }
@@ -1193,6 +1219,7 @@ impl App {
                     self.save();
                 }
             }
+            Act::Timer(id, what) => self.timer_pressed(&id, what),
             Act::PinRoom(id) => self.pin(&id, !self.settings.is_pinned(&id)),
             Act::PinDevice(id) => self.pin_device(&id, !self.settings.is_device_pinned(&id)),
             Act::AllOff(id) => self.all_off(&id),
@@ -1305,6 +1332,7 @@ impl App {
             // (from a connection that was given up)
             Cmd::Net { .. } => {}
             Cmd::Paired { address, result } => self.on_paired(address, result),
+            Cmd::SetupFile { save, file } => self.setup_file(save, &file),
             Cmd::Update(m) => self.on_update(m),
             Cmd::Ui(a) => self.on_ui(a),
             Cmd::Tick => self.tick(),
@@ -1338,7 +1366,7 @@ impl App {
                     self.update.ready = None; // an older one was downloaded earlier
                 }
                 if !self.update.asked && self.update.available.as_ref() != Some(&version) {
-                    toast::plain("Windowsill update", &format!("Version {version} is available. Open Settings > Updates to install it."), "updates");
+                    self.report("Windowsill update", &format!("Version {version} is available. Open Settings > Updates to install it."), "updates");
                 }
                 self.update.available = Some(version);
                 if self.update.install_when_ready {
@@ -1430,6 +1458,7 @@ impl App {
         }
         self.buttons_tick(now);
         self.assistant_tick(now);
+        self.timing_tick(now);
         let ran = self.ran.as_ref().is_some_and(|r| now >= r.1);
         if ran {
             self.ran = None;

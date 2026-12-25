@@ -6,6 +6,7 @@ use crate::core::home::apply;
 use crate::core::protocol::{Action, Device, FromHome, Mode, Room};
 use crate::core::settings::Settings;
 use crate::core::tiles::{first_size, Layout, Page, Size, Tile};
+use crate::core::timers::Told;
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -14,6 +15,7 @@ pub const HOME: &str = "Demo home";
 pub struct Demo {
     rooms: Vec<Room>,
     devices: HashMap<String, Device>,
+    timers: u32,
 }
 
 const SONGS: [&str; 3] = ["The Quiet Lakes - Slow Morning", "Ada Finch - Paper Boats", "Northern Porch - Late Train"];
@@ -173,7 +175,7 @@ fn read(name: &str, data: &Value) -> Option<Action> {
 
 impl Default for Demo {
     fn default() -> Self {
-        let mut home = Demo { rooms: vec![], devices: HashMap::new() };
+        let mut home = Demo { rooms: vec![], devices: HashMap::new(), timers: 0 };
         for (name, icon, devices) in house() {
             home.rooms.push(Room { id: name.into(), name: name.into(), icon: s(icon), devices: devices.iter().map(|d| d.0.to_string()).collect() });
             for (id, mut d) in devices {
@@ -223,6 +225,13 @@ impl Demo {
         Some(FromHome::State { id: id.into(), device: d.clone() })
     }
 
+    fn timer(&mut self, name: &str, seconds: u64) -> FromHome {
+        self.timers += 1;
+        let one = Told { id: format!("demo{}", self.timers), name: name.into(), total: seconds, left: seconds, paused: false };
+        // (as if it had started anew each time: the app then goes on with the earlier ones by itself)
+        FromHome::Timers { run: format!("demo{}", self.timers), timers: vec![one], done: vec![] }
+    }
+
     /// An assistant that understands a little.
     fn talk(&mut self, m: &Value) -> Vec<FromHome> {
         let Some(seq) = m["seq"].as_u64().filter(|_| m["stop"] != true) else {
@@ -237,6 +246,13 @@ impl Demo {
         let asked = asked.to_lowercase();
         let meant = self.devices.iter().filter(|(_, d)| asked.contains(&d.name.to_lowercase())).max_by_key(|(_, d)| d.name.len()).map(|(id, d)| (id.clone(), d.clone()));
         let text = match meant {
+            _ if asked.contains("timer") => {
+                let number = asked.split(|c: char| !c.is_ascii_digit()).find_map(|w| w.parse::<u64>().ok()).unwrap_or(10).clamp(1, 999);
+                let (seconds, unit) = if asked.contains("second") { (number, "second") } else { (number * 60, "minute") };
+                let name = asked.split_once("named ").map_or("", |n| n.1);
+                out.push(self.timer(name, seconds));
+                format!("Timer set for {number} {unit}{}", if number == 1 { "" } else { "s" })
+            }
             Some((id, d)) if asked.contains("turn o") => {
                 let on = !asked.contains("turn off");
                 out.extend(self.change(&id, if on { "turn_on" } else { "turn_off" }, &Value::Null));
@@ -261,6 +277,9 @@ impl Demo {
         }
         if m["type"] == "assist" {
             return self.talk(&m);
+        }
+        if m["type"] == "timer" && m["do"] == "start" {
+            return vec![self.timer(m["name"].as_str().unwrap_or(""), m["seconds"].as_u64().unwrap_or(60))];
         }
         if m["type"] != "command" {
             return vec![];

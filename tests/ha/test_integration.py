@@ -942,6 +942,18 @@ async def test_bad_notifications(s, den):
     await den.close()
 
 
+async def test_announcement(s, den):
+    await den.connect()
+    await tell(s, den, ["notify"])
+    said = {"message": "Someone is at the door", "critical": True}
+    with pytest.raises(AssertionError):
+        await s.home.call("windowsill.announce", NOTIFY, **said)
+    await tell(s, den, ["notify", "speak"])
+    got = (await notified(s, den, "windowsill.announce", **said))["data"]
+    assert got.pop("id")
+    assert got == said | {"chime": True, "aloud": True, "only_aloud": True}
+
+
 async def allow_assistant(s, on: bool) -> None:
     flow = await s.home.open_dialog(s.entry, "pc", s.pc_sub)
     name = next(n for n, e in (await s.home.subentries(s.entry)).items() if e["subentry_id"] == s.pc_sub)
@@ -955,6 +967,14 @@ async def until_over(pc) -> list[dict]:
     while not got or got[-1]["event"] not in ("answer", "failed"):
         got.append(await pc.read("assist_event", 15))
     return got
+
+
+async def next_timers(pc) -> dict:
+    """The next message about timers, also one that was passed over while reading others."""
+    while not (waiting := [m for m in pc.seen if m["type"] == "timers"]):
+        await pc.read("timers", 15)
+    pc.seen.remove(waiting[0])
+    return waiting[0]
 
 
 async def test_assistant_only_after_it_was_turned_on(s, pc):
@@ -1012,6 +1032,48 @@ async def test_assistant_typed_and_spoken(s, pc):
     assert await pc.read("assist") == {"type": "assist", "on": False, "voice": False}
     await pc.ws.send_json({"type": "assist", "seq": 12, "text": "Turn on the Plain Light"})
     assert (await until_over(pc))[-1]["event"] == "failed"
+
+
+async def test_timers(s, pc):
+    pc.seen.clear()
+    await pc.ws.send_json({"type": "timer", "do": "start", "seconds": 60})
+    ask = {"type": "assist", "seq": 20, "text": "Set a 5 minute timer named Pizza", "fresh": True}
+    await allow_assistant(s, True)
+    try:
+        await pc.ws.send_json(ask)
+        assert (await until_over(pc))[-1]["event"] == "answer"
+        while not (told := await next_timers(pc))["timers"]:
+            pass
+        ((pizza,), run) = told["timers"], told["run"]
+        assert (pizza["name"].lower(), pizza["total"], pizza["paused"]) == ("pizza", 300, False)
+        assert 290 < pizza["left"] <= 300
+
+        async def do(what: str, **more) -> list[dict]:
+            await pc.ws.send_json({"type": "timer", "do": what, **more})
+            return (await next_timers(pc))["timers"]
+
+        assert (await do("add", id=pizza["id"], seconds=60))[0]["left"] > 340
+        assert (await do("pause", id=pizza["id"]))[0]["paused"] is True
+        assert (await do("resume", id=pizza["id"]))[0]["paused"] is False
+        for odd in (
+            {"do": "start", "seconds": -5},
+            {"do": "cancel", "id": 7},
+            {"do": "add", "id": pizza["id"]},
+        ):
+            await pc.ws.send_json({"type": "timer", **odd})
+        # it goes on while the PC is away
+        await pc.close()
+        pc.seen.clear()
+        await pc.connect()
+        again = await next_timers(pc)
+        assert (again["run"], [t["id"] for t in again["timers"]]) == (run, [pizza["id"]])
+        assert await do("cancel", id=pizza["id"]) == []
+        # another minute after it rang is a new one
+        ((short),) = await do("start", seconds=1, name="Pizza")
+        over = await next_timers(pc)
+        assert (over["timers"], over["done"]) == ([], [short["id"]])
+    finally:
+        await allow_assistant(s, False)
 
 
 async def test_removed_pc_is_out_at_once(s):

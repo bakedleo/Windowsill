@@ -19,7 +19,7 @@ use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::UI::Notifications::{INotificationActivationCallback, INotificationActivationCallback_Impl, NOTIFICATION_USER_INPUT_DATA};
 use windows::UI::Notifications::{NotificationSetting, ToastNotification, ToastNotificationManager, ToastNotifier};
 use windowsill::core::icon::render_icon;
-use windowsill::core::notice::{name_of_tag, plain_xml, Notice, Used};
+use windowsill::core::notice::{name_of_tag, plain_xml, timer_xml, Notice, Used};
 
 // (a test copy with its own folders must not take over what belongs to the real one)
 const REAL: (&str, GUID) = ("Windowsill.App", GUID::from_u128(0x7c0e6f0b_53a4_4d0e_9a5e_2f6b1a7d94c3));
@@ -38,10 +38,11 @@ fn me() -> (&'static str, GUID) {
 }
 
 enum Job {
-    Home { notice: Box<Notice>, seq: i64 },
+    Home { notice: Box<Notice>, seq: Option<i64> },
     Clear { tag: String, seq: i64 },
     ClearAll,
     Plain { title: String, text: String, launch: String },
+    Ring { id: String, title: String, text: String, name: String },
 }
 
 static JOBS: OnceLock<Sender<Job>> = OnceLock::new();
@@ -49,7 +50,7 @@ static JOBS: OnceLock<Sender<Job>> = OnceLock::new();
 fn send(j: Job) {
     // (a demo registers nothing with Windows)
     if sys::is_demo() {
-        if let Job::Plain { title, text, .. } = j {
+        if let Job::Plain { title, text, .. } | Job::Ring { title, text, .. } = j {
             post(Cmd::Balloon { title, text });
         }
         return;
@@ -59,8 +60,8 @@ fn send(j: Job) {
     }
 }
 
-/// One of Home Assistant's. How it went comes as Cmd::PcDone.
-pub fn show(notice: Notice, seq: i64) {
+/// One of Home Assistant's. How it went comes as Cmd::PcDone, if `seq` says who waits for it.
+pub fn show(notice: Notice, seq: Option<i64>) {
     send(Job::Home { notice: Box::new(notice), seq });
 }
 
@@ -75,6 +76,11 @@ pub fn clear_all() {
 /// One of the app itself; `launch` says what a click on it is (core::notice::Used).
 pub fn plain(title: &str, text: &str, launch: &str) {
     send(Job::Plain { title: title.into(), text: text.into(), launch: launch.into() });
+}
+
+/// A timer is over.
+pub fn ring(id: &str, title: &str, text: &str, name: &str) {
+    send(Job::Ring { id: id.into(), title: title.into(), text: text.into(), name: name.into() });
 }
 
 /// Call once the event loop runs: Windows may hand something back at once.
@@ -154,7 +160,9 @@ fn work(jobs: Receiver<Job>) {
                 if let Some(e) = &error {
                     log::warn!("a notification was not shown: {e}");
                 }
-                post(Cmd::PcDone { seq: Some(seq), error });
+                if seq.is_some() {
+                    post(Cmd::PcDone { seq, error });
+                }
             }
             Job::Clear { tag, seq } => {
                 let app = HSTRING::from(me().0);
@@ -165,6 +173,12 @@ fn work(jobs: Receiver<Job>) {
             }
             Job::ClearAll => {
                 let _ = ToastNotificationManager::History().and_then(|h| h.ClearWithId(&HSTRING::from(me().0)));
+            }
+            Job::Ring { id, title, text, name } => {
+                if let Err(e) = put(&timer_xml(&title, &text, &name), Some(&name_of_tag(&id))) {
+                    log::warn!("a timer rings without a Windows notification: {e}");
+                    post(Cmd::Balloon { title, text });
+                }
             }
             Job::Plain { title, text, launch } => {
                 if let Err(e) = put(&plain_xml(&title, &text, &launch), None) {

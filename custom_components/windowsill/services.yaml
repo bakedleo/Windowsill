@@ -76,6 +76,30 @@ send_notification:
           default: false
           selector:
             boolean:
+        aloud:
+          default: false
+          selector:
+            boolean:
+announce:
+  target:
+    entity:
+      - integration: windowsill
+        domain: notify
+  fields:
+    message:
+      required: true
+      example: Someone is at the front door.
+      selector:
+        text:
+          multiline: true
+    chime:
+      default: true
+      selector:
+        boolean:
+    critical:
+      default: false
+      selector:
+        boolean:
 clear_notification:
   target:
     entity:

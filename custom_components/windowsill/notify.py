@@ -1,6 +1,7 @@
 """Notifications on the PCs: a plain message for each PC."""
 
 from collections.abc import Mapping
+import uuid
 
 from homeassistant.components.notify import (
     NotifyEntity,
@@ -9,6 +10,7 @@ from homeassistant.components.notify import (
 )
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .hub import WindowsillConfigEntry
@@ -46,6 +48,17 @@ class PcNotify(PcEntity, NotifyEntity):
     async def async_clear(self, call: ServiceCall) -> None:
         """Take a notification away again."""
         await self.ask("clear_notification", tag=call.data["tag"])
+
+    async def async_announce(self, call: ServiceCall) -> None:
+        """Have the PC say something."""
+        report = self._hub.report(self._pc)
+        if report is not None and "speak" not in report.can:
+            raise ServiceValidationError(
+                "This PC does not read anything out. That is turned off there, or Windowsill on it is too old"
+            )
+        data = {key: call.data[key] for key in ("message", "chime", "critical")}
+        await self.ask("notify", id=uuid.uuid4().hex, aloud=True, only_aloud=True, **data)
+        self._async_record_notification()
 
     async def _send(self, wanted: Mapping) -> None:
         data, sent = await build(self.hass, self._hub, self._pc, wanted)

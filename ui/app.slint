@@ -248,6 +248,16 @@ export component SettingsWindow inherits Window {
     callback set-limit(string, bool, string);
     in-out property <bool> notify;
     callback set-notify(bool);
+    in-out property <bool> speak;
+    callback set-speak(bool);
+    in-out property <bool> quiet;
+    callback set-quiet(bool);
+    in property <string> setup-note;
+    in property <bool> setup-bad;
+    in property <bool> setup-undo;
+    callback setup-save();
+    callback setup-load();
+    callback setup-back();
 
     // the assistant
     in property <bool> a-on;
@@ -535,6 +545,20 @@ export component SettingsWindow inherits Window {
                         control-width: 120px;
                         Switch { checked <=> root.notify; accessible-label: "Notifications from Home Assistant"; toggled => { root.set-notify(self.checked); } }
                     }
+                    SettingCard {
+                        icon: "\u{E995}";
+                        title: "Announcements";
+                        description: "Home Assistant can have this PC say something, such as \"Someone is at the front door\". It uses the voice that is set in Windows";
+                        control-width: 120px;
+                        Switch { checked <=> root.speak; enabled: root.notify; accessible-label: "Announcements"; toggled => { root.set-speak(self.checked); } }
+                    }
+                    SettingCard {
+                        icon: "\u{E740}";
+                        title: "Quiet while something is full-screen";
+                        description: "During a game or a movie notifications wait, and come when it is over. Critical ones and timers come at once";
+                        control-width: 120px;
+                        Switch { checked <=> root.quiet; accessible-label: "Quiet while something is full-screen"; toggled => { root.set-quiet(self.checked); } }
+                    }
                     if root.limit-rows.length > 0: VerticalLayout {
                         spacing: 6px;
                         padding-top: 10px;
@@ -789,6 +813,27 @@ export component SettingsWindow inherits Window {
                         description: r.text;
                         control-width: 120px;
                         Switch { checked: r.on; accessible-label: r.title; toggled => { root.share-pc(true, i, self.checked); } }
+                    }
+                    Rectangle { height: 10px; }
+                    SectionTitle { text: "Copy my setup"; }
+                    Hint { text: "A file with your popup, pins, buttons, notifications, shortcuts and look. Keep it as a backup, or load it on another PC of your home. The connection is not in it, so that PC is paired as usual. It shows a device once Home Assistant shares it with that PC."; }
+                    Rectangle { height: 2px; }
+                    SettingCard {
+                        icon: "\u{E8C8}";
+                        title: "Setup file";
+                        description: "Loading one replaces what is set up here. What Home Assistant can see and do on this PC stays as it is";
+                        control-width: 250px; fill: true;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Button { text: "Save to a file"; clicked => { root.setup-save(); } }
+                            Button { text: "Load a file"; clicked => { root.setup-load(); } }
+                        }
+                    }
+                    if root.setup-note != "": HorizontalLayout {
+                        spacing: 12px;
+                        padding-left: 4px;
+                        Text { text: root.setup-note; wrap: word-wrap; vertical-alignment: center; color: root.setup-bad ? Look.bad : Look.text-dim; }
+                        if root.setup-undo: Button { text: "Undo"; accessible-label: "Bring the setup before it back"; clicked => { root.setup-back(); } }
                     }
                     Rectangle { height: 10px; }
                     SectionTitle { text: "Never shared"; }

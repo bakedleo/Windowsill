@@ -28,6 +28,8 @@ pub struct Shared {
     pub do_volume: bool,
     /// Shows what Home Assistant sends.
     pub notify: bool,
+    /// Says what Home Assistant has it say.
+    pub speak: bool,
     /// Shutting down closes programs that object, and what was not saved in them is lost.
     pub force: bool,
 }
@@ -49,6 +51,7 @@ impl Default for Shared {
             do_monitors: true,
             do_volume: true,
             notify: true,
+            speak: true,
             force: false,
         }
     }
@@ -212,6 +215,9 @@ impl Shared {
             ("volume", PcAction::Muted(true)),
         ];
         let mut can: Vec<&str> = can.into_iter().filter(|(_, a)| self.allows(*a)).map(|(n, _)| n).collect();
+        if self.notify && self.speak {
+            can.push("speak");
+        }
         if self.notify {
             can.push("notify");
         }
@@ -254,7 +260,7 @@ mod tests {
         let f = Facts { locked: Some(false), user: Some("alex".into()), cpu: Some(12), disks: [('C', 412.0)].into(), ..Default::default() };
         let all = told(&Shared::default(), &f);
         assert_eq!((&all["facts"]["user"], &all["facts"]["disks"]["C"], &all["facts"]["idle"]), (&json!("alex"), &json!(412.0), &Value::Null));
-        assert_eq!(all["can"], json!(["lock", "sleep", "shut_down", "monitors", "volume", "notify"]));
+        assert_eq!(all["can"], json!(["lock", "sleep", "shut_down", "monitors", "volume", "speak", "notify"]));
         let none = Shared {
             see_locked: false,
             see_idle: false,

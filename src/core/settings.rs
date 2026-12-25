@@ -39,6 +39,20 @@ pub struct Settings {
     /// What Home Assistant may see of this PC, and do with it.
     pub pc: Shared,
     pub assistant: Assistant,
+    /// Notifications wait while something is full-screen.
+    pub quiet: Quiet,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Quiet {
+    pub full_screen: bool,
+}
+
+impl Default for Quiet {
+    fn default() -> Self {
+        Quiet { full_screen: true }
+    }
 }
 
 /// Talking to Home Assistant's assistant.

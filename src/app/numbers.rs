@@ -4,7 +4,7 @@ use crate::app::designer::renew;
 use crate::app::graph::Graph;
 use crate::app::state::App;
 use crate::app::ui::s;
-use crate::app::{cards, sys, toast};
+use crate::app::{cards, sys};
 use crate::{LimitRow, SettingsWindow};
 use std::sync::Arc;
 use windowsill::core::graph::Day;
@@ -112,7 +112,7 @@ impl App {
         if let Some(s) = side.filter(|_| side != was) {
             log::info!("a sensor is beyond its limit");
             let text = format!("{} now. {}", reading(d).unwrap_or_default(), limit.words(s, unit));
-            toast::plain(&self.name_with_room(id, d), &text, &format!("device:{id}"));
+            self.report(&self.name_with_room(id, d), &text, &format!("device:{id}"));
         }
     }
 

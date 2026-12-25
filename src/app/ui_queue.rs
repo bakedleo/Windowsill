@@ -59,6 +59,11 @@ pub enum Cmd {
         address: String,
         result: Result<crate::app::net::PairDone, String>,
     },
+    /// A file for the setup was chosen, to write or to read.
+    SetupFile {
+        save: bool,
+        file: std::path::PathBuf,
+    },
     Update(crate::app::updater::UpdateMsg),
     Ui(crate::app::ui::UiAct),
     /// The microphone cannot be used, and why; None: it works again.
