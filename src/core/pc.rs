@@ -126,6 +126,38 @@ impl PcAction {
     }
 }
 
+/// A shutdown or the like that is about to come.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Plan {
+    pub action: PcAction,
+    /// When it happens, and how long before that it is announced.
+    pub at: u64,
+    pub span: u64,
+    /// Not in a minute that somebody asked for, but some time ahead: it can also be put off.
+    pub warning: bool,
+}
+
+const MINUTE: u64 = 60_000;
+pub const LATER_MINUTES: u64 = 30;
+
+impl Plan {
+    /// `data` may have "warn": minutes.
+    pub fn new(action: PcAction, data: &Value, now: u64) -> Plan {
+        let warn = data.get("warn").and_then(Value::as_u64).filter(|m| (1..=60).contains(m));
+        let span = warn.unwrap_or(1) * MINUTE;
+        Plan { action, at: now + span, span, warning: warn.is_some() }
+    }
+
+    pub fn put_off(&mut self) {
+        self.at += LATER_MINUTES * MINUTE;
+    }
+
+    /// Whether it is time to say so.
+    pub fn shows(&self, now: u64) -> bool {
+        now + self.span >= self.at
+    }
+}
+
 /// What of this PC can be on the popup. They work without Home Assistant.
 pub const OWN: [&str; 4] = ["pc:volume", "pc:monitors", "pc:lock", "pc:sleep"];
 
@@ -288,5 +320,16 @@ mod tests {
         let s = Shared::default();
         assert!(s.allows(PcAction::ShutDown) && !s.allows(PcAction::Restart) && !s.allows(PcAction::SignOut));
         assert!(PcAction::Sleep.counts_down() && !PcAction::Lock.counts_down());
+    }
+
+    #[test]
+    fn a_shutdown_with_a_warning() {
+        let mut p = Plan::new(PcAction::ShutDown, &json!({"warn": 10}), 1000);
+        assert_eq!((p.at, p.warning, p.shows(1000)), (601_000, true, true));
+        p.put_off();
+        assert!(!p.shows(1000) && !p.shows(1_800_999) && p.shows(1_801_000));
+        for other in [json!({}), json!({"warn": 0}), json!({"warn": 9999}), json!({"warn": "x"})] {
+            assert_eq!(Plan::new(PcAction::ShutDown, &other, 0), Plan { action: PcAction::ShutDown, at: 60_000, span: 60_000, warning: false });
+        }
     }
 }

@@ -3,6 +3,14 @@
 
 use std::cell::RefCell;
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Chosen {
+    Now,
+    Later,
+    /// Not at all.
+    Skip,
+}
+
 #[derive(Debug)]
 pub enum Cmd {
     /// A click on a tray icon (its id), with the right mouse button or another one.
@@ -53,8 +61,10 @@ pub enum Cmd {
         seq: Option<i64>,
         error: Option<String>,
     },
-    /// A button of the countdown: true now, false not at all.
-    Countdown(bool),
+    /// A button of the countdown.
+    Countdown(Chosen),
+    /// Test hook: what this PC says about itself.
+    Pretend(String),
     Paired {
         address: String,
         result: Result<crate::app::net::PairDone, String>,

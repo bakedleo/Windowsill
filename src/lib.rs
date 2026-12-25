@@ -3,6 +3,7 @@
 pub mod core {
     pub mod address;
     pub mod appearance;
+    pub mod auto;
     pub mod button;
     pub mod chat;
     pub mod demo;

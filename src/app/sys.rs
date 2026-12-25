@@ -406,3 +406,10 @@ pub fn twelve_hours() -> bool {
     let n = unsafe { GetLocaleInfoEx(windows::core::PCWSTR::null(), LOCALE_SSHORTTIME, Some(&mut b)) };
     String::from_utf16_lossy(&b[..n.max(0) as usize]).contains('h')
 }
+
+/// The sound of Windows for something that needs attention.
+pub fn beep() {
+    use windows::Win32::System::Diagnostics::Debug::MessageBeep;
+    use windows::Win32::UI::WindowsAndMessaging::MB_ICONWARNING;
+    let _ = unsafe { MessageBeep(MB_ICONWARNING) };
+}

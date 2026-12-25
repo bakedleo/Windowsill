@@ -1,6 +1,7 @@
 //! What the app remembers. The key is stored encrypted for the Windows user (src/app/sys.rs).
 
 use crate::core::appearance::Appearance;
+use crate::core::auto::Autos;
 use crate::core::button::Button;
 use crate::core::limit::Limit;
 use crate::core::pc::Shared;
@@ -41,6 +42,8 @@ pub struct Settings {
     pub assistant: Assistant,
     /// Notifications wait while something is full-screen.
     pub quiet: Quiet,
+    /// What happens when the PC is locked, and the like.
+    pub autos: Autos,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -1,4 +1,4 @@
-import { Button, ComboBox, LineEdit, Switch, ScrollView, Palette } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, LineEdit, Switch, ScrollView, Palette } from "std-widgets.slint";
 import { Look, Icon, Hint, PageTitle, SectionTitle, ShortcutBox } from "look.slint";
 import { PopupPage, DesignRow, DesignTile, IconTile } from "popup.slint";
 import { StepRow } from "button.slint";
@@ -10,6 +10,9 @@ export struct PinChoice { header: bool, id: string, name: string, kind: string, 
 // a room, or a device whose changes can be reported
 export struct WatchRow { header: bool, id: string, name: string, kind: string, icon: image, choices: [string], index: int }
 export struct LimitRow { id: string, name: string, about: string, icon: image, below: string, above: string, note: string }
+// something that happens by itself; minutes: -1 where there is no choice of them
+export struct AutoRow { icon: string, title: string, about: string, on: bool, back: bool, back-label: string, minutes: int, devices: string, none: bool, open: bool }
+export struct AutoDevice { name: string, on: bool }
 export struct SwitchRow { icon: string, title: string, text: string, on: bool }
 
 // A number to type, with what it is for above it. Saved with Enter, or when something else is clicked.
@@ -246,6 +249,13 @@ export component SettingsWindow inherits Window {
     callback set-watch(string, int);
     in property <[LimitRow]> limit-rows;
     callback set-limit(string, bool, string);
+    in property <[AutoRow]> auto-rows;
+    in property <[AutoDevice]> auto-devices;
+    callback auto-set-on(int, bool);
+    callback auto-set-back(int, bool);
+    callback auto-set-minutes(int, int);
+    callback auto-choose(int);
+    callback auto-set-device(int, bool);
     in-out property <bool> notify;
     callback set-notify(bool);
     in-out property <bool> speak;
@@ -357,6 +367,7 @@ export component SettingsWindow inherits Window {
                 NavItem { icon: "\u{E8EA}"; text: "Popup"; selected: root.page == 1; clicked => { root.page = 1; } }
                 NavItem { icon: "\u{E718}"; text: "Pins"; selected: root.page == 2; clicked => { root.page = 2; } }
                 NavItem { icon: "\u{EA8F}"; text: "Notifications"; selected: root.page == 3; clicked => { root.page = 3; } }
+                NavItem { icon: "\u{E945}"; text: "Automations"; selected: root.page == 9; clicked => { root.page = 9; } }
                 NavItem { icon: "\u{E8BD}"; text: "Assistant"; selected: root.page == 8; clicked => { root.page = 8; } }
                 NavItem { icon: "\u{E790}"; text: "Appearance"; selected: root.page == 4; clicked => { root.page = 4; } }
                 NavItem { icon: "\u{E977}"; text: "This PC"; selected: root.page == 5; clicked => { root.page = 5; } }
@@ -902,6 +913,75 @@ export component SettingsWindow inherits Window {
                 }
             }
 
+            if root.page == 9: sv9 := ScrollView {
+                content-width: self.visible-width;
+                content-height: sv9-body.preferred-height;
+                sv9-body := VerticalLayout {
+                    width: sv9.visible-width;
+                    padding: 28px;
+                    padding-top: 20px;
+                    spacing: 6px;
+                    alignment: start;
+                    PageTitle { text: "Automations"; }
+                    Rectangle { height: 8px; }
+                    Hint { text: "Turn one on and choose its devices. They work while Windowsill runs and Home Assistant can be reached, and nothing has to be set up there."; }
+                    Rectangle { height: 4px; }
+                    for r[i] in root.auto-rows: VerticalLayout {
+                        spacing: 0px;
+                        SettingCard {
+                            icon: r.icon;
+                            title: r.title;
+                            description: r.about;
+                            control-width: 120px;
+                            Switch { checked: r.on; accessible-label: r.title; toggled => { root.auto-set-on(i, self.checked); } }
+                        }
+                        if r.on: Card {
+                            VerticalLayout {
+                                padding: 14px;
+                                padding-left: 54px;
+                                padding-right: 18px;
+                                spacing: 10px;
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        horizontal-stretch: 1;
+                                        Text { text: r.devices; color: r.none ? Look.bad : Look.text; font-size: 13px; wrap: word-wrap; }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        horizontal-stretch: 0;
+                                        Button { text: r.open ? "Done" : "Choose devices"; clicked => { root.auto-choose(i); } }
+                                    }
+                                }
+                                if r.open: Rectangle {
+                                    property <int> rows: ceil(root.auto-devices.length / 2);
+                                    height: self.rows * 32px;
+                                    if root.auto-devices.length == 0: Text { text: "No lights, switches, fans or speakers are shared with this PC."; color: Look.text-dim; font-size: 13px; }
+                                    for d[n] in root.auto-devices: CheckBox {
+                                        x: mod(n, 2) * parent.width / 2;
+                                        y: floor(n / 2) * 32px;
+                                        width: parent.width / 2 - 8px;
+                                        height: 32px;
+                                        text: d.name;
+                                        checked: d.on;
+                                        toggled => { root.auto-set-device(n, self.checked); }
+                                    }
+                                }
+                                if r.minutes >= 0: HorizontalLayout {
+                                    spacing: 12px;
+                                    alignment: start;
+                                    VerticalLayout { alignment: center; Text { text: "After"; color: Look.text; font-size: 13px; } }
+                                    ComboBox { width: 150px; model: ["5 minutes", "10 minutes", "15 minutes", "20 minutes", "30 minutes", "1 hour"]; current-index: r.minutes; accessible-label: "After"; selected => { root.auto-set-minutes(i, self.current-index); } }
+                                }
+                                if r.back-label != "": CheckBox { text: r.back-label; checked: r.back; toggled => { root.auto-set-back(i, self.checked); } }
+                            }
+                        }
+                    }
+                    Rectangle { height: 6px; }
+                    Hint { text: "Speakers are paused and play on. Locks, garage doors and thermostats cannot be chosen here."; }
+                }
+            }
             if root.page == 8: sv8 := ScrollView {
                 content-width: self.visible-width;
                 content-height: sv8-body.preferred-height;
@@ -1016,14 +1096,18 @@ export component CountdownWindow inherits Window {
     in property <string> left;
     in property <string> text;
     in property <string> now-label;
+    in property <string> later-label;
+    in property <string> skip-label;
+    in property <bool> warning;
     in property <float> part: 1;
     callback cancel();
     callback now();
+    callback later();
     public function set-scheme(dark: bool) { Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light; }
     title: "Windowsill";
     no-frame: true;
     always-on-top: true;
-    width: 380px;
+    width: root.warning ? 460px : 380px;
     height: 176px;
     background: Look.page;
     Rectangle {
@@ -1044,7 +1128,8 @@ export component CountdownWindow inherits Window {
             Rectangle { vertical-stretch: 1; }
             HorizontalLayout {
                 spacing: 8px;
-                Button { text: "Cancel"; primary: true; horizontal-stretch: 1; clicked => { root.cancel(); } }
+                if root.warning: Button { text: root.later-label; primary: true; horizontal-stretch: 1; clicked => { root.later(); } }
+                Button { text: root.skip-label; primary: !root.warning; horizontal-stretch: 1; clicked => { root.cancel(); } }
                 Button { text: root.now-label; horizontal-stretch: 1; clicked => { root.now(); } }
             }
         }

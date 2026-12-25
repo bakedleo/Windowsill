@@ -111,3 +111,13 @@ clear_notification:
       example: garage
       selector:
         text:
+shut_down:
+  target:
+    entity:
+      - integration: windowsill
+        domain: button
+  fields:
+    warning:
+      default: "00:10:00"
+      selector:
+        duration:

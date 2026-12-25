@@ -754,6 +754,13 @@ async def test_pc_is_asked(s, den):
         {"action": "shut_down", "data": {}},
         True,
     )
+    assert await ask("windowsill.shut_down", "button.den_shut_down", yes, warning="00:15:00") == (
+        {"action": "shut_down", "data": {"warn": 15}},
+        True,
+    )
+    for entity, warning in (("button.den_lock", "00:10:00"), ("button.den_shut_down", "05:00:00")):
+        with pytest.raises(AssertionError):
+            await s.home.call("windowsill.shut_down", entity, warning=warning)
     assert await ask("number.set_value", "number.den_volume", yes, value=55) == (
         {"action": "volume", "data": {"level": 55}},
         True,

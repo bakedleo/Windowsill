@@ -1,16 +1,17 @@
 //! The Settings window: filling it, and what its controls do.
 
 use crate::app::assistant::Set;
+use crate::app::auto::AutoAct;
 use crate::app::state::App;
 use crate::app::theme;
-use crate::app::ui_queue::{push, Cmd};
+use crate::app::ui_queue::{push, Chosen, Cmd};
 use crate::app::{net, shortcuts, sys, tray};
 use crate::{CountdownWindow, IconTile, Look, SettingsWindow, SwitchRow};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use windows::Win32::Foundation::HWND;
 use windowsill::core::appearance::{ThemeMode, DEFAULT_SCHEME};
 use windowsill::core::icon::{render_icon, ICONS};
-use windowsill::core::pc::{PcAction, Shared};
+use windowsill::core::pc::{Plan, Shared, LATER_MINUTES};
 use windowsill::core::{address, protocol};
 
 #[derive(Debug, Clone)]
@@ -45,6 +46,7 @@ pub enum UiAct {
     SetNotify(bool),
     SetSpeak(bool),
     SetQuiet(bool),
+    Auto(AutoAct),
     /// The setup, to a file, from one, or as it was before.
     SaveSetup,
     LoadSetup,
@@ -63,6 +65,7 @@ pub const PAGE_PINS: i32 = 2;
 pub const PAGE_NOTIFICATIONS: i32 = 3;
 pub const PAGE_UPDATES: i32 = 6;
 pub const PAGE_ASSISTANT: i32 = 8;
+pub const PAGE_AUTO: i32 = 9;
 
 type Row = (&'static str, &'static str, &'static str, fn(&mut Shared) -> &mut bool);
 
@@ -122,6 +125,7 @@ impl App {
             wire(&w);
             crate::app::designer::wire(&w);
             crate::app::buttons::wire(&w);
+            crate::app::auto::wire(&w);
             self.settings_win = Some(w);
         }
         self.fill_settings();
@@ -168,15 +172,16 @@ impl App {
         w.set_pc_do(rows(&DO));
     }
 
-    /// The minute before a shutdown and the like.
-    pub fn show_countdown(&mut self, a: PcAction) {
+    /// The time before a shutdown and the like.
+    pub fn show_countdown(&mut self, plan: &Plan) {
         if self.countdown_win.is_none() {
             match CountdownWindow::new() {
                 Ok(w) => {
-                    w.on_cancel(|| push(Cmd::Countdown(false)));
-                    w.on_now(|| push(Cmd::Countdown(true)));
+                    w.on_cancel(|| push(Cmd::Countdown(Chosen::Skip)));
+                    w.on_now(|| push(Cmd::Countdown(Chosen::Now)));
+                    w.on_later(|| push(Cmd::Countdown(Chosen::Later)));
                     w.window().on_close_requested(|| {
-                        push(Cmd::Countdown(false));
+                        push(Cmd::Countdown(Chosen::Skip));
                         slint::CloseRequestResponse::HideWindow
                     });
                     self.countdown_win = Some(w);
@@ -188,14 +193,29 @@ impl App {
             }
         }
         let w = self.countdown_win.as_ref().unwrap();
-        let (doing, what, now) = a.words();
+        let (doing, what, now) = plan.action.words();
         w.set_doing(s(doing));
-        w.set_text(s(&format!("Home Assistant asked this PC to {what}.")));
+        w.set_text(s(&match plan.warning {
+            true => format!("It will {what} by itself, unless you say something else. Save your work."),
+            false => format!("Home Assistant asked this PC to {what}."),
+        }));
+        w.set_warning(plan.warning);
+        w.set_later_label(s(&format!("{LATER_MINUTES} more minutes")));
+        let hour = chrono::Timelike::hour(&chrono::Local::now());
+        w.set_skip_label(s(match plan.warning {
+            true if !(6..18).contains(&hour) => "Skip tonight",
+            true => "Skip today",
+            false => "Cancel",
+        }));
         w.set_now_label(s(now));
         let p = theme::palette();
         dress(&w.global::<Look>(), &p);
         w.invoke_set_scheme(p.dark);
-        self.fill_countdown(1.0, 60);
+        self.fill_countdown(1.0, plan.span / 1000);
+        if plan.warning {
+            // (whoever plays a game may not see it)
+            sys::beep();
+        }
         let w = self.countdown_win.as_ref().unwrap();
         if let Err(e) = w.show() {
             log::error!("cannot show window: {e}");
@@ -204,7 +224,7 @@ impl App {
         // beside the clock, above everything else
         let m = sys::monitor_for("").work;
         let k = sys::scale_at(m);
-        let (width, height, gap) = ((380.0 * k) as i32, (176.0 * k) as i32, (12.0 * k) as i32);
+        let (width, height, gap) = (((if plan.warning { 460.0 } else { 380.0 }) * k) as i32, (176.0 * k) as i32, (12.0 * k) as i32);
         w.window().set_position(slint::PhysicalPosition::new(m.x + m.w - width - gap, m.y + m.h - height - gap));
     }
 
@@ -264,6 +284,7 @@ impl App {
             PAGE_POPUP => self.fill_designer(w),
             PAGE_PINS => self.fill_pins(w),
             PAGE_ASSISTANT => self.fill_assistant(w),
+            PAGE_AUTO => self.fill_autos(w),
             PAGE_NOTIFICATIONS => {
                 w.set_notify(self.settings.pc.notify);
                 w.set_speak(self.settings.pc.speak);
@@ -410,6 +431,7 @@ impl App {
                 self.settings.quiet.full_screen = on;
                 self.save();
             }
+            UiAct::Auto(a) => self.set_auto(a),
             UiAct::SaveSetup => self.save_setup(&w),
             UiAct::LoadSetup => self.load_setup(&w),
             UiAct::UndoSetup => self.undo_setup(&w),

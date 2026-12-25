@@ -12,6 +12,7 @@ slint::include_modules!();
 #[cfg(windows)]
 mod app {
     pub mod assistant;
+    pub mod auto;
     pub mod buttons;
     pub mod cards;
     pub mod designer;
@@ -208,8 +209,13 @@ fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::A
                     let (what, typed) = arg.split_once('|').unwrap_or((&arg, ""));
                     push(Cmd::Toast { used: windowsill::core::notice::Used::read(what), typed: typed.into() });
                 }
-                // the buttons of the countdown: 0 cancel, 1 now
-                "countdown" => push(Cmd::Countdown(number == 1)),
+                // the buttons of the countdown: 0 cancel, 1 now, 2 later
+                "countdown" => push(Cmd::Countdown(match number {
+                    1 => app::ui_queue::Chosen::Now,
+                    2 => app::ui_queue::Chosen::Later,
+                    _ => app::ui_queue::Chosen::Skip,
+                })),
+                "pretend" => push(Cmd::Pretend(arg.clone())),
                 // stands in for the Windows theme
                 "wintheme" => {
                     std::env::set_var("WINDOWSILL_THEME", &arg);

@@ -102,6 +102,24 @@ fn boot() -> Option<String> {
     Some(at.duration_round(chrono::Duration::minutes(1)).ok()?.to_rfc3339_opts(SecondsFormat::Secs, true))
 }
 
+/// Whether the user signed in to Windows a moment ago, so that this start of the app belongs to it.
+pub fn just_signed_in() -> bool {
+    unsafe {
+        let mut data = PWSTR::null();
+        let mut len = 0u32;
+        if WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTSSessionInfo, &mut data, &mut len).is_err() {
+            return false;
+        }
+        // (both in units of 100 ns)
+        let since = (len as usize >= std::mem::size_of::<WTSINFOW>()).then(|| {
+            let info = &*(data.0 as *const WTSINFOW);
+            info.CurrentTime - info.LogonTime
+        });
+        WTSFreeMemory(data.0 as *mut _);
+        since.is_some_and(|s| (0..5 * 60 * 10_000_000).contains(&s))
+    }
+}
+
 fn locked() -> Option<bool> {
     unsafe {
         let mut data = PWSTR::null();

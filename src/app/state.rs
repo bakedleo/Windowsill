@@ -1,6 +1,7 @@
 //! The app itself: what is shared, what is pinned, and what every command does.
 
 use crate::app::assistant;
+use crate::app::auto::Autos;
 use crate::app::buttons::Editor;
 use crate::app::cards;
 use crate::app::designer::Designer;
@@ -13,7 +14,7 @@ use crate::app::tiles::{self, TileView};
 use crate::app::timing::Timing;
 use crate::app::tray::{self, Look, MenuItem, Spec};
 use crate::app::ui::{PAGE_CONNECTION, PAGE_POPUP, PAGE_UPDATES};
-use crate::app::ui_queue::{push, Cmd};
+use crate::app::ui_queue::{push, Chosen, Cmd};
 use crate::app::updater::{self, UpdateMsg};
 use crate::app::voice::Voice;
 use crate::app::{pc, sys, theme, toast};
@@ -28,7 +29,7 @@ use windowsill::core::glyph;
 use windowsill::core::home::{badge, from_level, short_name, stepped, Home};
 use windowsill::core::limit::Side;
 use windowsill::core::notice::{self, History, Notice, Used};
-use windowsill::core::pc::{self as pc_core, Facts, PcAction};
+use windowsill::core::pc::{self as pc_core, Facts, PcAction, Plan};
 use windowsill::core::protocol::{self, Action, Device, FromHome, Room};
 use windowsill::core::settings::{Pin, Settings};
 use windowsill::core::shortcut::Shortcut;
@@ -88,7 +89,6 @@ const OWN_MS: u64 = 60_000;
 /// How long an answer to a notification waits for the connection.
 const ANSWER_MS: u64 = 60_000;
 /// Before Home Assistant's shutdown and the like.
-const COUNTDOWN_MS: u64 = 60_000;
 
 fn history_file() -> std::path::PathBuf {
     sys::data_dir().join("notifications.json")
@@ -103,7 +103,7 @@ pub struct App {
     pub pairing: bool,
     pub update: Update,
     args: Args,
-    started: u64,
+    pub(super) started: u64,
     signalled: bool,
     pub(super) link: Option<Link>,
     runs: u64,
@@ -161,7 +161,9 @@ pub struct App {
     pub(super) timing: Timing,
     /// The settings before a setup file was loaded.
     pub(super) previous: Option<Box<Settings>>,
-    countdown: Option<(PcAction, u64)>,
+    countdown: Option<Plan>,
+    countdown_shown: bool,
+    pub(super) auto: Autos,
     pub countdown_win: Option<CountdownWindow>,
 }
 
@@ -220,6 +222,8 @@ impl App {
             timing: Timing::default(),
             previous: None,
             countdown: None,
+            countdown_shown: false,
+            auto: Autos::default(),
             countdown_win: None,
         };
         a.set_shortcuts();
@@ -404,9 +408,11 @@ impl App {
                     return;
                 }
                 // (asked again: the time that runs already counts)
-                if self.countdown.map(|c| c.0) != Some(a) {
-                    self.countdown = Some((a, sys::mono_ms() + COUNTDOWN_MS));
-                    self.show_countdown(a);
+                if self.countdown.map(|c| c.action) != Some(a) {
+                    let plan = Plan::new(a, data, sys::mono_ms());
+                    self.countdown = Some(plan);
+                    self.countdown_shown = true;
+                    self.show_countdown(&plan);
                 }
                 self.answer(seq, None);
                 return;
@@ -424,9 +430,10 @@ impl App {
 
     /// Ends the countdown, and with `now` does what it was for.
     fn end_countdown(&mut self, now: bool) {
-        let Some((a, _)) = self.countdown.take() else {
+        let Some(Plan { action: a, .. }) = self.countdown.take() else {
             return;
         };
+        self.countdown_shown = false;
         self.hide_countdown();
         log::info!("{a:?}: {}", if now { "now" } else { "cancelled" });
         if now {
@@ -870,7 +877,7 @@ impl App {
         // (this PC is looked at for Home Assistant, and for its volume on the popup)
         let volume = "pc:volume";
         let own = self.settings.is_device_pinned(volume) || self.settings.popup.tile(volume).is_some() && (panel::is_open() || self.settings_open());
-        pc::watch(self.is_online() || own || self.holds_back());
+        pc::watch(self.is_online() || own || self.holds_back() || self.settings.autos.any());
         self.set_ears();
         let (light, status) = self.status();
         let dot = match light {
@@ -1326,7 +1333,19 @@ impl App {
                     toast::plain("Windowsill", &e, "");
                 }
             }
-            Cmd::Countdown(now) => self.end_countdown(now),
+            Cmd::Countdown(Chosen::Later) => {
+                if let Some(plan) = self.countdown.as_mut().filter(|p| p.warning) {
+                    plan.put_off();
+                    log::info!("{:?}: put off", plan.action);
+                    // (it comes back that long before the new time)
+                    self.countdown_shown = plan.shows(sys::mono_ms());
+                    if !self.countdown_shown {
+                        self.hide_countdown();
+                    }
+                }
+            }
+            Cmd::Countdown(c) => self.end_countdown(c == Chosen::Now),
+            Cmd::Pretend(what) => self.pretend(&what),
             Cmd::Panel(a) => self.on_panel(a),
             Cmd::Net { run, msg } if run == self.runs => self.on_net(msg),
             // (from a connection that was given up)
@@ -1435,12 +1454,19 @@ impl App {
     fn tick(&mut self) {
         let now = sys::mono_ms();
         self.keep_accent();
-        if let Some((_, at)) = self.countdown {
-            match at.saturating_sub(now) {
+        if let Some(plan) = self.countdown {
+            match plan.at.saturating_sub(now) {
                 0 => self.end_countdown(true),
-                left => self.fill_countdown(left as f32 / COUNTDOWN_MS as f32, left.div_ceil(1000)),
+                left if plan.shows(now) => {
+                    if !std::mem::replace(&mut self.countdown_shown, true) {
+                        self.show_countdown(&plan);
+                    }
+                    self.fill_countdown((left as f32 / plan.span as f32).min(1.0), left.div_ceil(1000));
+                }
+                _ => {}
             }
         }
+        self.auto_tick(now);
         if now >= self.slid_at + SLIDE_MS {
             if let Some((device, level)) = self.slide.take() {
                 self.slide(device, level, true);

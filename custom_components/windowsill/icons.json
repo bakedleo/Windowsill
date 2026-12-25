@@ -1,7 +1,9 @@
 {
   "services": {
     "send_notification": { "service": "mdi:message-badge" },
-    "clear_notification": { "service": "mdi:message-off" }
+    "clear_notification": { "service": "mdi:message-off" },
+    "announce": { "service": "mdi:bullhorn" },
+    "shut_down": { "service": "mdi:power-sleep" }
   },
   "entity": {
     "binary_sensor": {

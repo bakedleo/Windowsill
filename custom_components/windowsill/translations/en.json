@@ -108,6 +108,13 @@
         "more": { "name": "More" }
       }
     },
+    "shut_down": {
+      "name": "Shut down with a warning",
+      "description": "The PC shows for a while that it will shut down. Whoever sits there can shut it down now, get 30 more minutes, or skip it. Without an answer it shuts down.",
+      "fields": {
+        "warning": { "name": "Warning time", "description": "How long before it shuts down, 1 minute to 1 hour." }
+      }
+    },
     "announce": {
       "name": "Announce",
       "description": "One or more PCs say something, with the voice that is set in Windows. A PC that is off or not connected does not say it later.",

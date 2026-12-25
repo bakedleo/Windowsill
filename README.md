@@ -64,6 +64,10 @@ turned off under *Settings > This PC*; hibernating, restarting and signing out a
 Automations can send notifications to a PC, and have it say something: see [below](#notifications). While a game or a
 movie is full-screen they wait, and come when it is over.
 
+*Settings > Automations* has a few that you only switch on: when you lock the PC, when you are away from it for some
+minutes, or while something is full-screen, the devices you choose are turned off, and afterwards they come on again. When
+you sign in, others can be turned on. The app does this itself, so there is nothing to set up in Home Assistant.
+
 *Settings > This PC > Copy my setup* saves the popup, pins, buttons and the rest to a file, as a backup or for another PC
 of the same home. The connection is not in it, nor what Home Assistant may see and do on the PC.
 
@@ -142,6 +146,24 @@ so are announcements, as text. Those with `critical: true` come at once. *Settin
 
 A PC that is off or not connected does not get a notification later. The last 30 are in the popup, under the bell.
 *Settings > Notifications* in the app turns all of it off.
+
+## Shutting down with a warning
+
+The action **Windowsill: Shut down with a warning** is for an automation that turns a PC off at night. The PC shows that it
+will shut down, and whoever still sits there can choose *30 more minutes*, *Skip tonight* or *Shut down now*. Without an
+answer it shuts down when the time is up:
+
+```yaml
+triggers:
+  - trigger: time
+    at: "01:00:00"
+actions:
+  - action: windowsill.shut_down
+    target:
+      entity_id: button.study_shut_down
+    data:
+      warning: "00:10:00"
+```
 
 ## Assistant
 
