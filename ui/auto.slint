@@ -330,7 +330,7 @@ export component AutoPage inherits Rectangle {
                                     if r.state != "": Hint { text: r.state; color: r.bad ? Look.bad : (r.now ? Look.ok : Look.text-dim); font-weight: r.now ? 600 : 400; }
                                 }
                                 VerticalLayout { alignment: center; Button { text: "Edit"; accessible-label: "Edit " + r.name; clicked => { root.edit(i); } } }
-                                VerticalLayout { alignment: center; Switch { checked: r.on; accessible-label: r.name; toggled => { root.turn(i, self.checked); } } }
+                                VerticalLayout { alignment: center; Switch { property <bool> now: r.on; changed now => { self.checked = self.now; } checked: r.on; accessible-label: r.name; toggled => { root.turn(i, self.checked); } } }
                             }
                         }
                         if root.rows.length == 0: Hint { text: "There are none yet."; }

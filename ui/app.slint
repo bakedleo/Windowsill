@@ -1089,7 +1089,7 @@ export component SettingsWindow inherits Window {
                         title: r.title;
                         description: r.text;
                         control-width: 120px;
-                        Switch { checked: r.on; accessible-label: r.title; toggled => { root.share-pc(false, i, self.checked); } }
+                        Switch { checked: r.on; accessible-label: r.title; toggled => { r.on = self.checked; root.share-pc(false, i, self.checked); } }
                     }
                     Rectangle { height: 10px; }
                     SectionTitle { text: "Home Assistant can do"; }
@@ -1098,7 +1098,7 @@ export component SettingsWindow inherits Window {
                         title: r.title;
                         description: r.text;
                         control-width: 120px;
-                        Switch { checked: r.on; accessible-label: r.title; toggled => { root.share-pc(true, i, self.checked); } }
+                        Switch { checked: r.on; accessible-label: r.title; toggled => { r.on = self.checked; root.share-pc(true, i, self.checked); } }
                     }
                     SettingCard {
                         icon: "\u{E839}";
