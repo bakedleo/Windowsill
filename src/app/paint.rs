@@ -215,22 +215,6 @@ impl G {
         }
     }
 
-    /// Draws a square of premultiplied ARGB pixels into a rectangle of another size.
-    pub fn image_in(&self, px: &[u32], side: i32, x: i32, y: i32, w: i32, h: i32) {
-        if side <= 0 || px.len() < (side * side) as usize {
-            return;
-        }
-        unsafe {
-            let mut bmp = std::ptr::null_mut();
-            let _ = GdipCreateBitmapFromScan0(side, side, side * 4, 0x000E_200B /* PixelFormat32bppPARGB */, Some(px.as_ptr() as *const u8), &mut bmp);
-            if !bmp.is_null() {
-                let _ = GdipSetInterpolationMode(self.g, InterpolationModeHighQualityBicubic);
-                let _ = GdipDrawImageRectI(self.g, bmp as *mut GpImage, x, y, w, h);
-                let _ = GdipDisposeImage(bmp as *mut GpImage);
-            }
-        }
-    }
-
     /// Draws premultiplied ARGB pixels, one to one.
     pub fn image(&self, px: &[u32], w: i32, h: i32, x: i32, y: i32) {
         if w <= 0 || h <= 0 || px.len() < (w * h) as usize {

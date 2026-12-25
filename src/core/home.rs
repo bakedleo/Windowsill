@@ -172,6 +172,12 @@ impl Home {
         if matches!(action, Action::Press(p) if !matches!(*p, "play" | "pause")) {
             return;
         }
+        // (from here on the song stands still, or goes on)
+        if let (Action::Press(_), Some(d)) = (action, self.devices.get_mut(id)) {
+            if let Some((at, _)) = song_at(d, now) {
+                (d.position, d.position_age, d.heard) = (Some(at), 0.0, now);
+            }
+        }
         let w = self.wishes.entry(id.to_string()).or_default();
         match action {
             Action::Off => w.asked.clear(),
@@ -237,6 +243,9 @@ impl Home {
         }
     }
 }
+
+/// The common volume of a group, in place of the speaker it is asked of.
+pub const TOGETHER: &str = "together:";
 
 /// Where a song is now, and how long it is, in seconds. None: it is not known.
 pub fn song_at(d: &Device, now: u64) -> Option<(u32, u32)> {

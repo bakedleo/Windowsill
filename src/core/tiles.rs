@@ -16,6 +16,8 @@ pub enum Size {
     Tall,
     /// Two by two: with the controls of its kind.
     Large,
+    /// Four beside each other and two high: with a picture.
+    Banner,
     /// Two beside each other: icon, name and state. (Also for a size of a later version.)
     #[default]
     #[serde(other)]
@@ -30,6 +32,7 @@ impl Size {
             Size::Wide => (2, 1),
             Size::Tall => (1, 2),
             Size::Large => (2, 2),
+            Size::Banner => (4, 2),
         }
     }
 }
@@ -110,6 +113,13 @@ impl Layout {
         (at.0.min(self.columns.saturating_sub(w)), at.1.min(self.rows.saturating_sub(h)))
     }
 
+    /// The widest tile needs four columns.
+    fn narrow(&self, t: &mut Tile) {
+        if t.size.cells().0 > self.columns {
+            t.size = Size::Large;
+        }
+    }
+
     fn free(&self, page: usize, size: Size, at: Spot) -> bool {
         let (w, h) = size.cells();
         at.0 + w <= self.columns && at.1 + h <= self.rows && !self.pages[page].tiles.iter().any(|t| overlap(t, size, at))
@@ -127,6 +137,7 @@ impl Layout {
     /// Puts a tile on `page` where there is room, else on one of the pages after it, if need be a new one.
     /// Returns the page.
     pub fn settle(&mut self, mut t: Tile, page: usize, near: Option<Spot>) -> usize {
+        self.narrow(&mut t);
         let mut page = page.min(self.pages.len() - 1);
         let mut near = near;
         loop {
@@ -149,6 +160,7 @@ impl Layout {
     /// Puts a tile, new or moved, at a spot of a page. What is in its way makes room: it takes the place
     /// the tile left, if it fits there, else the nearest free one.
     pub fn put(&mut self, mut t: Tile, page: usize, at: Spot) {
+        self.narrow(&mut t);
         let page = page.min(self.pages.len() - 1);
         let left = self.page_of(&t.device).filter(|p| *p == page).and_then(|_| self.tile(&t.device)).map(|t| (t.col, t.row));
         self.remove(&t.device);
@@ -189,7 +201,8 @@ impl Layout {
         let mut seen = std::collections::HashSet::new();
         let mut homeless = vec![];
         for i in 0..self.pages.len() {
-            for t in std::mem::take(&mut self.pages[i].tiles) {
+            for mut t in std::mem::take(&mut self.pages[i].tiles) {
+                self.narrow(&mut t);
                 if !seen.insert(t.device.clone()) {
                     continue;
                 }
@@ -239,8 +252,8 @@ pub fn level(d: &Device) -> Option<(u8, u8)> {
     }
 }
 
-/// The sizes a device can have, from small to large.
-pub fn sizes(d: &Device) -> Vec<Size> {
+/// The sizes a device can have on so many columns, from small to large.
+pub fn sizes(d: &Device, columns: usize) -> Vec<Size> {
     let mut out = vec![Size::Small, Size::Wide];
     let tall = level(d).is_some();
     if tall {
@@ -254,6 +267,9 @@ pub fn sizes(d: &Device) -> Vec<Size> {
     };
     if large {
         out.push(Size::Large);
+    }
+    if d.kind == "media_player" && columns >= Size::Banner.cells().0 {
+        out.push(Size::Banner);
     }
     out
 }
@@ -355,6 +371,14 @@ mod tests {
         l.set_grid(3, 3);
         assert_eq!((l.columns, l.rows, l.tiles().count(), at(&l, "c")), (3, 3, 3, (0, 0, 0)));
         whole(&l);
+        // (the widest tile becomes a square one)
+        l.set_grid(4, 3);
+        l.settle(tile("w", Banner, 0, 0), 0, None);
+        l.set_grid(3, 3);
+        assert_eq!(l.tile("w").unwrap().size, Large);
+        l.put(tile("w", Banner, 0, 0), 0, (0, 0));
+        whole(&l);
+        l.remove("w");
         l.set_grid(99, 0);
         assert_eq!((l.columns, l.rows), (8, 3));
         for _ in 0..3 {
@@ -378,12 +402,12 @@ mod tests {
     #[test]
     fn sizes_follow_the_kind() {
         let d = |kind: &str| Device { kind: kind.into(), ..Default::default() };
-        assert_eq!(sizes(&d("scene")), [Small, Wide]);
-        assert_eq!(sizes(&d("light")), [Small, Wide]);
+        assert_eq!(sizes(&d("scene"), 4), [Small, Wide]);
+        assert_eq!(sizes(&d("light"), 4), [Small, Wide]);
         let dim = Device { can_dim: true, on: Some(true), brightness: Some(40), ..d("light") };
-        assert_eq!((sizes(&dim), level(&dim)), (vec![Small, Wide, Tall, Large], Some((40, 1))));
+        assert_eq!((sizes(&dim, 4), level(&dim)), (vec![Small, Wide, Tall, Large], Some((40, 1))));
         for k in ["scene", "light", "climate", "media_player", "lock", "sensor"] {
-            assert!(sizes(&d(k)).contains(&first_size(&d(k))));
+            assert!(sizes(&d(k), 3).contains(&first_size(&d(k))));
         }
     }
 

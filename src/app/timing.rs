@@ -22,6 +22,8 @@ pub struct Timing {
     timers: Timers,
     /// What the popup shows of them, to notice when it is no longer right.
     rows: Vec<Row>,
+    /// The same for how far the song is.
+    song: Option<(u32, u32)>,
     waiting: Vec<Waiting>,
     /// When the full-screen window was first gone.
     clear_since: Option<u64>,
@@ -146,8 +148,9 @@ impl App {
         let over = self.timing.timers.tick(now, self.is_online());
         self.ring(over);
         let rows = self.timer_rows();
-        if rows != self.timing.rows {
-            self.timing.rows = rows;
+        let song = self.song();
+        if rows != self.timing.rows || song != self.timing.song {
+            (self.timing.rows, self.timing.song) = (rows, song);
             if panel::is_open() {
                 panel::update(self.panel_state());
             }

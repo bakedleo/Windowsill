@@ -9,11 +9,11 @@ use crate::app::gdi::{fill, Buffer};
 use crate::app::graph::{self, Graph};
 use crate::app::look;
 use crate::app::paint::G;
-use crate::app::pictures::{Art, SIDE};
+use crate::app::pictures::Art;
 use crate::app::sys::{mono_ms, wide};
 use crate::app::text::{self, colorref, font, measure, Align, Font};
 use crate::app::theme::{self, Palette};
-use crate::app::tiles::{grid_size, Now, TileView};
+use crate::app::tiles::{grid_size, Mate, Now, TileView};
 use crate::app::ui_queue::{push, Cmd};
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -200,9 +200,19 @@ pub struct State {
     pub ran: Option<String>,
     /// Covers of what the media players play.
     pub art: Vec<(String, Arc<Art>)>,
+    /// The speakers that can play together with those on the screen.
+    pub mates: Vec<(String, Vec<Mate>)>,
+    /// Where the song on the open page is, and how long it is.
+    pub song: Option<(u32, u32)>,
     /// The last day of the sensor whose page is open.
     pub graph: Option<Arc<Graph>>,
     pub timers: Vec<windowsill::core::timers::Row>,
+}
+
+impl State {
+    fn now(&self) -> Now<'_> {
+        Now { online: self.online, ran: self.ran.as_deref(), art: &self.art, mates: &self.mates, song: self.song }
+    }
 }
 
 pub const AMBER: u32 = 0xffd76a;
@@ -265,7 +275,12 @@ pub enum Draw {
         fill: u32,
         radius: f32,
     },
-    Picture(Arc<Art>),
+    Picture {
+        art: Arc<Art>,
+        radius: f32,
+        /// Darker at the bottom, for words on it.
+        shade: bool,
+    },
     Swatch {
         color: u32,
         chosen: bool,
@@ -321,6 +336,7 @@ fn same(a: &Act, b: &Act) -> bool {
         (Act::Slide { device: a, .. }, Act::Slide { device: b, .. }) => a == b,
         (Act::Do { device: a, action: Action::On | Action::Off }, Act::Do { device: b, action: Action::On | Action::Off }) => a == b,
         (Act::Do { device: a, action: Action::Press("play" | "pause") }, Act::Do { device: b, action: Action::Press("play" | "pause") }) => a == b,
+        (Act::Do { device: a, action: Action::Group(x, _) }, Act::Do { device: b, action: Action::Group(y, _) }) => a == b && x == y,
         (Act::Do { device: a, action: Action::Mute(_) }, Act::Do { device: b, action: Action::Mute(_) }) => a == b,
         _ => a == b,
     }
@@ -692,10 +708,10 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
             y += 164.0;
         }
         View::Grid { tiles, .. } => {
-            m.grid(p, &Now { online: state.online, ran: state.ran.as_deref(), art: &state.art }, tiles);
+            m.grid(p, &state.now(), tiles);
         }
         View::Page { id, device, .. } => {
-            let now = Now { online: state.online, ran: state.ran.as_deref(), art: &state.art };
+            let now = state.now();
             // (on a wide popup it stays together in the middle)
             m.w = width.min(W);
             m.dx = (width - m.w) / 2.0;
@@ -1056,7 +1072,12 @@ impl Panel {
                         }
                     }
                     Draw::Graph { graph, color } => graph::paint(&g, dc, r, s, p, *color, graph, self.over),
-                    Draw::Picture(art) => g.image_in(&art.px, SIDE as i32, r.left, r.top, w, h),
+                    Draw::Picture { art, radius, shade } => {
+                        g.image(&art.cut(w as u32, h as u32, (radius * s).round() as u32, *shade), w, h, r.left, r.top);
+                        if hot && e.act.is_some() {
+                            g.round_rect(r.left, r.top, w, h, radius * s, 0xffffff, if is(&self.pressed, e) { 34 } else { 16 });
+                        }
+                    }
                     Draw::Slider { level, low, track, fill } => {
                         let k = 8.0 * s;
                         let (l, len) = (r.left as f32 + k, w as f32 - 2.0 * k);
@@ -1185,6 +1206,8 @@ pub fn picture(t: &TileView, now: &Now, pal: &Palette, s: f32) -> (i32, i32, Vec
     let (w, h) = (m.px(w - 2.0 * left), m.px(h - top));
     let plan = Plan { els: m.els, w, head: h, body: 0, foot: 0, fixed: None, over: 0, lights: vec![] };
     let state = State {
+        mates: vec![],
+        song: None,
         grid: (0, 0),
         view: View::Welcome,
         online: now.online,

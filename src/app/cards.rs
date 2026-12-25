@@ -206,7 +206,7 @@ impl Maker {
     }
 
     /// A button that opens the list of modes.
-    fn dropdown(&mut self, p: &Palette, x: f32, y: f32, w: f32, id: &str, label: &str) {
+    pub(super) fn dropdown(&mut self, p: &Palette, x: f32, y: f32, w: f32, id: &str, label: &str) {
         let look = Draw::Box { color: look::key(p), border: None, radius: 9.0, hot: Some(clear(p.text, 0.2)) };
         self.put(x, y, w, 34.0, look, Some(Act::Choose { device: id.into() }));
         self.text(x + 12.0, y, w - 40.0, 34.0, label, 13.0, 400, p.text);
@@ -339,7 +339,7 @@ impl Maker {
 
     fn device_icon(&mut self, p: &Palette, room: &Room, id: &str, d: &Device, usable: bool, y: f32) {
         if let Some((_, art)) = room.art.iter().find(|(of, _)| of == id && usable) {
-            self.put(20.0, y + 9.0, 34.0, 34.0, Draw::Picture(art.clone()), None);
+            self.put(20.0, y + 9.0, 34.0, 34.0, Draw::Picture { art: art.clone(), radius: 5.0, shade: false }, None);
             return;
         }
         let on = d.on == Some(true);

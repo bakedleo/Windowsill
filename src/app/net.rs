@@ -99,6 +99,11 @@ pub fn demo(rt: &tokio::runtime::Runtime, run: u64) -> Link {
         say(NetMsg::Message(FromHome::Assist { on: true, voice: true }));
         while let Some(m) = rx.recv().await {
             if let ToHome::Say(text) = m {
+                if let Some((id, picture)) = home.picture(&text) {
+                    let art = Some(Arc::new(pictures::made_up(&picture)));
+                    say(NetMsg::Picture { id, picture, art });
+                    continue;
+                }
                 // (about as long as a light takes)
                 tokio::time::sleep(Duration::from_millis(120)).await;
                 for a in home.answer(&text) {

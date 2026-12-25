@@ -1,7 +1,7 @@
 //! The tiles of the popup, and the page of one device.
 
 use crate::app::cards::{self, device_icon, Face};
-use crate::app::look::{hues, in_its_color, look, Light, Look, ICON};
+use crate::app::look::{hues, in_its_color, look, Light, Look, ICON, INK};
 use crate::app::panel::{Act, Draw, Maker};
 use crate::app::pictures::Art;
 use crate::app::text::{font, measure, Align};
@@ -9,7 +9,7 @@ use crate::app::theme::Palette;
 use std::sync::Arc;
 use windowsill::core::appearance::{clear, mix};
 use windowsill::core::glyph;
-use windowsill::core::home::{number, reading, with_unit, word};
+use windowsill::core::home::{clock, middle, number, reading, with_unit, word, TOGETHER};
 use windowsill::core::pc::is_own;
 use windowsill::core::protocol::{Action, Device};
 use windowsill::core::tiles::{self, Size};
@@ -51,9 +51,33 @@ pub struct Now<'a> {
     pub online: bool,
     pub ran: Option<&'a str>,
     pub art: &'a [(String, Arc<Art>)],
+    pub mates: &'a [(String, Vec<Mate>)],
+    pub song: Option<(u32, u32)>,
+}
+
+/// A speaker that can play with another one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mate {
+    pub id: String,
+    pub name: String,
+    /// It does.
+    pub on: bool,
+    pub level: Option<u8>,
 }
 
 impl Now<'_> {
+    fn mates(&self, id: &str) -> &[Mate] {
+        self.mates.iter().find(|m| m.0 == id).map_or(&[], |m| &m.1)
+    }
+
+    /// "Living room", or "Living room + 1" while another one plays along.
+    fn together(&self, id: &str, name: &str) -> String {
+        match self.mates(id).iter().filter(|m| m.on).count() {
+            0 => name.into(),
+            n => format!("{name} + {n}"),
+        }
+    }
+
     fn reaches(&self, id: &str) -> bool {
         self.online || is_own(id)
     }
@@ -117,6 +141,14 @@ fn brief(d: &Device) -> String {
             None => word(d),
         },
         _ => cards::sub(d),
+    }
+}
+
+/// The song, and who plays it.
+fn song(d: &Device) -> (Option<String>, Option<String>) {
+    match (&d.song, &d.title) {
+        (Some(s), _) => (Some(s.clone()), d.by.clone()),
+        (None, t) => (t.clone(), None),
     }
 }
 
@@ -285,7 +317,37 @@ impl Maker {
         let open = Act::Open { device: id.into() };
         let level = tiles::level(d);
         let icon = t.icon.clone();
+        let art = now.art.iter().find(|a| a.0 == id && usable).map(|a| a.1.clone());
         match t.size {
+            Size::Banner => {
+                self.put(x, y, w, h, plain(&l), Some(open.clone()));
+                self.cover(&l, art, &icon, (x + 12.0, y + 12.0), 138.0, 12.0);
+                let (tx, tw) = (x + 164.0, w - 176.0);
+                let (first, by) = song(d);
+                let (first, by) = if usable { (first, by) } else { (None, None) };
+                let name = now.together(id, &t.name);
+                let lines = match first {
+                    Some(f) => [f, by.unwrap_or_default(), name],
+                    None => [name, brief(d), String::new()],
+                };
+                self.text(tx, y + 16.0, tw, 22.0, &lines[0], 16.0, 600, l.text);
+                self.text(tx, y + 40.0, tw, 18.0, &lines[1], 13.0, 400, l.dim);
+                self.text(tx, y + 60.0, tw, 17.0, &lines[2], 12.0, 400, l.dim);
+                if usable {
+                    self.keys(&l, id, d, x + 160.0, y + h - 60.0, 10.0);
+                }
+            }
+            Size::Large if d.kind == "media_player" && art.is_some() => {
+                self.put(x, y, w, h, plain(&l), None);
+                self.put(x, y, w, h, Draw::Picture { art: art.unwrap(), radius: ROUND, shade: true }, Some(open));
+                let (first, by) = song(d);
+                self.text(x + 12.0, y + h - 48.0, w - 24.0, 19.0, &first.unwrap_or(t.name.clone()), 14.0, 600, 0xffffff);
+                self.text(x + 12.0, y + h - 29.0, w - 24.0, 17.0, &by.unwrap_or_else(|| now.together(id, &t.name)), 12.0, 400, 0xe2e6e8);
+                if let Some(a) = tap {
+                    let icon = if a == (Act::Do { device: id.into(), action: Action::Press("pause") }) { "pause" } else { "play" };
+                    self.disc(x + w - 52.0, y + 8.0, 44.0, 0xffffff, icon, 26.0, INK, Some(a));
+                }
+            }
             Size::Small => {
                 self.put(x, y, w, h, plain(&l), Some(tap.unwrap_or(open)));
                 let state = match d.kind.as_str() {
@@ -351,9 +413,9 @@ impl Maker {
                 let chip = cards::is_chip(d);
                 self.put(x, y, w, h, plain(&l), Some(if chip { tap.clone().unwrap_or(open.clone()) } else { open.clone() }));
                 let top = if large { y + 12.0 } else { y + (h - 40.0) / 2.0 };
-                let art = now.art.iter().find(|a| a.0 == id && usable).map(|a| a.1.clone());
+                let side = if art.is_some() { 48.0 } else { 40.0 };
                 match art {
-                    Some(a) => self.put(x + 10.0, top, 40.0, 40.0, Draw::Picture(a), Some(tap.clone().unwrap_or(open))),
+                    Some(a) => self.put(x + 10.0, y + (h - side) / 2.0, side, side, Draw::Picture { art: a, radius: 10.0, shade: false }, Some(tap.clone().unwrap_or(open))),
                     None => {
                         self.disc(x + 10.0, top, 40.0, l.disc, &icon, 40.0 * ICON, l.icon, tap);
                     }
@@ -367,10 +429,13 @@ impl Maker {
                 };
                 let (name, state) = match d.kind.as_str() {
                     // what plays comes first
-                    "media_player" if d.title.is_some() && usable => (state, t.name.clone()),
+                    "media_player" if d.title.is_some() && usable => {
+                        let playing = !matches!(d.state.as_deref(), Some("paused"));
+                        (song(d).0.unwrap_or(state), if playing { now.together(id, &t.name) } else { word(d) })
+                    }
                     _ => (t.name.clone(), state),
                 };
-                let (tx, tw) = (x + 58.0, w - 66.0);
+                let (tx, tw) = (x + 18.0 + side, w - 26.0 - side);
                 if d.kind == "sensor" && usable && state.chars().count() <= 10 {
                     self.text(tx, top - 4.0, tw, 26.0, &state, 17.0, 600, l.text);
                     self.text(tx, top + 21.0, tw, 18.0, &t.short, 12.0, 400, l.dim);
@@ -385,6 +450,113 @@ impl Maker {
                 }
             }
         }
+    }
+
+    /// What plays, as a square; without a picture the icon in its place.
+    fn cover(&mut self, l: &Look, art: Option<Arc<Art>>, icon: &str, (x, y): (f32, f32), side: f32, radius: f32) {
+        match art {
+            Some(art) => self.put(x, y, side, side, Draw::Picture { art, radius, shade: false }, None),
+            None => {
+                self.put(x, y, side, side, Draw::Tile { color: l.disc, radius, raised: false, glow: None }, None);
+                self.icon(x, y, side, side, icon, side * 0.42, l.icon);
+            }
+        }
+    }
+
+    /// Back, play or pause, and on, from `x` on. 156 wide with a gap of 10.
+    fn keys(&mut self, l: &Look, id: &str, d: &Device, x: f32, y: f32, gap: f32) {
+        let state = d.state.as_deref().unwrap_or("");
+        let live = !matches!(state, "off" | "standby" | "");
+        let act = |ok: bool, name: &'static str| (ok && live).then(|| Act::Do { device: id.into(), action: Action::Press(name) });
+        let (icon, main) = match matches!(state, "playing" | "buffering") {
+            true if can(d, "pause") => ("pause", act(true, "pause")),
+            true => ("stop", act(can(d, "stop"), "stop")),
+            false => ("play", act(can(d, "play"), "play")),
+        };
+        let mut x = x;
+        for (side, icon, size, a) in
+            [(44.0, "skip-previous", 26.0, act(can(d, "previous"), "previous")), (48.0, icon, 28.0, main), (44.0, "skip-next", 26.0, act(can(d, "next"), "next"))]
+        {
+            let (back, ink) = match (side > 45.0, a.is_some()) {
+                (true, true) => (0xf4f6f7, INK),
+                (_, ok) => (clear(l.text, 0.0), if ok { l.text } else { mix(l.text, l.back, 0.6) }),
+            };
+            self.disc(x, y + (48.0 - side) / 2.0, side, back, icon, size, ink, a);
+            x += side + gap;
+        }
+    }
+
+    /// The page of something that plays: what, how far, how loud and where. Returns where it ends.
+    fn music(&mut self, p: &Palette, now: &Now, id: &str, d: &Device, l: &Look, mut y: f32) -> f32 {
+        let (x, w) = (22.0, self.w - 44.0);
+        let art = now.art.iter().find(|a| a.0 == id).map(|a| a.1.clone());
+        self.cover(l, art, device_icon(d), ((self.w - 150.0) / 2.0, y), 150.0, 16.0);
+        y += 162.0;
+        let (first, by) = song(d);
+        self.centered(16.0, y, self.w - 32.0, 24.0, &first.unwrap_or_else(|| word(d)), 17.0, 600, p.text);
+        y += 25.0;
+        if let Some(by) = by {
+            self.centered(16.0, y, self.w - 32.0, 19.0, &by, 13.0, 400, p.text_dim);
+            y += 20.0;
+        }
+        y += 8.0;
+        if let Some((at, length)) = now.song {
+            self.progress(l, x, y, w, (at * 100 / length.max(1)) as u8);
+            self.text(x, y + 8.0, 80.0, 16.0, &clock(at), 12.0, 400, p.text_dim);
+            let f = font(12.0, 400, self.s);
+            self.put(x + w - 80.0, y + 8.0, 80.0, 16.0, Draw::Text { text: clock(length), font: f, color: p.text_dim, align: Align::Right }, None);
+            y += 30.0;
+        }
+        if ["play", "pause", "stop", "next", "previous"].iter().any(|c| can(d, c)) {
+            self.keys(l, id, d, (self.w - 172.0) / 2.0, y, 18.0);
+            y += 58.0;
+        }
+        let mates = now.mates(id);
+        let level = d.level.filter(|_| can(d, "level"));
+        let slider = |m: &mut Maker, x: f32, y: f32, w: f32, device: String, level: u8| {
+            m.put(x, y, w, 28.0, Draw::Slider { level, low: 0, track: clear(p.text, 0.18), fill: l.fill }, Some(Act::Slide { device, level, done: true }));
+        };
+        if let Some(own) = level {
+            let muted = d.muted == Some(true);
+            let act = can(d, "mute").then(|| Act::Do { device: id.into(), action: Action::Mute(!muted) });
+            self.disc(x - 8.0, y, 36.0, clear(p.text, 0.0), if muted { "volume-off" } else { "volume-high" }, 21.0, p.text, act);
+            let playing: Vec<(String, u8)> = mates.iter().filter(|m| m.on).filter_map(|m| Some((m.id.clone(), m.level?))).chain([(id.to_string(), own)]).collect();
+            let (device, level) = if playing.len() > 1 { (format!("{TOGETHER}{id}"), middle(&playing)) } else { (id.to_string(), own) };
+            slider(self, x + 30.0, y + 4.0, w - 76.0, device, level);
+            let f = font(12.0, 400, self.s);
+            self.put(x + w - 44.0, y + 4.0, 44.0, 28.0, Draw::Text { text: format!("{level}%"), font: f, color: p.text_dim, align: Align::Right }, None);
+            y += 44.0;
+        }
+        if d.modes.len() > 1 {
+            let name = d.mode.as_ref().and_then(|m| d.modes.iter().find(|x| x.id == *m)).map_or("Choose", |m| &m.name);
+            self.text(x, y, 70.0, 34.0, "Source", 13.0, 400, p.text);
+            self.dropdown(p, x + 74.0, y, w - 74.0, id, name);
+            y += 44.0;
+        }
+        if !mates.is_empty() {
+            self.text(x, y, w, 22.0, "Play in", 13.0, 600, p.text);
+            y += 26.0;
+            // (the speaker of this page always plays along)
+            let own = Mate { id: id.into(), name: d.name.clone(), on: true, level };
+            for m in [&own].into_iter().chain(mates) {
+                let act = (m.id != id).then(|| Act::Do { device: id.into(), action: Action::Group(m.id.clone(), !m.on) });
+                self.put(x - 6.0, y, 158.0, 38.0, Draw::Box { color: p.bg, border: None, radius: 10.0, hot: Some(p.hover) }, act);
+                let (back, ink) = l.chosen;
+                if m.on {
+                    self.disc(x, y + 7.0, 24.0, back, "check", 16.0, ink, None);
+                } else {
+                    self.put(x, y + 7.0, 24.0, 24.0, Draw::Box { color: p.bg, border: Some(p.text_faint), radius: 12.0, hot: None }, None);
+                }
+                self.text(x + 34.0, y, 114.0, 38.0, &m.name, 13.0, 400, p.text);
+                match m.level.filter(|_| m.on) {
+                    Some(level) => slider(self, x + 156.0, y + 5.0, w - 156.0, m.id.clone(), level),
+                    None if !m.on => self.text(x + 164.0, y, w - 164.0, 38.0, "Off", 12.0, 400, p.text_dim),
+                    None => {}
+                }
+                y += 42.0;
+            }
+        }
+        y
     }
 
     fn progress(&mut self, l: &Look, x: f32, y: f32, w: f32, percent: u8) {
@@ -560,9 +732,8 @@ impl Maker {
         let on = d.on == Some(true);
         let has = |what: &str| can(d, what);
         let level = tiles::level(d).filter(|_| d.kind != "media_player" && !(d.kind == "fan" && !cards::speeds(d).is_empty()));
-        if let Some((_, art)) = now.art.iter().find(|a| a.0 == id) {
-            self.put(mid - 68.0, y, 136.0, 136.0, Draw::Picture(art.clone()), None);
-            y += 148.0;
+        if d.kind == "media_player" && !matches!(d.state.as_deref(), Some("off" | "standby") | None) {
+            return self.music(p, now, id, d, &l, y) + 8.0;
         }
         if let Some((level, low)) = level {
             let (w, h) = (112.0, 250.0);

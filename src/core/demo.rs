@@ -9,6 +9,7 @@ use crate::core::tiles::{first_size, Layout, Page, Size, Tile};
 use crate::core::timers::Told;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::time::Instant;
 
 pub const HOME: &str = "Demo home";
 
@@ -16,6 +17,8 @@ pub struct Demo {
     rooms: Vec<Room>,
     devices: HashMap<String, Device>,
     timers: u32,
+    /// Since when the song plays from where it was.
+    since: Instant,
 }
 
 const SONGS: [&str; 3] = ["The Quiet Lakes - Slow Morning", "Ada Finch - Paper Boats", "Northern Porch - Late Train"];
@@ -36,6 +39,29 @@ fn house() -> Vec<(&'static str, &'static str, Vec<(&'static str, Device)>)> {
     let d = |kind: &str, name: &str| Device { kind: kind.into(), name: name.into(), available: true, ..Default::default() };
     let light = |name: &str, on: bool, level: u8| Device { on: Some(on), can_dim: true, brightness: on.then_some(level), ..d("light", name) };
     let sensor = |name: &str, class: &str, icon: &str, text: &str, unit: &str| Device { class: s(class), icon: s(icon), text: s(text), unit: s(unit), ..d("sensor", name) };
+    let speaker = |name: &str, level: u8| Device {
+        on: Some(false),
+        state: s("idle"),
+        text: s("Idle"),
+        level: Some(level),
+        can: all(&["play", "pause", "level"]),
+        mates: vec!["media_player.speaker".into()],
+        ..d("media_player", name)
+    };
+    let plays = |d: Device, song: usize, state: &str| {
+        let (by, title) = SONGS[song].split_once(" - ").unwrap_or_default();
+        Device {
+            state: s(state),
+            on: Some(state == "playing"),
+            title: s(SONGS[song]),
+            song: s(title),
+            by: s(by),
+            length: Some(188),
+            position: Some(31),
+            picture: s(SONGS[song]),
+            ..d
+        }
+    };
     vec![
         (
             "Living room",
@@ -59,9 +85,13 @@ fn house() -> Vec<(&'static str, &'static str, Vec<(&'static str, Device)>)> {
                         level: Some(35),
                         muted: Some(false),
                         can: all(&["play", "pause", "next", "previous", "level", "mute", "turn_on", "turn_off"]),
-                        ..d("media_player", "Speaker")
+                        picture: s(SONGS[0]),
+                        ..d("media_player", "Living room speaker")
                     },
                 ),
+                ("media_player.kitchen", speaker("Kitchen speaker", 24)),
+                ("media_player.patio", plays(speaker("Patio speaker", 20), 1, "paused")),
+                ("media_player.bedroom", plays(speaker("Bedroom speaker", 15), 2, "playing")),
                 (
                     "climate.thermostat",
                     Device {
@@ -182,7 +212,7 @@ fn read(name: &str, data: &Value) -> Option<Action> {
 
 impl Default for Demo {
     fn default() -> Self {
-        let mut home = Demo { rooms: vec![], devices: HashMap::new(), timers: 0 };
+        let mut home = Demo { rooms: vec![], devices: HashMap::new(), timers: 0, since: Instant::now() };
         for (name, icon, devices) in house() {
             home.rooms.push(Room { id: name.into(), name: name.into(), icon: s(icon), devices: devices.iter().map(|d| d.0.to_string()).collect() });
             for (id, mut d) in devices {
@@ -201,6 +231,11 @@ impl Demo {
 
     fn change(&mut self, id: &str, name: &str, data: &Value) -> Option<FromHome> {
         let d = self.devices.get_mut(id)?;
+        if d.length.is_some() && matches!(name, "play" | "pause" | "next" | "previous") {
+            let gone = if d.state.as_deref() == Some("playing") { self.since.elapsed().as_secs() as u32 } else { 0 };
+            d.position = d.position.map(|p| (p + gone).min(214));
+            self.since = Instant::now();
+        }
         let state = |d: &mut Device, to: &str| d.state = s(to);
         match name {
             "open" => (state(d, "open"), d.level = d.level.map(|_| 100)).0,
@@ -218,10 +253,23 @@ impl Demo {
                 let title = SONGS[(now + step) % SONGS.len()];
                 d.title = s(title);
                 (d.by, d.song) = title.split_once(" - ").map_or((None, s(title)), |(by, song)| (s(by), s(song)));
-                d.position = Some(0);
+                (d.position, d.picture) = (Some(0), s(title));
             }
             _ => {
                 let action = read(name, data)?;
+                if let Action::Group(with, on) = &action {
+                    let (with, on) = (with.clone(), *on);
+                    apply(&action, d);
+                    d.position_age = self.since.elapsed().as_secs_f64();
+                    let led = d.clone();
+                    let other = self.devices.get_mut(&with)?;
+                    apply(&Action::Group(id.into(), on), other);
+                    if on {
+                        *other =
+                            Device { name: other.name.clone(), mates: other.mates.clone(), group: other.group.clone(), level: other.level, can: other.can.clone(), ..led.clone() };
+                    }
+                    return Some(FromHome::State { id: id.into(), device: led });
+                }
                 apply(&action, d);
                 match (d.kind.as_str(), &action) {
                     ("cover", Action::Level(l)) => state(d, if *l > 0 { "open" } else { "closed" }),
@@ -232,6 +280,7 @@ impl Demo {
             }
         }
         dress(d);
+        d.position_age = self.since.elapsed().as_secs_f64();
         Some(FromHome::State { id: id.into(), device: d.clone() })
     }
 
@@ -277,6 +326,13 @@ impl Demo {
         };
         out.push(news("answer", text.trim()));
         out
+    }
+
+    /// The device whose picture is asked for, and the mark of that.
+    pub fn picture(&self, text: &str) -> Option<(String, String)> {
+        let m: Value = serde_json::from_str(text).ok()?;
+        let id = m["id"].as_str().filter(|_| m["type"] == "picture")?;
+        Some((id.into(), self.devices.get(id)?.picture.clone()?))
     }
 
     /// What Home Assistant would send back for a message of the app.
@@ -329,7 +385,7 @@ impl Demo {
             popup.settle(Tile { device: id.into(), size, name, icon, ..Default::default() }, page, None);
         };
         for (id, size) in [
-            ("media_player.speaker", Some(Size::Large)),
+            ("media_player.speaker", Some(Size::Banner)),
             ("climate.thermostat", Some(Size::Large)),
             ("light.ceiling", Some(Size::Wide)),
             ("light.floor_lamp", Some(Size::Wide)),
@@ -346,6 +402,8 @@ impl Demo {
         ] {
             put(0, id, size);
         }
+        put(1, "media_player.patio", Some(Size::Large));
+        put(1, "media_player.bedroom", Some(Size::Wide));
         for id in ["light.bedside", "fan.ceiling", "binary_sensor.window"] {
             put(1, id, None);
         }
@@ -392,8 +450,8 @@ mod tests {
         assert_eq!(word(&after("climate.thermostat", Action::Mode("cool".into()))), "Idle");
         assert_eq!(word(&after("climate.thermostat", Action::Target(60.0))), "Cooling");
         assert_eq!(after("media_player.speaker", Action::Press("previous")).title.as_deref(), Some(SONGS[2]));
-        // the light, the lamp and the speaker of the living room; and the answer
-        assert_eq!(home.answer(&all_off(6, "Living room")).len(), 4);
+        // the light, the lamp and two speakers of the living room; and the answer
+        assert_eq!(home.answer(&all_off(6, "Living room")).len(), 5);
         // a scene has no state
         assert_eq!(home.answer(&command(7, "scene.movie", &Action::Press("run"))).len(), 1);
         assert!(home.answer("{}").is_empty());

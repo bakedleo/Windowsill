@@ -9,7 +9,7 @@ use windowsill::core::pc::is_own;
 use windowsill::core::protocol::Device;
 
 const WHITE: u32 = 0xffffff;
-const INK: u32 = 0x12181a;
+pub const INK: u32 = 0x12181a;
 
 /// How strong the colors are, how bright it all is, how much what is on glows, and how far tiles stand out.
 const COLOR: f32 = 0.75;

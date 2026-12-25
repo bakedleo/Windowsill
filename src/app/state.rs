@@ -10,7 +10,7 @@ use crate::app::net::{self, Link, NetMsg, Target};
 use crate::app::numbers::Known;
 use crate::app::panel::{self, Act, Light, NoticeRow, Question, RoomRow, State, View};
 use crate::app::pictures::Art;
-use crate::app::tiles::{self, TileView};
+use crate::app::tiles::{self, Mate, TileView};
 use crate::app::timing::Timing;
 use crate::app::tray::{self, Look, MenuItem, Spec};
 use crate::app::ui::{PAGE_CONNECTION, PAGE_POPUP, PAGE_UPDATES};
@@ -26,7 +26,7 @@ use windowsill::core::button::{is_button, Run};
 use windowsill::core::chat::Chat;
 use windowsill::core::demo::Demo;
 use windowsill::core::glyph;
-use windowsill::core::home::{badge, from_level, short_name, stepped, Home};
+use windowsill::core::home::{badge, from_level, group_volumes, short_name, song_at, stepped, Home, TOGETHER};
 use windowsill::core::limit::Side;
 use windowsill::core::notice::{self, History, Notice, Used};
 use windowsill::core::pc::{self as pc_core, Facts, PcAction, Plan};
@@ -120,6 +120,8 @@ pub struct App {
     pub(super) note: Option<(String, u64)>,
     slid_at: u64,
     slide: Option<(String, u8)>,
+    /// While the common volume of a group moves: whose, and the volumes it began with.
+    together: Option<(String, Vec<(String, u8)>)>,
     /// Numbers that are still being changed with plus and minus: what to send, and when.
     steps: HashMap<String, (Action, u64)>,
     /// What waits for a yes.
@@ -195,6 +197,7 @@ impl App {
             note: None,
             slid_at: 0,
             slide: None,
+            together: None,
             steps: HashMap::new(),
             ask: None,
             ran: None,
@@ -536,6 +539,9 @@ impl App {
                 self.save();
             }
             NetMsg::Message(FromHome::Rooms { rooms, devices }) => {
+                let mut devices = devices;
+                let now = sys::mono_ms();
+                devices.values_mut().for_each(|d| d.heard = now);
                 self.home.set_rooms(rooms, devices);
                 let all: Vec<(String, Device)> = self.home.known().filter(|(_, d)| d.kind == "sensor").map(|(id, d)| (id.clone(), d.clone())).collect();
                 all.iter().for_each(|(id, d)| self.number_came(id, d));
@@ -563,7 +569,8 @@ impl App {
                     self.save();
                 }
             }
-            NetMsg::Message(FromHome::State { id, device }) => {
+            NetMsg::Message(FromHome::State { id, mut device }) => {
+                device.heard = sys::mono_ms();
                 self.watch(&id, &device);
                 self.number_came(&id, &device);
                 self.home.set_device(id, device);
@@ -762,7 +769,35 @@ impl App {
             art,
             graph: self.graph(),
             timers: self.timer_rows(),
+            mates: self.shown_devices().into_iter().filter_map(|id| Some((self.mates(&id)?, id))).map(|(m, id)| (id, m)).collect(),
+            song: self.song(),
         }
+    }
+
+    /// The speakers that can play with this one, by name. None: there are none.
+    fn mates(&self, id: &str) -> Option<Vec<Mate>> {
+        let of = self.home.device(id).filter(|d| d.available && !d.mates.is_empty())?;
+        let mate = |id: &String| {
+            let d = self.home.device(id)?;
+            Some(Mate { name: self.name_of(id, &d), on: of.group.contains(id), level: d.level.filter(|_| d.can.iter().any(|c| c == "level")), id: id.clone() })
+        };
+        let mut all: Vec<Mate> = of.mates.iter().filter_map(mate).collect();
+        all.sort_by_key(|m| m.name.to_lowercase());
+        Some(all)
+    }
+
+    /// Where the song on the open page is.
+    pub(super) fn song(&self) -> Option<(u32, u32)> {
+        match &self.screen {
+            Screen::Page(id) | Screen::Pinned(id) => song_at(&self.home.device(id)?, sys::mono_ms()),
+            _ => None,
+        }
+    }
+
+    /// The volumes of all that play together with this one.
+    fn volumes(&self, id: &str) -> Vec<(String, u8)> {
+        let group = self.home.device(id).map(|d| d.group).unwrap_or_default();
+        [id.to_string()].into_iter().chain(group).filter_map(|id| Some((self.home.device(&id)?.level?, id))).map(|(l, id)| (id, l)).collect()
     }
 
     fn notice_rows(&self) -> Vec<NoticeRow> {
@@ -1125,6 +1160,23 @@ impl App {
     /// While a slider moves, only some of its steps are sent, and always the last one.
     fn slide(&mut self, device: String, level: u8, done: bool) {
         let now = sys::mono_ms();
+        if let Some(id) = device.strip_prefix(TOGETHER) {
+            if self.together.as_ref().is_none_or(|t| t.0 != id) {
+                self.together = Some((id.to_string(), self.volumes(id)));
+            }
+            let all = self.together.as_ref().map(|t| group_volumes(&t.1, level)).unwrap_or_default();
+            if done || now >= self.slid_at + SLIDE_MS {
+                self.slid_at = now;
+                all.into_iter().for_each(|(id, l)| self.act(&id, Action::Level(l)));
+            } else {
+                let seq = self.next_seq();
+                all.into_iter().for_each(|(id, l)| self.home.wish(&id, &Action::Level(l), seq, now));
+            }
+            if done {
+                self.together = None;
+            }
+            return;
+        }
         let Some((action, follow)) = self.level(&device, level) else {
             return;
         };

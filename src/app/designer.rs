@@ -317,7 +317,7 @@ impl App {
                 self.change_tile(&format!("name {chosen}"), |t| t.own_name = name);
             }
             Do::SetSize(i) => {
-                if let Some(size) = self.device(&chosen).and_then(|d| tiles::sizes(&d).get(i.max(0) as usize).copied()) {
+                if let Some(size) = self.device(&chosen).and_then(|d| tiles::sizes(&d, self.settings.popup.columns).get(i.max(0) as usize).copied()) {
                     self.design("", |l| l.resize(&chosen, size));
                     // (a full page may have passed it on)
                     self.design.page = self.settings.popup.page_of(&chosen).unwrap_or(page);
@@ -425,7 +425,7 @@ impl App {
         if let Some((_, _, _, _, i)) = drawn.get(&t.id).filter(|d| d.0 == t && d.1 == online && d.2 == pal && d.3 == scale.to_bits()) {
             return i.clone();
         }
-        let (pw, ph, px) = panel::picture(&t, &Now { online, ran: None, art: &[] }, &pal, scale);
+        let (pw, ph, px) = panel::picture(&t, &Now { online, ran: None, art: &[], mates: &[], song: None }, &pal, scale);
         let bytes: Vec<u8> = px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, (p >> 24) as u8]).collect();
         let i = Image::from_rgba8_premultiplied(slint::SharedPixelBuffer::clone_from_slice(&bytes, pw as u32, ph as u32));
         drawn.insert(t.id.clone(), (t, online, pal, scale.to_bits(), i.clone()));
@@ -517,13 +517,14 @@ impl App {
             }
             w.set_d_tile_usual(s(&t.name));
             w.set_d_tile_icon(self.icon_image(&self.tile_view(t).icon));
-            let sizes = d.as_ref().map(tiles::sizes).unwrap_or_default();
+            let sizes = d.as_ref().map(|d| tiles::sizes(d, popup.columns)).unwrap_or_default();
             let names = sizes.iter().map(|z| {
                 s(match z {
                     Size::Small => "Small",
                     Size::Wide => "Wide",
                     Size::Tall => "Tall",
                     Size::Large => "Large",
+                    Size::Banner => "Widest",
                 })
             });
             renew(w.get_d_sizes(), names.collect(), |m| w.set_d_sizes(m));
