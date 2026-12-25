@@ -173,6 +173,11 @@ class Hub:
         return True
 
     @callback
+    def timers_changed(self) -> None:
+        """Show the timers as they are now."""
+        self._tell()
+
+    @callback
     def _tell(self) -> None:
         for listener in list(self._listeners):
             listener()

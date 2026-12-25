@@ -104,7 +104,7 @@ pub fn demo(rt: &tokio::runtime::Runtime, run: u64) -> Link {
         let mut watches: std::collections::HashMap<u64, tokio::task::JoinHandle<()>> = Default::default();
         say(NetMsg::Online { home: windowsill::core::demo::HOME.into(), version: windowsill::VERSION.into() });
         say(NetMsg::Message(home.everything()));
-        say(NetMsg::Message(FromHome::Assist { on: true, voice: true }));
+        say(NetMsg::Message(FromHome::Assist { on: true, voice: true, speaks: true }));
         while let Some(m) = rx.recv().await {
             if let ToHome::Say(text) = m {
                 if let Some((id, picture)) = home.picture(&text) {
@@ -117,6 +117,11 @@ pub fn demo(rt: &tokio::runtime::Runtime, run: u64) -> Link {
                 if v["type"] == "picture" && id.starts_with("camera.") {
                     let art = Some(Arc::new(Art::new(pictures::porch(begin.elapsed().as_secs_f32()))));
                     say(NetMsg::Picture { id, picture: protocol::CAMERA.into(), art });
+                    continue;
+                }
+                if let Some(seq) = v["seq"].as_u64().filter(|_| v["type"] == "speak") {
+                    // (a made-up home has no voice: Windows takes over)
+                    say(NetMsg::Film { seq: seq as u32, kind: protocol::SAID, data: vec![0] });
                     continue;
                 }
                 if let Some(seq) = v["seq"].as_u64().filter(|_| v["type"] == "watch") {

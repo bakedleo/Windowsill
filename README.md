@@ -44,7 +44,7 @@ passes one of them.
 The page of such a sensor (right-click its tile) has a graph of the last 24 hours, from the history that Home
 Assistant keeps. Point at it to see the number at that time.
 
-The speech bubble at the top of the popup, or Ctrl+Alt+Space, opens Home Assistant's assistant: type what you want
+The speech bubble at the top of the popup opens Home Assistant's assistant: type what you want
 to know or have done, or press the microphone and speak. The microphone goes off when you stop talking. Answers to
 spoken questions are read aloud with the voice of Windows. See [Assistant](#assistant) for how to turn it on.
 

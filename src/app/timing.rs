@@ -135,7 +135,8 @@ impl App {
         // (the microphone would hear it)
         if self.chat.doing != Doing::Listening {
             for (text, chime) in std::mem::take(&mut self.timing.to_say) {
-                self.voice.announce(&text, chime);
+                let sound = self.home_voice(&text);
+                self.voice.announce(&text, sound, chime);
             }
         }
     }

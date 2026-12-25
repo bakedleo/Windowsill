@@ -173,3 +173,5 @@ template:
         state: "{{ true }}"
 stt:
   - platform: test_player
+tts:
+  - platform: test_player

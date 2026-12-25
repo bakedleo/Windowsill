@@ -34,6 +34,7 @@
       "memory": { "default": "mdi:memory" },
       "boot": { "default": "mdi:clock-start" },
       "disk": { "default": "mdi:harddisk" },
+      "timers": { "default": "mdi:timer-outline" },
       "volume": { "default": "mdi:volume-high" }
     },
     "switch": {

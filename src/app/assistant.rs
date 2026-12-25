@@ -23,6 +23,7 @@ const TOO_OLD: &str = "The Windowsill integration in Home Assistant is too old f
 #[derive(Debug, Clone)]
 pub enum Set {
     Aloud(bool),
+    HomeVoice(bool),
     Wake(bool),
     Muted(bool),
     /// Off, above the tiles, below them.
@@ -151,7 +152,7 @@ impl App {
         if self.chat.doing != Doing::Nothing {
             self.stop_talking();
         }
-        self.voice.hush();
+        self.hush();
         self.follow_up = false;
         let m = self.chat.listen();
         self.say(m);
@@ -163,7 +164,7 @@ impl App {
     /// Ends whatever is going on: a question, or an answer that is read out.
     pub(super) fn stop_talking(&mut self) {
         self.follow_up = false;
-        self.voice.hush();
+        self.hush();
         if let Some(m) = self.chat.stop() {
             self.ears.hush(false);
             self.say(m);
@@ -175,11 +176,36 @@ impl App {
         if self.chat.doing == Doing::Listening {
             self.stop_talking();
         }
-        self.voice.hush();
+        self.hush();
         (self.linger, self.follow_up) = (None, false);
     }
 
+    /// Under which number the sound of it comes from Home Assistant, if that is to say it.
+    pub(super) fn home_voice(&mut self, text: &str) -> Option<u32> {
+        if !(self.speaks && self.assistant().0 && self.settings.assistant.home_voice && self.is_online()) {
+            return None;
+        }
+        let seq = self.next_seq() as u32;
+        self.say(protocol::speak(seq, text)?);
+        Some(seq)
+    }
+
+    fn read_out(&mut self, text: &str) {
+        self.hush();
+        self.reading = self.home_voice(text);
+        self.voice.say(text, self.reading);
+    }
+
+    /// Nothing is read out any more.
+    pub(super) fn hush(&mut self) {
+        self.voice.hush();
+        if let Some(seq) = self.reading.take().filter(|_| self.is_online()) {
+            self.say(protocol::speak_stop(seq));
+        }
+    }
+
     pub(super) fn assistant_offline(&mut self) {
+        self.voice.lost();
         if self.chat.doing != Doing::Nothing {
             self.ears.hush(false);
             self.chat.fail("The connection to Home Assistant broke off");
@@ -195,7 +221,7 @@ impl App {
                 let seen = self.screen == Screen::Assistant && panel::is_open();
                 self.follow_up = spoken && more && seen;
                 match answer.filter(|_| spoken && seen && self.settings.assistant.aloud && hears()) {
-                    Some(a) => self.voice.say(&a),
+                    Some(a) => self.read_out(&a),
                     None => self.spoken(),
                 }
             }
@@ -238,12 +264,13 @@ impl App {
         let a = &mut self.settings.assistant;
         match set {
             Set::Aloud(on) => a.aloud = on,
+            Set::HomeVoice(on) => a.home_voice = on,
             Set::Wake(on) => (a.wake, a.muted) = (on, false),
             Set::Muted(on) => a.muted = on,
             Set::Bar(i) => a.bar = [Bar::Off, Bar::Top, Bar::Bottom][i.clamp(0, 2) as usize],
         }
         if !self.settings.assistant.aloud {
-            self.voice.hush();
+            self.hush();
         }
         self.mic_note.clear();
         self.save();
@@ -261,6 +288,8 @@ impl App {
         }));
         let a = &self.settings.assistant;
         w.set_a_aloud(a.aloud);
+        w.set_a_speaks(self.speaks);
+        w.set_a_home_voice(a.home_voice);
         w.set_a_wake(a.wake);
         w.set_a_muted(a.muted);
         w.set_a_trouble(s(&self.mic_note));

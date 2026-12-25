@@ -71,6 +71,9 @@ pub enum FromHome {
     Assist {
         on: bool,
         voice: bool,
+        /// It has a voice of its own.
+        #[serde(default)]
+        speaks: bool,
     },
     AssistEvent(News),
     /// All timers of this PC. `run` changes when Home Assistant starts anew; `done`: those that just ended.
@@ -284,6 +287,21 @@ pub fn history(id: &str) -> String {
 }
 
 /// Asks whether there is an assistant.
+/// Kinds of binary messages beside the video: the sound of a text, and its end (1: it is all there).
+pub const SOUND: u8 = 4;
+pub const SAID: u8 = 5;
+/// As the integration takes it.
+const LONGEST: usize = 2000;
+
+/// Asks for the sound of a text. None: it is too long.
+pub fn speak(seq: u32, text: &str) -> Option<String> {
+    (text.chars().count() <= LONGEST).then(|| json!({"type": "speak", "seq": seq, "text": text}).to_string())
+}
+
+pub fn speak_stop(seq: u32) -> String {
+    json!({"type": "speak", "seq": seq, "stop": true}).to_string()
+}
+
 pub fn assist() -> String {
     json!({"type": "assist"}).to_string()
 }

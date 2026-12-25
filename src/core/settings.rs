@@ -108,10 +108,16 @@ pub enum Bar {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Assistant {
-    /// Opens it. Empty: none.
+    /// Opens it. Empty: none, unless the user chose one.
+    #[serde(rename = "keys")]
     pub shortcut: String,
+    /// Up to version 0.12, which came with one: only read.
+    #[serde(rename = "shortcut", skip_serializing)]
+    pub old_shortcut: String,
     /// Reads the answer to a spoken question out.
     pub aloud: bool,
+    /// With the voice that the assistant has in Home Assistant, if it has one.
+    pub home_voice: bool,
     /// Listens for "Okay Nabu", except while muted.
     pub wake: bool,
     pub muted: bool,
@@ -121,7 +127,17 @@ pub struct Assistant {
 
 impl Default for Assistant {
     fn default() -> Self {
-        Assistant { shortcut: "Ctrl+Alt+Space".into(), aloud: true, wake: false, muted: false, bar: Bar::Off }
+        Assistant { shortcut: String::new(), old_shortcut: String::new(), aloud: true, home_voice: true, wake: false, muted: false, bar: Bar::Off }
+    }
+}
+
+impl Assistant {
+    /// The shortcut that came with the older versions goes; one that the user chose stays.
+    pub fn take_old(&mut self) {
+        let old = std::mem::take(&mut self.old_shortcut);
+        if self.shortcut.is_empty() && old != "Ctrl+Alt+Space" {
+            self.shortcut = old;
+        }
     }
 }
 
@@ -190,6 +206,7 @@ impl Settings {
             }
         }
         s.popup.tidy();
+        s.assistant.take_old();
         s
     }
 
@@ -273,6 +290,14 @@ mod tests {
         std::fs::write(&file, r#"{"tiles":[{"device":"a","size":"large","name":"A","icon":"fan"},{"device":"b","size":"small"}]}"#).unwrap();
         let s = Settings::load(&file);
         assert_eq!((s.tiles.len(), s.popup.tiles().count(), s.popup.tile("b").unwrap().col), (0, 2, 2));
+        // the shortcut that older versions came with, one of the user's own, and the same chosen by now
+        for (saved, now) in [(r#"{"shortcut":"Ctrl+Alt+Space"}"#, ""), (r#"{"shortcut":"Ctrl+Alt+J"}"#, "Ctrl+Alt+J"), (r#"{"keys":"Ctrl+Alt+Space"}"#, "Ctrl+Alt+Space")] {
+            std::fs::write(&file, format!(r#"{{"assistant":{saved}}}"#)).unwrap();
+            let s = Settings::load(&file);
+            assert_eq!(s.assistant.shortcut, now);
+            s.save(&file).unwrap();
+            assert_eq!(Settings::load(&file).assistant.shortcut, now);
+        }
         std::fs::write(&file, "{").unwrap();
         assert_eq!(Settings::load(&file), Settings::default());
         assert!(dir.join("settings.bad.json").exists());

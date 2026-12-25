@@ -15,7 +15,7 @@ pub const NOT_ONE: &str = "This is not a Windowsill setup file";
 pub fn write(s: &Settings) -> String {
     let all = serde_json::to_value(s).unwrap_or_default();
     let mut setup: Map<String, Value> = PARTS.iter().filter_map(|k| Some((k.to_string(), all.get(k)?.clone()))).collect();
-    setup.insert("assistant".into(), json!({"shortcut": s.assistant.shortcut, "aloud": s.assistant.aloud, "bar": s.assistant.bar}));
+    setup.insert("assistant".into(), json!({"keys": s.assistant.shortcut, "aloud": s.assistant.aloud, "bar": s.assistant.bar}));
     // (whether it is on depends on what else the PC has)
     setup.insert("door".into(), json!({"bell": s.door.bell, "camera": s.door.camera, "light": s.door.light}));
     serde_json::to_string_pretty(&json!({"windowsillSetup": FORMAT, "version": crate::VERSION, "setup": setup})).unwrap_or_default()
@@ -40,7 +40,7 @@ pub fn read(file: &[u8], now: &Settings) -> Result<Settings, &'static str> {
             all[k] = part.clone();
         }
     }
-    for (of, k) in [("assistant", "shortcut"), ("assistant", "aloud"), ("assistant", "bar"), ("door", "bell"), ("door", "camera"), ("door", "light")] {
+    for (of, k) in [("assistant", "keys"), ("assistant", "shortcut"), ("assistant", "aloud"), ("assistant", "bar"), ("door", "bell"), ("door", "camera"), ("door", "light")] {
         if let Some(part) = setup.get(of).and_then(|a| a.get(k)) {
             all[of][k] = part.clone();
         }
@@ -50,6 +50,7 @@ pub fn read(file: &[u8], now: &Settings) -> Result<Settings, &'static str> {
     s.last_pin_id = s.last_pin_id.max(now.last_pin_id).max(s.pins.iter().map(|p| p.id).max().unwrap_or(0));
     s.last_button = s.last_button.max(now.last_button);
     s.popup.tidy();
+    s.assistant.take_old();
     Ok(s)
 }
 

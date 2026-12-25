@@ -456,7 +456,7 @@ async def test_what_a_camera_sees(s, pc):
     if keep := os.environ.get("KEEP_VIDEO"):
         Path(keep).write_bytes(b"".join(struct.pack("<BI", k, len(d)) + d for _, k, d in pc.video))
     # everything else goes on meanwhile
-    assert (await pc.command(id=pc.device("Desk Light"), action="turn_on"))["ok"]
+    assert (await pc.command(id=pc.device("Desk Light"), action="turn_off"))["ok"]
     await pc.ws.send_json({"type": "watch", "seq": 1, "stop": True})
     await pc.watch(1.5)
     pc.video.clear()
@@ -1125,9 +1125,10 @@ async def test_assistant_only_after_it_was_turned_on(s, pc):
 
 
 async def test_assistant_typed_and_spoken(s, pc):
-    assert await pc.read("assist") == {"type": "assist", "on": False, "voice": False}
+    nothing = {"type": "assist", "on": False, "voice": False, "speaks": False}
+    assert await pc.read("assist") == nothing
     await allow_assistant(s, True)
-    assert await pc.read("assist") == {"type": "assist", "on": True, "voice": True}
+    assert await pc.read("assist") == {"type": "assist", "on": True, "voice": True, "speaks": True}
     # typed, and about a light that is not shared with this PC
     await pc.ws.send_json({"type": "assist", "seq": 5, "text": "Turn on the Plain Light", "fresh": True})
     answer = (await until_over(pc))[-1]
@@ -1165,9 +1166,97 @@ async def test_assistant_typed_and_spoken(s, pc):
     # sound that belongs to nothing
     await pc.ws.send_bytes(bytes(3200))
     await allow_assistant(s, False)
-    assert await pc.read("assist") == {"type": "assist", "on": False, "voice": False}
+    assert await pc.read("assist") == nothing
     await pc.ws.send_json({"type": "assist", "seq": 12, "text": "Turn on the Plain Light"})
     assert (await until_over(pc))[-1]["event"] == "failed"
+
+
+async def test_speech(s, pc):
+    async def said(seq: int) -> tuple[bytes, bool]:
+        sound = b""
+        while True:
+            m = await asyncio.wait_for(pc.ws.receive(), 15)
+            if m.type is not aiohttp.WSMsgType.BINARY:
+                continue
+            kind, of = struct.unpack("<BI", m.data[:5])
+            assert of == seq
+            if kind == 5:
+                return sound, m.data[5:] == b"\x01"
+            assert kind & 0x7F == 4
+            sound += m.data[5:]
+
+    await pc.ws.send_json({"type": "speak", "seq": 30, "text": "Hello"})
+    assert await said(30) == (b"", False)
+    await allow_assistant(s, True)
+    try:
+        await pc.ws.send_json({"type": "speak", "seq": 31, "text": "The laundry is done"})
+        sound, good = await said(31)
+        assert good
+        assert (sound[:4], sound[8:12]) == (b"RIFF", b"WAVE")
+        assert len(sound) >= 32000
+        await pc.ws.send_json({"type": "speak", "seq": 32, "text": "fail"})
+        assert await said(32) == (b"", False)
+        for seq, odd in enumerate(("", 7, "x" * 3000), 33):
+            await pc.ws.send_json({"type": "speak", "seq": seq, "text": odd})
+            assert await said(seq) == (b"", False)
+        # one that is given up says nothing more
+        await pc.ws.send_json({"type": "speak", "seq": 40, "text": "Never mind"})
+        await pc.ws.send_json({"type": "speak", "seq": 40, "stop": True})
+        await pc.ws.send_json({"type": "speak", "seq": 41, "text": "Hello"})
+        while True:
+            m = await asyncio.wait_for(pc.ws.receive(), 15)
+            if m.type is aiohttp.WSMsgType.BINARY and struct.unpack("<BI", m.data[:5]) == (5, 41):
+                break
+    finally:
+        await allow_assistant(s, False)
+
+
+async def test_timers_on_a_dashboard(s, pc):
+    async with s.home.http.get(URL + "/windowsill_cards/timers.js") as r:
+        assert r.status == 200
+        assert "windowsill-timers-card" in await r.text()
+
+    async def sensors() -> list[str]:
+        return [e["entity_id"] for e in await s.home.get("/api/states") if e["entity_id"].endswith("_timers")]
+
+    assert not await sensors()
+    await allow_assistant(s, True)
+    try:
+        for _ in range(50):
+            if found := await sensors():
+                break
+            await asyncio.sleep(0.1)
+        (sensor,) = found
+        assert (await s.home.wait_state(sensor, "unknown"))["attributes"]["timers"] == []
+        await pc.ws.send_json({"type": "timer", "do": "start", "seconds": 300, "name": "Tea"})
+        await pc.ws.send_json({"type": "timer", "do": "start", "seconds": 900})
+        for _ in range(50):
+            now = await s.home.state(sensor)
+            if len(now["attributes"]["timers"]) == 2:
+                break
+            await asyncio.sleep(0.1)
+        tea, other = now["attributes"]["timers"]
+        assert (tea["name"], tea["total"], other["name"]) == ("Tea", 300, "")
+        assert now["state"][:19] == tea["ends"][:19]
+        # it counts on, also while the PC is away
+        await pc.close()
+        await asyncio.sleep(0.3)
+        assert (await s.home.state(sensor))["state"] == now["state"]
+        await pc.connect()
+        await pc.ws.send_json({"type": "timer", "do": "pause", "id": tea["id"]})
+        for _ in range(50):
+            now = await s.home.state(sensor)
+            if now["attributes"]["timers"][0]["ends"] is None:
+                break
+            await asyncio.sleep(0.1)
+        assert now["state"][:19] == other["ends"][:19]
+        for t in (tea, other):
+            await pc.ws.send_json({"type": "timer", "do": "cancel", "id": t["id"]})
+        await s.home.wait_state(sensor, "unknown")
+    finally:
+        await allow_assistant(s, False)
+    await asyncio.sleep(0.3)
+    assert not await sensors()
 
 
 async def test_timers(s, pc):
@@ -1253,8 +1342,9 @@ async def test_nothing_went_wrong_in_the_log(s):
         for line in lines
         if "windowsill" in line and (" ERROR " in line or "Traceback" in line or "Detected" in line)
     ]
-    # (the deliberately broken switch is Home Assistant's to report)
-    assert not [line for line in bad if "nothing.here" not in line], bad
+    # (the deliberately broken switch is Home Assistant's to report, and so is a video that ended)
+    known = ("nothing.here", "Stream ended")
+    assert not [line for line in bad if not any(k in line for k in known)], bad
 
 
 async def test_one_manifest() -> None:

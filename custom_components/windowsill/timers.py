@@ -3,11 +3,13 @@
 from collections.abc import Callable
 import contextlib
 from datetime import timedelta
+import time
 from typing import TYPE_CHECKING, Any
 import uuid
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util import dt as dt_util
 
 if TYPE_CHECKING:
     from homeassistant.components.intent.timers import TimerInfo, TimerManager
@@ -27,6 +29,8 @@ class Timers:
         # Home Assistant forgets its timers when it restarts. By this a PC knows that it did.
         self.run = hass.data.setdefault("windowsill_run", uuid.uuid4().hex)
         self._devices: dict[str, tuple[str, Callable[[], None]]] = {}
+        # As they were when one changed last. (Worked out anew each time, the ends would tremble.)
+        self._shown: dict[str, list[dict[str, Any]]] = {}
 
     @property
     def _manager(self) -> TimerManager | None:
@@ -52,6 +56,7 @@ class Timers:
         for pc, device in wanted.items():
             if pc not in self._devices:
                 self._devices[pc] = device, manager.register_handler(device, self._handler(pc))
+                self._look(pc)
 
     @callback
     def stop(self) -> None:
@@ -62,6 +67,7 @@ class Timers:
     @callback
     def _forget(self, pc: str) -> None:
         # (something else may have taken its place)
+        self._shown.pop(pc, None)
         with contextlib.suppress(KeyError):
             self._devices.pop(pc)[1]()
 
@@ -70,6 +76,8 @@ class Timers:
         def happened(event: Any, timer: TimerInfo) -> None:
             if connection := self._hub.connections.get(pc):
                 connection.timers([timer.id] if event == "finished" else [])
+            self._look(pc)
+            self._hub.timers_changed()
 
         return happened
 
@@ -80,6 +88,27 @@ class Timers:
         device = self._devices[pc][0]
         # (one with a command is a delayed command: nothing rings)
         return [t for t in manager.timers.values() if t.device_id == device and not t.conversation_command]
+
+    @callback
+    def _look(self, pc: str) -> None:
+        now, ticks = dt_util.utcnow(), time.monotonic_ns()
+        self._shown[pc] = [
+            {
+                "id": t.id,
+                "name": t.name or "",
+                "total": t.created_seconds,
+                "left": t.seconds_left,
+                "ends": now + timedelta(seconds=t.seconds - (ticks - t.updated_at) / 1e9)
+                if t.is_active
+                else None,
+            }
+            for t in self._of(pc)
+        ]
+
+    @callback
+    def shown(self, pc: str) -> list[dict[str, Any]]:
+        """Return the timers of a PC for a dashboard. One without an end is paused."""
+        return self._shown.get(pc, [])
 
     @callback
     def message(self, pc: str, done: list[str]) -> dict[str, Any]:

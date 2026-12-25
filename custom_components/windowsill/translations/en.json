@@ -170,6 +170,7 @@
       "battery": { "name": "Battery" },
       "boot": { "name": "Last boot" },
       "disk": { "name": "Free space {drive}" },
+      "timers": { "name": "Timers" },
       "volume": { "name": "Volume" }
     },
     "switch": {

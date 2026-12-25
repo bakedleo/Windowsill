@@ -29,6 +29,7 @@ pub mod core {
     pub mod update;
     pub mod wake;
     pub mod watch;
+    pub mod wav;
 }
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

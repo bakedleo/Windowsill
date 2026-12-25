@@ -303,6 +303,9 @@ export component SettingsWindow inherits Window {
     in property <bool> a-voice;
     in property <string> a-why;
     in-out property <bool> a-aloud;
+    in property <bool> a-speaks;
+    in-out property <bool> a-home-voice;
+    callback a-set-home-voice(bool);
     in-out property <bool> a-wake;
     in-out property <bool> a-muted;
     in property <string> a-trouble;
@@ -591,7 +594,7 @@ export component SettingsWindow inherits Window {
                     SettingCard {
                         icon: "\u{E995}";
                         title: "Announcements";
-                        description: "Home Assistant can have this PC say something, such as \"Someone is at the front door\". It uses the voice that is set in Windows";
+                        description: "Home Assistant can have this PC say something, such as \"Someone is at the front door\". It uses the voice of your assistant in Home Assistant if this PC may use it, and else the one that is set in Windows";
                         control-width: 120px;
                         Switch { checked <=> root.speak; enabled: root.notify; accessible-label: "Announcements"; toggled => { root.set-speak(self.checked); } }
                     }
@@ -1140,7 +1143,7 @@ export component SettingsWindow inherits Window {
                         SettingCard {
                             icon: "\u{E767}";
                             title: "Read answers aloud";
-                            description: "Only when you asked by voice. The voice is the one set in Windows.";
+                            description: "Only when you asked by voice";
                             control-width: 120px;
                             Switch { checked: root.a-aloud; accessible-label: "Read answers aloud"; toggled => { root.a-set-aloud(self.checked); } }
                         }
@@ -1159,6 +1162,18 @@ export component SettingsWindow inherits Window {
                             Switch { checked: root.a-muted; accessible-label: "Mute"; toggled => { root.a-set-muted(self.checked); } }
                         }
                         if root.a-trouble != "": Hint { text: root.a-trouble + "."; color: Look.bad; }
+                    }
+                    if root.a-on: VerticalLayout {
+                        padding-top: 10px;
+                        spacing: 6px;
+                        SectionTitle { text: "Voice"; }
+                        SettingCard {
+                            icon: "\u{E720}";
+                            title: "Use the voice from Home Assistant";
+                            description: root.a-speaks ? "Answers and announcements sound like your assistant does there. You choose its voice under Settings > Voice assistants. If it does not come, or this is off, the voice set in Windows reads them out." : "Your assistant there has no voice yet, so the one set in Windows reads answers and announcements out. You choose one there under Settings > Voice assistants.";
+                            control-width: 120px;
+                            Switch { checked: root.a-home-voice; enabled: root.a-speaks; accessible-label: "Use the voice from Home Assistant"; toggled => { root.a-set-home-voice(self.checked); } }
+                        }
                     }
                     if root.a-on: VerticalLayout {
                         padding-top: 10px;

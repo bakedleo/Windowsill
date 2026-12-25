@@ -76,6 +76,8 @@ _FACTS: dict[str, Callable[[Any], Any]] = {
     "muted": _flag,
 }
 DISK = "disk_"
+# What Home Assistant knows about a PC by itself
+NOT_TOLD = {"connected", "timers"}
 
 
 def read_report(message: Mapping[str, Any]) -> Report:
@@ -168,7 +170,7 @@ def follow_pcs(
                 if item.domain != platform or not item.unique_id.startswith(prefix):
                     continue
                 key = item.unique_id.removeprefix(prefix)
-                if key != "connected" and key not in offers:
+                if key not in NOT_TOLD and key not in offers:
                     registry.async_remove(item.entity_id)
                     here.discard(key)
             # (without a first value there may never be one: a PC without a GPU to measure)

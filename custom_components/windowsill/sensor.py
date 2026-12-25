@@ -1,6 +1,8 @@
 """What a PC measures and knows about itself."""
 
 from collections.abc import Mapping
+from datetime import datetime
+from typing import Any
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -15,10 +17,12 @@ from homeassistant.const import (
     UnitOfInformation,
     UnitOfTime,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
+from .const import CONF_PC_ID, DOMAIN
 from .hub import WindowsillConfigEntry
 from .pc import DISK, PcEntity, Report, follow_pcs
 
@@ -59,6 +63,9 @@ SENSORS = {
     )
 }
 VOLUME = _percent("volume")
+TIMERS = SensorEntityDescription(
+    key="timers", translation_key="timers", device_class=SensorDeviceClass.TIMESTAMP
+)
 
 
 def _disk(key: str) -> SensorEntityDescription:
@@ -87,6 +94,27 @@ async def async_setup_entry(
 ) -> None:
     """Add the sensors of each PC."""
     follow_pcs(hass, entry, async_add_entities, Platform.SENSOR, _wanted, PcSensor)
+    hub = entry.runtime_data
+    registry = er.async_get(hass)
+    here: set[str] = set()
+
+    @callback
+    def follow_timers() -> None:
+        """Only PCs that may use the assistant have timers."""
+        pcs = {pc.subentry_id: pc for pc in hub.pcs()}
+        here.intersection_update(pcs)
+        for sub, pc in pcs.items():
+            if not hub.may_use_assistant(sub):
+                unique = f"{pc.data[CONF_PC_ID]}_{TIMERS.key}"
+                if gone := registry.async_get_entity_id(Platform.SENSOR, DOMAIN, unique):
+                    registry.async_remove(gone)
+                here.discard(sub)
+            elif sub not in here:
+                here.add(sub)
+                async_add_entities([TimersSensor(hub, pc, TIMERS)], config_subentry_id=sub)
+
+    entry.async_on_unload(hub.listen(follow_timers))
+    follow_timers()
 
 
 class PcSensor(PcEntity, SensorEntity):
@@ -96,3 +124,29 @@ class PcSensor(PcEntity, SensorEntity):
     def native_value(self) -> StateType:
         """What the PC told."""
         return self.fact
+
+
+class TimersSensor(PcEntity, SensorEntity):
+    """When the next timer of a PC ends, and all of them for the card on a dashboard."""
+
+    _unrecorded_attributes = frozenset({"timers"})
+
+    @property
+    def available(self) -> bool:
+        """Home Assistant counts, also while the PC is off."""
+        return True
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Nothing while none runs."""
+        return min((t["ends"] for t in self._hub.timers.shown(self._pc) if t["ends"]), default=None)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Every timer."""
+        return {
+            "timers": [
+                {**t, "ends": t["ends"].isoformat() if t["ends"] else None}
+                for t in self._hub.timers.shown(self._pc)
+            ]
+        }

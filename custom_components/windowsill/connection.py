@@ -27,6 +27,7 @@ from .kinds import KINDS, BadCommand, describe, service_call, when
 from .music import describe_group, group_call, with_age
 from .pc import Report, read_report
 from .sharing import SharedDevice, SharedRoom, device_name, rooms_for
+from .speech import LONGEST as LONGEST_SPEECH, Speech, has_voice
 from .video import Outbox, Watches, still
 from .words import load_icons
 
@@ -67,6 +68,7 @@ class Connection:
         self._talk = Talk(self._hass, self._say)
         self._outbox = Outbox(self._wake.set)
         self._watches = Watches(self._hass, self._outbox, self._say)
+        self._speech = Speech(self._hass, self._outbox)
         self._assist_due = True
         self._assist_sent: dict[str, Any] | None = None
 
@@ -85,6 +87,7 @@ class Connection:
             for task in list(self._commands):
                 task.cancel()
             self._talk.stop()
+            self._speech.stop()
             self._watches.keep(())
             for answer in self._asked.values():
                 if not answer.done():
@@ -104,6 +107,7 @@ class Connection:
         self._devices = {}
         self._rooms = []
         self._talk.stop()
+        self._speech.stop()
         self._watches.keep(())
         self._wake.set()
 
@@ -155,6 +159,7 @@ class Connection:
             self._assist_due = True
             if not self._hub.may_use_assistant(self.pc):
                 self._talk.stop()
+                self._speech.stop()
 
     @callback
     def _share(self) -> None:
@@ -239,8 +244,9 @@ class Connection:
         self._devices_due = {}
         if self._assist_due:
             self._assist_due = False
-            typed, spoken = offers(self._hass) if self._hub.may_use_assistant(self.pc) else (False, False)
-            now = {"type": "assist", "on": typed, "voice": spoken}
+            may = self._hub.may_use_assistant(self.pc)
+            typed, spoken = offers(self._hass) if may else (False, False)
+            now = {"type": "assist", "on": typed, "voice": spoken, "speaks": may and has_voice(self._hass)}
             if self._assist_sent != now:
                 self._assist_sent = now
                 out.append(now)
@@ -301,6 +307,8 @@ class Connection:
                 self._notification_answer(message)
             elif message.get("type") == "assist":
                 self._assist(message)
+            elif message.get("type") == "speak":
+                self._speak(message)
             elif message.get("type") == "timer" and len(self._commands) < MAX_RUNNING_COMMANDS:
                 self._run(self._hub.timers.do(self.pc, message))
 
@@ -318,6 +326,24 @@ class Connection:
             self._say({"type": "watch_over", "seq": seq})
             return
         self._watches.start(seq, device.ref, device.entity_id, message.get("video") is not False)
+
+    @callback
+    def _speak(self, message: dict[str, Any]) -> None:
+        """Send the sound of a text, in the voice of the assistant."""
+        seq, text = message.get("seq"), message.get("text")
+        if type(seq) is not int or not 0 <= seq < 2**32:
+            return
+        if message.get("stop") is True:
+            self._speech.stop(seq)
+        elif (
+            self._closing is None
+            and self._hub.may_use_assistant(self.pc)
+            and isinstance(text, str)
+            and 0 < len(text) <= LONGEST_SPEECH
+        ):
+            self._speech.say(seq, text)
+        else:
+            self._speech.refuse(seq)
 
     @callback
     def _assist(self, message: dict[str, Any]) -> None:

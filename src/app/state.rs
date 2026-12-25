@@ -131,6 +131,10 @@ pub struct App {
     pub(super) chat: Chat,
     /// Whether Home Assistant lets this PC use the assistant, and whether that understands speech.
     pub(super) offer: (bool, bool),
+    /// The assistant has a voice in Home Assistant.
+    pub(super) speaks: bool,
+    /// The answer that is being read out with it.
+    pub(super) reading: Option<u32>,
     pub(super) ears: Ears,
     pub(super) voice: Voice,
     /// After this answer was read out, the microphone goes on again.
@@ -205,6 +209,8 @@ impl App {
             ran: None,
             chat: Chat::default(),
             offer: (false, false),
+            speaks: false,
+            reading: None,
             ears: Ears::default(),
             voice: Voice::default(),
             follow_up: false,
@@ -646,6 +652,8 @@ impl App {
                     self.note = Some((text, sys::mono_ms() + NOTE_MS));
                 }
             }
+            NetMsg::Film { seq, kind: protocol::SOUND, data } => return self.voice.sound(seq, data),
+            NetMsg::Film { seq, kind: protocol::SAID, data } => return self.voice.over(seq, data == [1]),
             NetMsg::Film { seq, kind, data } => return self.film_came(seq, kind, data),
             NetMsg::Message(FromHome::WatchOver { seq }) => self.watch_over(seq),
             NetMsg::Picture { id, picture, art } if picture == protocol::CAMERA => self.still_came(&id, art),
@@ -654,7 +662,10 @@ impl App {
                     a.1 = art;
                 }
             }
-            NetMsg::Message(FromHome::Assist { on, voice }) => self.offered(on, voice),
+            NetMsg::Message(FromHome::Assist { on, voice, speaks }) => {
+                self.speaks = speaks;
+                self.offered(on, voice);
+            }
             NetMsg::Message(FromHome::AssistEvent(n)) => self.assistant_news(n),
             NetMsg::Message(FromHome::Timers { run, timers, done }) => self.timers_came(&run, timers, &done),
             NetMsg::Message(FromHome::History { id, points }) => self.day_came(id, points),

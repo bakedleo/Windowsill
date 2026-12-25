@@ -581,6 +581,7 @@ fn wire(w: &SettingsWindow) {
     w.on_live_after(|id, i| q(UiAct::LiveAfter(id.into(), i)));
     w.on_live_drop(|id| q(UiAct::LiveDrop(id.into())));
     w.on_set_limit(|id, above, text| q(UiAct::Limit(id.into(), above, text.into())));
+    w.on_a_set_home_voice(|on| q(UiAct::Assistant(Set::HomeVoice(on))));
     w.on_a_set_aloud(|on| q(UiAct::Assistant(Set::Aloud(on))));
     w.on_a_set_wake(|on| q(UiAct::Assistant(Set::Wake(on))));
     w.on_d_set_bar(|i| q(UiAct::Assistant(Set::Bar(i))));
