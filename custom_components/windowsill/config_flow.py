@@ -16,6 +16,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import area_registry as ar, entity_registry as er
 from homeassistant.helpers.selector import (
     AreaSelector,
+    BooleanSelector,
     EntitySelector,
     EntitySelectorConfig,
     IconSelector,
@@ -32,6 +33,7 @@ import probatio
 
 from .const import (
     CONF_AREA,
+    CONF_ASSISTANT,
     CONF_DEVICES,
     CONF_ICON,
     CONF_PCS,
@@ -109,13 +111,21 @@ class PcFlow(ConfigSubentryFlow):
             self._code.finish(PairResult.CANCELLED)
 
     async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
-        """Rename a PC."""
+        """Change a PC's name, and whether it may use the assistant."""
         pc = self._get_reconfigure_subentry()
         if user_input is not None and (name := user_input[CONF_NAME].strip()):
-            return self.async_update_and_abort(self._get_entry(), pc, title=name)
+            data = {**pc.data, CONF_ASSISTANT: user_input[CONF_ASSISTANT]}
+            return self.async_update_and_abort(self._get_entry(), pc, title=name, data=data)
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=probatio.Schema({probatio.Required(CONF_NAME, default=pc.title): TextSelector()}),
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(CONF_NAME, default=pc.title): TextSelector(),
+                    probatio.Required(
+                        CONF_ASSISTANT, default=pc.data.get(CONF_ASSISTANT, False)
+                    ): BooleanSelector(),
+                }
+            ),
         )
 
 

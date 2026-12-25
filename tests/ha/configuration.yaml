@@ -160,3 +160,5 @@ template:
         unique_id: office_window
         device_class: window
         state: "{{ true }}"
+stt:
+  - platform: test_player

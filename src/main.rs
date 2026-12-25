@@ -11,9 +11,12 @@ slint::include_modules!();
 
 #[cfg(windows)]
 mod app {
+    pub mod assistant;
     pub mod buttons;
     pub mod cards;
     pub mod designer;
+    pub mod ears;
+    pub mod field;
     pub mod gdi;
     pub mod graph;
     pub mod look;
@@ -35,6 +38,7 @@ mod app {
     pub mod ui;
     pub mod ui_queue;
     pub mod updater;
+    pub mod voice;
 }
 
 #[cfg(windows)]
@@ -214,6 +218,12 @@ fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::A
                 // "sensor.x,above,75"
                 // the button editor: see Edit::read
                 "button" => push(Cmd::Ui(app::ui::UiAct::Button(app::buttons::Edit::read(&arg)))),
+                // the assistant: its page, or a question
+                "assistant" => push(Cmd::Panel(if arg.is_empty() { app::panel::Act::Assistant } else { app::panel::Act::Ask(arg.clone()) })),
+                "type" => app::field::set(&arg),
+                "listen" => push(Cmd::Panel(app::panel::Act::Listen)),
+                "woken" => push(Cmd::Woken),
+                "mute" => push(Cmd::Panel(app::panel::Act::Mute)),
                 "over" => app::panel::point_at(number as i32),
                 "limit" => {
                     let part: Vec<&str> = arg.split(',').collect();

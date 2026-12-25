@@ -2,12 +2,21 @@
 # Home Assistant integration (windowsill-ha.zip, which HACS installs). Both have the same version.
 #   tools/release.ps1 -Notes notes.md              version from Cargo.toml; 0.x and "-mN" versions go out as pre-releases
 #   tools/release.ps1 -Notes notes.md -DryRun      build, zip and sign only (dist\)
-# Run with PowerShell 7 (pwsh). Needs: the release key (tools/release-key.ps1 -New, once)
+# Run with PowerShell 7 (pwsh). Needs: the release key (tools/release-key.ps1 -New, once), the "Zehner Software"
+# certificate that all our apps share (~/.zehner-signing: only this Windows user on this PC can use it)
 # and the Forgejo token in ~/.ssh/forgejo_claude.token (never printed).
 param([Parameter(Mandatory)] [string]$Notes, [switch]$DryRun)
 $ErrorActionPreference = "Stop"
 $repo = Resolve-Path (Join-Path $PSScriptRoot "..")
 Set-Location $repo
+# Windows' own signature. It changes the file, so it comes before any checksum. The app does not look at it when
+# it updates: that is what the .minisig files are for, and not every PC knows the certificate.
+$codesign = Join-Path $HOME ".zehner-signing\codesign.ps1"
+if (-not (Test-Path $codesign)) { throw "no ${codesign}: releases are made on the PC that has the certificate" }
+function Set-CodeSignature([string]$file) {
+    pwsh -NoProfile -File $codesign -Sign $file
+    if ($LASTEXITCODE) { throw "signing $file failed" }
+}
 
 $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
 $tag = "v$version"
@@ -36,7 +45,8 @@ $stage = Join-Path $dist "stage"
 if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
 New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item target\release\windowsill.exe $stage
-Copy-Item README.md, LICENSE, assets\mdi-license.txt $stage
+Set-CodeSignature (Join-Path $stage "windowsill.exe")
+Copy-Item README.md, LICENSE, THIRD-PARTY.md, assets\mdi-license.txt $stage
 # The uninstaller program goes into the zip too, so that an in-app update can replace the installed one
 $iscc = Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"
 if (-not (Test-Path $iscc)) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
@@ -69,11 +79,12 @@ Write-Host "integration ready: windowsill-ha.zip  sha256 $hahash"
 & $iscc /Qp "/DAppVer=$version" "/DFileVer=$numeric" "/DSrcDir=$stage" "/DOutDir=$dist" (Join-Path $repo "installer\windowsill.iss")
 if ($LASTEXITCODE) { throw "installer build failed" }
 $setup = Join-Path $dist "windowsill-setup-x64.exe"
+Set-CodeSignature $setup
 $shash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
 Set-Content -Path "$setup.sha256" -Value "$shash  windowsill-setup-x64.exe" -NoNewline -Encoding ascii
 & (Join-Path $PSScriptRoot "release-key.ps1") -Sign $setup -Version $version
 if (-not (Test-Path "$setup.minisig")) { throw "signing the installer failed" }
-Write-Host "installer ready: sha256 $shash (not Authenticode-signed: no code-signing certificate on this PC)"
+Write-Host "installer ready: sha256 $shash"
 if ($DryRun) { return }
 
 $token = (Get-Content (Join-Path $HOME ".ssh\forgejo_claude.token") -Raw).Trim()

@@ -1,5 +1,6 @@
 //! What the app and the integration say to each other (custom_components/windowsill/connection.py).
 
+use crate::core::chat::News;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -61,6 +62,12 @@ pub enum FromHome {
         #[serde(default)]
         data: Value,
     },
+    /// Whether this PC may use the assistant, and whether that understands speech.
+    Assist {
+        on: bool,
+        voice: bool,
+    },
+    AssistEvent(News),
     /// From a newer integration.
     #[serde(other)]
     Unknown,
@@ -208,6 +215,11 @@ pub fn picture(id: &str) -> String {
 /// Asks for the last day of a sensor.
 pub fn history(id: &str) -> String {
     json!({"type": "history", "id": id}).to_string()
+}
+
+/// Asks whether there is an assistant.
+pub fn assist() -> String {
+    json!({"type": "assist"}).to_string()
 }
 
 pub fn read(text: &str) -> Option<FromHome> {

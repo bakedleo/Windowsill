@@ -38,6 +38,26 @@ pub struct Settings {
     pub updates: Updates,
     /// What Home Assistant may see of this PC, and do with it.
     pub pc: Shared,
+    pub assistant: Assistant,
+}
+
+/// Talking to Home Assistant's assistant.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Assistant {
+    /// Opens it. Empty: none.
+    pub shortcut: String,
+    /// Reads the answer to a spoken question out.
+    pub aloud: bool,
+    /// Listens for "Okay Nabu", except while muted.
+    pub wake: bool,
+    pub muted: bool,
+}
+
+impl Default for Assistant {
+    fn default() -> Self {
+        Assistant { shortcut: "Ctrl+Alt+Space".into(), aloud: true, wake: false, muted: false }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]

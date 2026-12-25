@@ -1,5 +1,6 @@
 //! Settings > Popup, where the popup is designed, Settings > Pins and Settings > Notifications.
 
+use crate::app::assistant::SHORTCUT;
 use crate::app::panel;
 use crate::app::state::App;
 use crate::app::theme::{self, Palette};
@@ -113,7 +114,7 @@ pub struct Designer {
     /// What changed last: typing a name is one change, not one for each letter.
     last: String,
     /// The icon whose shortcut is being pressed (0: none), and why the last one could not be had.
-    recording: u32,
+    pub(super) recording: u32,
     note: (u32, String),
     /// Pictures of tiles as they were drawn last, and of icons.
     drawn: RefCell<Pictures>,
@@ -166,12 +167,15 @@ pub fn wire(w: &SettingsWindow) {
     w.on_d_pick_icon(move |n| d(Do::PickIcon(n.into())));
     w.on_d_record(move |on| d(Do::Record(tray::MAIN, on)));
     w.on_d_clear_shortcut(move || d(Do::NoShortcut(tray::MAIN)));
+    w.on_a_record(move |on| d(Do::Record(SHORTCUT, on)));
+    w.on_a_clear_shortcut(move || d(Do::NoShortcut(SHORTCUT)));
     let keys = move |icon: u32| {
         if let Some(s) = pressed() {
             d(Do::Pressed(icon, s));
         }
     };
     w.on_d_key_down(move || keys(tray::MAIN));
+    w.on_a_key_down(move || keys(SHORTCUT));
     w.on_pin_record(move |icon, on| d(Do::Record(icon as u32, on)));
     w.on_pin_clear_shortcut(move |icon| d(Do::NoShortcut(icon as u32)));
     w.on_pin_key_down(move |icon| keys(icon as u32));
@@ -537,7 +541,7 @@ impl App {
         w.set_d_shortcut_note(s(self.note_for(tray::MAIN)));
     }
 
-    fn note_for(&self, icon: u32) -> &str {
+    pub(super) fn note_for(&self, icon: u32) -> &str {
         if self.design.note.0 == icon {
             &self.design.note.1
         } else {

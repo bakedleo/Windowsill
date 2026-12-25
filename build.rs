@@ -99,7 +99,7 @@ BEGIN
   BEGIN
     BLOCK "040904b0"
     BEGIN
-      VALUE "CompanyName", "Windowsill"
+      VALUE "CompanyName", "Zehner Software"
       VALUE "FileDescription", "Windowsill"
       VALUE "FileVersion", "{ver}"
       VALUE "ProductName", "Windowsill"

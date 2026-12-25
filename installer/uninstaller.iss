@@ -15,7 +15,7 @@
 AppId=WindowsillUninstallerBuild
 AppName=Windowsill
 AppVersion={#AppVer}
-AppPublisher=Windowsill
+AppPublisher=Zehner Software
 VersionInfoVersion={#FileVer}
 DefaultDirName={tmp}\windowsill-uninstaller
 CreateUninstallRegKey=no

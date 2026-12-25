@@ -1,8 +1,8 @@
 """A throwaway Home Assistant to try the app with: `python demo.py [folder]`.
 
 Prints a code for the app. Once a PC has used it, shares two rooms with it. After that every line in
-`<folder>/do` ("light.turn_on light.desk_light", or "code" for another code) is carried out. Data may
-follow as name=value, or as JSON.
+`<folder>/do` ("light.turn_on light.desk_light", "code" for another code, or "assistant on") is carried
+out. Data may follow as name=value, or as JSON.
 """
 
 import asyncio
@@ -91,6 +91,11 @@ async def main(folder: Path) -> None:
             for line in lines:
                 if line == "code":
                     await add_pc(home, entry)
+                elif line in ("assistant on", "assistant off"):
+                    for name, sub in (await home.subentries(entry)).items():
+                        if sub["subentry_type"] == "pc":
+                            flow = await home.open_dialog(entry, "pc", sub["subentry_id"])
+                            await home.step(flow, {"name": name, "assistant": line.endswith("on")})
                 elif line.startswith("states "):
                     for e in await home.get("/api/states"):
                         if line[7:] in e["entity_id"]:

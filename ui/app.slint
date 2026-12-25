@@ -249,6 +249,24 @@ export component SettingsWindow inherits Window {
     in-out property <bool> notify;
     callback set-notify(bool);
 
+    // the assistant
+    in property <bool> a-on;
+    in property <bool> a-voice;
+    in property <string> a-why;
+    in-out property <bool> a-aloud;
+    in-out property <bool> a-wake;
+    in-out property <bool> a-muted;
+    in property <string> a-trouble;
+    in property <string> a-shortcut;
+    in property <bool> a-recording;
+    in property <string> a-note;
+    callback a-set-aloud(bool);
+    callback a-set-wake(bool);
+    callback a-set-muted(bool);
+    callback a-record(bool);
+    callback a-key-down();
+    callback a-clear-shortcut();
+
     // this PC
     in-out property <bool> autostart;
     in property <string> general-status;
@@ -329,6 +347,7 @@ export component SettingsWindow inherits Window {
                 NavItem { icon: "\u{E8EA}"; text: "Popup"; selected: root.page == 1; clicked => { root.page = 1; } }
                 NavItem { icon: "\u{E718}"; text: "Pins"; selected: root.page == 2; clicked => { root.page = 2; } }
                 NavItem { icon: "\u{EA8F}"; text: "Notifications"; selected: root.page == 3; clicked => { root.page = 3; } }
+                NavItem { icon: "\u{E8BD}"; text: "Assistant"; selected: root.page == 8; clicked => { root.page = 8; } }
                 NavItem { icon: "\u{E790}"; text: "Appearance"; selected: root.page == 4; clicked => { root.page = 4; } }
                 NavItem { icon: "\u{E977}"; text: "This PC"; selected: root.page == 5; clicked => { root.page = 5; } }
                 NavItem { icon: "\u{E895}"; text: "Updates"; selected: root.page == 6; clicked => { root.page = 6; } }
@@ -838,6 +857,75 @@ export component SettingsWindow inherits Window {
                 }
             }
 
+            if root.page == 8: sv8 := ScrollView {
+                content-width: self.visible-width;
+                content-height: sv8-body.preferred-height;
+                sv8-body := VerticalLayout {
+                    width: sv8.visible-width;
+                    padding: 28px;
+                    padding-top: 20px;
+                    spacing: 6px;
+                    alignment: start;
+                    PageTitle { text: "Assistant"; }
+                    Rectangle { height: 8px; }
+                    Hint { text: "Ask or tell Home Assistant something in your own words. It opens from the speech bubble at the top of the popup, or with a shortcut."; }
+                    Rectangle { height: 4px; }
+                    if !root.a-on: Card {
+                        VerticalLayout { padding: 18px; Text { text: root.a-why; wrap: word-wrap; color: Look.text; } }
+                    }
+                    if root.a-on: SettingCard {
+                        icon: "\u{E765}";
+                        title: "Shortcut";
+                        description: "Opens and closes the assistant";
+                        control-width: 260px; fill: true;
+                        ShortcutBox {
+                            shortcut: root.a-shortcut;
+                            recording: root.a-recording;
+                            record(on) => { root.a-record(on); }
+                            key-down => { root.a-key-down(); }
+                            clear => { root.a-clear-shortcut(); }
+                        }
+                    }
+                    if root.a-note != "": Hint { text: root.a-note; color: Look.bad; }
+                    if root.a-on && !root.a-voice: Card {
+                        VerticalLayout { padding: 18px; Text { text: "Typing works. For speaking, the assistant in Home Assistant also needs something that turns speech into text, such as the Whisper app. You choose it there under Settings > Voice assistants."; wrap: word-wrap; color: Look.text; } }
+                    }
+                    if root.a-on && root.a-voice: VerticalLayout {
+                        spacing: 6px;
+                        padding-top: 10px;
+                        SectionTitle { text: "Speaking"; }
+                        SettingCard {
+                            icon: "\u{E767}";
+                            title: "Read answers aloud";
+                            description: "Only when you asked by voice. The voice is the one set in Windows.";
+                            control-width: 120px;
+                            Switch { checked: root.a-aloud; accessible-label: "Read answers aloud"; toggled => { root.a-set-aloud(self.checked); } }
+                        }
+                        SettingCard {
+                            icon: "\u{E720}";
+                            title: "Listen for \"Okay Nabu\"";
+                            description: "The microphone stays on, and Windows shows that. This PC itself listens for the two words; only what you say after them goes to Home Assistant. It pauses while the PC is locked.";
+                            control-width: 120px;
+                            Switch { checked: root.a-wake; accessible-label: "Listen for Okay Nabu"; toggled => { root.a-set-wake(self.checked); } }
+                        }
+                        if root.a-wake: SettingCard {
+                            icon: "\u{E74F}";
+                            title: "Mute";
+                            description: "Turns the microphone off for now. There is a button for this at the top of the popup, too.";
+                            control-width: 120px;
+                            Switch { checked: root.a-muted; accessible-label: "Mute"; toggled => { root.a-set-muted(self.checked); } }
+                        }
+                        if root.a-trouble != "": Hint { text: root.a-trouble + "."; color: Look.bad; }
+                    }
+                    if root.a-on: VerticalLayout {
+                        padding-top: 10px;
+                        spacing: 6px;
+                        SectionTitle { text: "What it can reach"; }
+                        Hint { text: "Everything that Home Assistant lets its assistants use, also devices that are not shared with this PC. You choose them there, under Settings > Voice assistants > Expose. If a door lock is among them, the assistant can unlock it without Windowsill asking first."; }
+                    }
+                }
+            }
+
             if root.page == 7: sv5 := ScrollView {
                 content-width: self.visible-width;
                 content-height: sv5-body.preferred-height;
@@ -870,7 +958,7 @@ export component SettingsWindow inherits Window {
                         control-width: 120px;
                         Button { text: "Open folder"; clicked => { root.open-log-folder(); } }
                     }
-                    Hint { text: "Icons: Material Design Icons by Pictogrammers (Apache License 2.0)."; }
+                    Hint { text: "Icons: Material Design Icons by Pictogrammers (Apache License 2.0). \"Okay Nabu\": microWakeWord by Kevin Ahrendt (Apache License 2.0)."; }
                 }
             }
         }

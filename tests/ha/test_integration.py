@@ -942,6 +942,78 @@ async def test_bad_notifications(s, den):
     await den.close()
 
 
+async def allow_assistant(s, on: bool) -> None:
+    flow = await s.home.open_dialog(s.entry, "pc", s.pc_sub)
+    name = next(n for n, e in (await s.home.subentries(s.entry)).items() if e["subentry_id"] == s.pc_sub)
+    done = await s.home.step(flow, {"name": name, "assistant": on})
+    assert done["reason"] == "reconfigure_successful", done
+
+
+async def until_over(pc) -> list[dict]:
+    """Every word of the assistant up to the end of its answer."""
+    got = []
+    while not got or got[-1]["event"] not in ("answer", "failed"):
+        got.append(await pc.read("assist_event", 15))
+    return got
+
+
+async def test_assistant_only_after_it_was_turned_on(s, pc):
+    await s.home.call("light.turn_off", "light.plain_light")
+    await pc.ws.send_json({"type": "assist"})
+    await pc.ws.send_json({"type": "assist", "seq": 1, "text": "Turn on the Plain Light"})
+    assert [m["event"] for m in await until_over(pc)] == ["failed"]
+    assert not [m for m in pc.seen if m["type"] == "assist" and m["on"]]
+    await pc.ws.send_json({"type": "assist", "seq": 2})
+    assert [m["event"] for m in await until_over(pc)] == ["failed"]
+    assert (await s.home.state("light.plain_light"))["state"] == "off"
+
+
+async def test_assistant_typed_and_spoken(s, pc):
+    assert await pc.read("assist") == {"type": "assist", "on": False, "voice": False}
+    await allow_assistant(s, True)
+    assert await pc.read("assist") == {"type": "assist", "on": True, "voice": True}
+    # typed, and about a light that is not shared with this PC
+    await pc.ws.send_json({"type": "assist", "seq": 5, "text": "Turn on the Plain Light", "fresh": True})
+    answer = (await until_over(pc))[-1]
+    assert (answer["event"], answer["seq"]) == ("answer", 5), answer
+    assert answer["text"]
+    await s.home.wait_state("light.plain_light", "on")
+    await s.home.call("light.turn_off", "light.plain_light")
+    # not a question
+    for odd in ("", "x" * 3000, 7):
+        await pc.ws.send_json({"type": "assist", "seq": 6, "text": odd})
+    # spoken: some noise, then the end
+    await pc.ws.send_json({"type": "assist", "seq": 7})
+    for _ in range(5):
+        await pc.ws.send_bytes(bytes(range(100)) * 32)
+    await pc.ws.send_bytes(b"")
+    events = await until_over(pc)
+    assert {e["seq"] for e in events} == {7}
+    assert [e["text"] for e in events if e["event"] == "heard"] == ["Turn on the heater"]
+    assert events[-1]["event"] == "answer", events
+    await s.home.wait_state("switch.heater", "on")
+    await s.home.call("switch.turn_off", "switch.heater")
+    # nothing was said
+    await pc.ws.send_json({"type": "assist", "seq": 8})
+    await pc.ws.send_bytes(bytes(3200))
+    await pc.ws.send_bytes(b"")
+    assert (await until_over(pc))[-1]["text"] == "Nothing was understood"
+    # a new question ends the one before, and one can be given up
+    await pc.ws.send_json({"type": "assist", "seq": 9})
+    await pc.ws.send_json({"type": "assist", "seq": 10})
+    await pc.ws.send_json({"type": "assist", "seq": 10, "stop": True})
+    await pc.ws.send_json({"type": "assist", "seq": 11, "text": "What is the weather like on the moon"})
+    events = await until_over(pc)
+    assert {e["seq"] for e in events} == {11}
+    assert events[-1]["event"] == "answer"
+    # sound that belongs to nothing
+    await pc.ws.send_bytes(bytes(3200))
+    await allow_assistant(s, False)
+    assert await pc.read("assist") == {"type": "assist", "on": False, "voice": False}
+    await pc.ws.send_json({"type": "assist", "seq": 12, "text": "Turn on the Plain Light"})
+    assert (await until_over(pc))[-1]["event"] == "failed"
+
+
 async def test_removed_pc_is_out_at_once(s):
     pc = await pair(s, "GONE")
     sub = (await s.home.subentries(s.entry))["GONE"]["subentry_id"]

@@ -61,6 +61,14 @@ pub enum Cmd {
     },
     Update(crate::app::updater::UpdateMsg),
     Ui(crate::app::ui::UiAct),
+    /// The microphone cannot be used, and why; None: it works again.
+    Mic(Option<String>),
+    /// How loud the user speaks, 0 to 100.
+    Level(u8),
+    /// "Okay Nabu" was said.
+    Woken,
+    /// The answer was read out.
+    Spoken,
     Tick,
     Quit,
 }

@@ -1,5 +1,6 @@
 //! The Settings window: filling it, and what its controls do.
 
+use crate::app::assistant::Set;
 use crate::app::state::App;
 use crate::app::theme;
 use crate::app::ui_queue::{push, Cmd};
@@ -47,6 +48,7 @@ pub enum UiAct {
     /// A number for a sensor to stay below (true) or above, as typed.
     Limit(String, bool, String),
     Button(crate::app::buttons::Edit),
+    Assistant(crate::app::assistant::Set),
 }
 
 pub const PAGE_CONNECTION: i32 = 0;
@@ -54,6 +56,7 @@ pub const PAGE_POPUP: i32 = 1;
 pub const PAGE_PINS: i32 = 2;
 pub const PAGE_NOTIFICATIONS: i32 = 3;
 pub const PAGE_UPDATES: i32 = 6;
+pub const PAGE_ASSISTANT: i32 = 8;
 
 type Row = (&'static str, &'static str, &'static str, fn(&mut Shared) -> &mut bool);
 
@@ -252,6 +255,7 @@ impl App {
         match w.get_page() {
             PAGE_POPUP => self.fill_designer(w),
             PAGE_PINS => self.fill_pins(w),
+            PAGE_ASSISTANT => self.fill_assistant(w),
             PAGE_NOTIFICATIONS => {
                 w.set_notify(self.settings.pc.notify);
                 self.fill_watched(w);
@@ -390,6 +394,10 @@ impl App {
             UiAct::Watch(id, i) => self.set_watched(&id, i),
             UiAct::Limit(id, above, text) => self.set_limit(&id, above, &text),
             UiAct::Button(e) => self.on_edit(&w, e),
+            UiAct::Assistant(set) => {
+                self.set_assistant(set);
+                self.refresh();
+            }
         }
     }
 
@@ -542,6 +550,9 @@ fn wire(w: &SettingsWindow) {
     w.on_set_notify(|on| q(UiAct::SetNotify(on)));
     w.on_set_watch(|id, i| q(UiAct::Watch(id.into(), i)));
     w.on_set_limit(|id, above, text| q(UiAct::Limit(id.into(), above, text.into())));
+    w.on_a_set_aloud(|on| q(UiAct::Assistant(Set::Aloud(on))));
+    w.on_a_set_wake(|on| q(UiAct::Assistant(Set::Wake(on))));
+    w.on_a_set_muted(|on| q(UiAct::Assistant(Set::Muted(on))));
     w.on_open_log_folder(|| q(UiAct::OpenLogFolder));
     w.window().on_close_requested(|| slint::CloseRequestResponse::HideWindow);
 }

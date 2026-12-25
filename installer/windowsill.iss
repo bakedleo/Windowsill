@@ -20,7 +20,7 @@ AppId={{AE3DEEF8-5982-44BF-B3AA-55C0744F4A1F}
 AppName=Windowsill
 AppVersion={#AppVer}
 AppVerName=Windowsill {#AppVer}
-AppPublisher=Windowsill
+AppPublisher=Zehner Software
 AppPublisherURL=https://git.szehner.com/claude/windowsill
 AppSupportURL=https://git.szehner.com/claude/windowsill
 AppUpdatesURL=https://git.szehner.com/claude/windowsill/releases
@@ -54,6 +54,7 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 Source: "{#SrcDir}\windowsill.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SrcDir}\THIRD-PARTY.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcDir}\mdi-license.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]

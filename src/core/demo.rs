@@ -1,6 +1,7 @@
 //! A made-up home for `windowsill.exe --demo`: some rooms, and devices that do what they are told.
 
 use crate::core::button::Step;
+use crate::core::chat::News;
 use crate::core::home::apply;
 use crate::core::protocol::{Action, Device, FromHome, Mode, Room};
 use crate::core::settings::Settings;
@@ -222,11 +223,44 @@ impl Demo {
         Some(FromHome::State { id: id.into(), device: d.clone() })
     }
 
+    /// An assistant that understands a little.
+    fn talk(&mut self, m: &Value) -> Vec<FromHome> {
+        let Some(seq) = m["seq"].as_u64().filter(|_| m["stop"] != true) else {
+            return vec![];
+        };
+        let news = |event: &str, text: &str| FromHome::AssistEvent(News { seq, event: event.into(), text: text.into(), ..Default::default() });
+        let mut out = vec![];
+        let asked = m["text"].as_str().unwrap_or_else(|| {
+            out.extend([news("listened", ""), news("heard", "Turn on the porch light")]);
+            "Turn on the porch light"
+        });
+        let asked = asked.to_lowercase();
+        let meant = self.devices.iter().filter(|(_, d)| asked.contains(&d.name.to_lowercase())).max_by_key(|(_, d)| d.name.len()).map(|(id, d)| (id.clone(), d.clone()));
+        let text = match meant {
+            Some((id, d)) if asked.contains("turn o") => {
+                let on = !asked.contains("turn off");
+                out.extend(self.change(&id, if on { "turn_on" } else { "turn_off" }, &Value::Null));
+                format!("Turned {} the {}", if on { "on" } else { "off" }, d.name.to_lowercase())
+            }
+            Some((_, d)) if d.kind == "lock" => match d.state.as_deref() {
+                Some("locked") => format!("Yes, the {} is locked.", d.name.to_lowercase()),
+                _ => format!("No, the {} is unlocked.", d.name.to_lowercase()),
+            },
+            Some((_, d)) if d.text.is_some() => format!("The {} is {} {}", d.name.to_lowercase(), d.text.unwrap_or_default(), d.unit.unwrap_or_default()),
+            _ => "This is a made-up home, and I only know a few things. Try turning a light on or off.".into(),
+        };
+        out.push(news("answer", text.trim()));
+        out
+    }
+
     /// What Home Assistant would send back for a message of the app.
     pub fn answer(&mut self, text: &str) -> Vec<FromHome> {
         let m: Value = serde_json::from_str(text).unwrap_or_default();
         if let (Some("history"), Some(id)) = (m["type"].as_str(), m["id"].as_str()) {
             return self.devices.get(id).and_then(crate::core::home::value).map(|v| FromHome::History { id: id.into(), points: Some(made_up_day(v)) }).into_iter().collect();
+        }
+        if m["type"] == "assist" {
+            return self.talk(&m);
         }
         if m["type"] != "command" {
             return vec![];

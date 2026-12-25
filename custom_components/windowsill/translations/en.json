@@ -14,13 +14,16 @@
     "pc": {
       "initiate_flow": {
         "user": "Add PC",
-        "reconfigure": "Rename PC"
+        "reconfigure": "Change PC"
       },
       "entry_type": "PC",
       "step": {
         "reconfigure": {
-          "title": "Rename PC",
-          "data": { "name": "Name" }
+          "title": "Change PC",
+          "data": { "name": "Name", "assistant": "Use the assistant on this PC" },
+          "data_description": {
+            "assistant": "Whoever sits at the PC can then ask Home Assistant's assistant, and have it do everything it can do. That includes devices you have not shared with the PC. What the assistant can reach is under Settings > Voice assistants > Expose."
+          }
         }
       },
       "progress": {
@@ -33,7 +36,7 @@
         "code_replaced": "A newer code was made in another window. This one no longer works.",
         "code_cancelled": "The code was cancelled.",
         "not_loaded": "Windowsill is not running. Check the Home Assistant log.",
-        "reconfigure_successful": "The PC was renamed."
+        "reconfigure_successful": "The PC was changed."
       }
     },
     "room": {

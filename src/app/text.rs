@@ -23,7 +23,7 @@ pub fn colorref(c: u32) -> COLORREF {
     COLORREF((c & 0xff) << 16 | (c & 0xff00) | (c >> 16 & 0xff))
 }
 
-fn handle(f: Font) -> HFONT {
+pub fn handle(f: Font) -> HFONT {
     thread_local!(static FONTS: RefCell<HashMap<Font, HFONT>> = RefCell::new(HashMap::new()));
     FONTS.with(|m| {
         *m.borrow_mut().entry(f).or_insert_with(|| {

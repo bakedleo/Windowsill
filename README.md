@@ -44,6 +44,12 @@ passes one of them.
 The page of such a sensor (right-click its tile) has a graph of the last 24 hours, from the history that Home
 Assistant keeps. Point at it to see the number at that time.
 
+The speech bubble at the top of the popup, or Ctrl+Alt+Space, opens Home Assistant's assistant: type what you want
+to know or have done, or press the microphone and speak. The microphone goes off when you stop talking. Answers to
+spoken questions are read aloud with the voice of Windows. See [Assistant](#assistant) for how to turn it on.
+
+<p><img src="docs/assistant.png" alt="The assistant: questions on the right, answers on the left, a field to type in and a microphone below" width="280"></p>
+
 It does lights, fans, switches, thermostats, humidifiers, media players, covers, valves, locks, vacuums,
 scenes, scripts, buttons, lists, numbers, on/off helpers and sensors. Fifteen icons, each with a color
 scheme of its own, are under *Settings > Appearance*. A thermostat has one set temperature between − and +, with
@@ -118,12 +124,27 @@ test and press **Allow**. Windows keeps the choice in *Settings > System > Notif
 A PC that is off or not connected does not get a notification later. The last 30 are in the popup, under the bell.
 *Settings > Notifications* in the app turns all of it off.
 
+## Assistant
+
+It is off until you allow it for a PC: in Home Assistant, *Settings > Devices & services > Windowsill*, in the menu of
+the PC, choose *Change PC*. The PC then uses the preferred assistant from *Settings > Voice assistants*. It can reach
+everything that is exposed to assistants there, also devices that are not shared with the PC, and it does not
+ask before it unlocks a door.
+
+For speaking, that assistant needs speech-to-text, for example the *Whisper* app. The PC only records, and Home
+Assistant turns the sound into text.
+
+Windowsill can also wait for the words "Okay Nabu". This is off until you turn it on under *Settings > Assistant*.
+The PC listens for the two words itself, and keeps and sends nothing until it has heard them; what you say after them
+goes to Home Assistant. Windows shows that the microphone is in use for as long as it listens. The microphone
+button at the top of the popup mutes it, and it pauses while the PC is locked or not connected.
+
 ## What a PC can and cannot do
 
 - Every PC has a key of its own. The code that gets it works once, for ten minutes.
 - With its key a PC sees only the rooms shared with it, and can only do to their devices what the panel
-  offers. It has no access to anything else in Home Assistant. This is checked in Home Assistant,
-  not in the app.
+  offers. It has no access to anything else in Home Assistant, unless you let it use the
+  [assistant](#assistant). This is checked in Home Assistant, not in the app.
 - The PC never tells which app is in front, window titles, what it is playing, or whether the microphone or
   camera is in use. What is turned off under *This PC* is not sent, and the app refuses requests for it.
 - Home Assistant keeps only a fingerprint of the key. On the PC it is encrypted for your Windows account.
@@ -148,4 +169,5 @@ starts one to try the app with.
 ## Licence
 
 MIT, see [LICENSE](LICENSE). Icons: [Material Design Icons](https://pictogrammers.com/library/mdi/) by
-Pictogrammers, Apache License 2.0 ([text](assets/mdi-license.txt)).
+Pictogrammers, Apache License 2.0 ([text](assets/mdi-license.txt)). "Okay Nabu" is a model of microWakeWord by Kevin
+Ahrendt, Apache License 2.0. All of it is listed in [THIRD-PARTY.md](THIRD-PARTY.md).

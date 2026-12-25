@@ -19,6 +19,7 @@ from homeassistant.core import (
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_state_change_event
 
+from .assist import LONGEST_QUESTION, Talk, offers
 from .const import LOGGER
 from .history import last_day
 from .hub import Hub
@@ -59,6 +60,9 @@ class Connection:
         self.report: Report | None = None
         self._asked: dict[int, asyncio.Future[str | None]] = {}
         self._asked_last = 0
+        self._talk = Talk(self._hass, self._say)
+        self._assist_due = True
+        self._assist_sent: dict[str, Any] | None = None
 
     async def run(self) -> None:
         """Serve the PC until either side ends the connection."""
@@ -73,6 +77,7 @@ class Connection:
             reader.cancel()
             for task in list(self._commands):
                 task.cancel()
+            self._talk.stop()
             for answer in self._asked.values():
                 if not answer.done():
                     answer.set_result("The PC disconnected")
@@ -90,6 +95,12 @@ class Connection:
         self._closing = self._closing or reason
         self._devices = {}
         self._rooms = []
+        self._talk.stop()
+        self._wake.set()
+
+    @callback
+    def _say(self, message: dict[str, Any]) -> None:
+        self._replies.append(message)
         self._wake.set()
 
     async def ask(self, action: str, data: dict[str, Any]) -> None:
@@ -126,6 +137,9 @@ class Connection:
         """Look again at what is shared with this PC."""
         if self._closing is None:
             self._share()
+            self._assist_due = True
+            if not self._hub.may_use_assistant(self.pc):
+                self._talk.stop()
 
     @callback
     def _share(self) -> None:
@@ -193,6 +207,13 @@ class Connection:
                     out.append({"type": "state", "id": ref, "device": now})
         self._rooms_due = False
         self._devices_due = {}
+        if self._assist_due:
+            self._assist_due = False
+            typed, spoken = offers(self._hass) if self._hub.may_use_assistant(self.pc) else (False, False)
+            now = {"type": "assist", "on": typed, "voice": spoken}
+            if self._assist_sent != now:
+                self._assist_sent = now
+                out.append(now)
         return out
 
     async def _write(self, reader: asyncio.Task[None]) -> None:
@@ -214,6 +235,9 @@ class Connection:
 
     async def _read(self) -> None:
         async for msg in self._ws:
+            if msg.type is WSMsgType.BINARY:
+                self._talk.sound(msg.data)
+                continue
             if msg.type is not WSMsgType.TEXT:
                 return
             try:
@@ -238,6 +262,25 @@ class Connection:
                 self._answered(message)
             elif message.get("type") == "notification_answer":
                 self._notification_answer(message)
+            elif message.get("type") == "assist":
+                self._assist(message)
+
+    @callback
+    def _assist(self, message: dict[str, Any]) -> None:
+        """Pass a question on to the assistant. Without a number, the PC only wants to know what there is."""
+        seq, text = message.get("seq"), message.get("text")
+        if type(seq) is not int:
+            # (Home Assistant does not tell when its assistant is changed)
+            self._assist_due = True
+            self._wake.set()
+        elif message.get("stop") is True:
+            self._talk.stop(seq)
+        elif self._closing is not None or not self._hub.may_use_assistant(self.pc):
+            refused = "The assistant is not turned on for this PC in Home Assistant"
+            self._say({"type": "assist_event", "seq": seq, "event": "failed", "text": refused})
+        elif text is None or (isinstance(text, str) and 0 < len(text) <= LONGEST_QUESTION):
+            device = self._hub.device_id(self.pc)
+            self._talk.ask(seq, text, device, fresh=message.get("fresh") is True)
 
     @callback
     def _notification_answer(self, message: dict[str, Any]) -> None:

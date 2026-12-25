@@ -43,6 +43,8 @@ pub struct PairDone {
 
 enum ToHome {
     Say(String),
+    /// A piece of what is spoken to the assistant; an empty one is the end.
+    Sound(Vec<u8>),
     /// Do not wait for the next try.
     Now,
 }
@@ -56,8 +58,20 @@ impl Link {
     pub fn say(&self, text: String) {
         let _ = self.tx.send(ToHome::Say(text));
     }
+    /// For the thread of the microphone.
+    pub fn sounds(&self) -> Sounds {
+        Sounds(self.tx.clone())
+    }
     pub fn try_now(&self) {
         let _ = self.tx.send(ToHome::Now);
+    }
+}
+
+pub struct Sounds(UnboundedSender<ToHome>);
+
+impl Sounds {
+    pub fn send(&self, piece: Vec<u8>) {
+        let _ = self.0.send(ToHome::Sound(piece));
     }
 }
 
@@ -82,11 +96,21 @@ pub fn demo(rt: &tokio::runtime::Runtime, run: u64) -> Link {
         let say = |msg| post(Cmd::Net { run, msg });
         say(NetMsg::Online { home: windowsill::core::demo::HOME.into(), version: windowsill::VERSION.into() });
         say(NetMsg::Message(home.everything()));
+        say(NetMsg::Message(FromHome::Assist { on: true, voice: true }));
         while let Some(m) = rx.recv().await {
             if let ToHome::Say(text) = m {
                 // (about as long as a light takes)
                 tokio::time::sleep(Duration::from_millis(120)).await;
-                home.answer(&text).into_iter().for_each(|a| say(NetMsg::Message(a)));
+                for a in home.answer(&text) {
+                    // (about as long as somebody speaks, and as an assistant thinks)
+                    let wait = match &a {
+                        FromHome::AssistEvent(n) if n.event == "listened" => 2200,
+                        FromHome::AssistEvent(_) => 500,
+                        _ => 0,
+                    };
+                    tokio::time::sleep(Duration::from_millis(wait)).await;
+                    say(NetMsg::Message(a));
+                }
             }
         }
     });
@@ -132,7 +156,7 @@ async fn keep(run: u64, t: Target, mut rx: UnboundedReceiver<ToHome>) {
             match tokio::time::timeout_at(until, rx.recv()).await {
                 Ok(None) => return,
                 // (what was asked while there was no connection is not done later)
-                Ok(Some(ToHome::Say(_))) => {}
+                Ok(Some(ToHome::Say(_) | ToHome::Sound(_))) => {}
                 Ok(Some(ToHome::Now)) => {
                     tries = 0;
                     break;
@@ -165,13 +189,17 @@ async fn session(run: u64, t: &Target, tls: Arc<rustls::ClientConfig>, rx: &mut 
                     let _ = timeout(Duration::from_millis(300), ws.close(None)).await;
                     return End::Dropped;
                 }
-                Some(ToHome::Now) => {}
-                Some(ToHome::Say(text)) if online => {
-                    if !matches!(timeout(Duration::from_secs(10), ws.send(Message::Text(text))).await, Ok(Ok(()))) {
+                Some(order) if online => {
+                    let message = match order {
+                        ToHome::Say(text) => Message::Text(text),
+                        ToHome::Sound(piece) => Message::Binary(piece),
+                        ToHome::Now => continue,
+                    };
+                    if !matches!(timeout(Duration::from_secs(10), ws.send(message)).await, Ok(Ok(()))) {
                         return failed("The connection broke off");
                     }
                 }
-                Some(ToHome::Say(_)) => {}
+                Some(_) => {}
             },
             msg = timeout(SILENCE, ws.next()) => {
                 let text = match msg {

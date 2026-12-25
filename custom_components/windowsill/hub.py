@@ -8,7 +8,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from .const import CONF_KEY_HASH, CONF_PC_ID, DOMAIN, SUBENTRY_PC
+from .const import CONF_ASSISTANT, CONF_KEY_HASH, CONF_PC_ID, DOMAIN, SUBENTRY_PC
 from .notifications import EVENT_ACTION, MAX_REPLY, Sent
 from .pairing import Pairing, PairingCode, PairResult, hash_key, key_matches, new_key
 
@@ -55,6 +55,22 @@ class Hub:
         """Return the paired PCs."""
         return [s for s in self.entry.subentries.values() if s.subentry_type == SUBENTRY_PC]
 
+    @callback
+    def may_use_assistant(self, pc: str) -> bool:
+        """Return whether that was turned on for this PC."""
+        subentry = self.entry.subentries.get(pc)
+        return subentry is not None and subentry.data.get(CONF_ASSISTANT) is True
+
+    @callback
+    def device_id(self, pc: str) -> str | None:
+        """Return Home Assistant's own id of the PC's device."""
+        if (subentry := self.entry.subentries.get(pc)) is None:
+            return None
+        device = dr.async_get(self.hass).async_get_device_by_identifier(
+            (DOMAIN, subentry.data[CONF_PC_ID]), self.entry.entry_id
+        )
+        return device.id if device else None
+
     def _pc_by_id(self, pc_id: str) -> ConfigSubentry | None:
         return next((s for s in self.pcs() if s.data[CONF_PC_ID] == pc_id), None)
 
@@ -75,7 +91,7 @@ class Hub:
         if pc := self._pc_by_id(pc_id):
             if connection := self.connections.get(pc.subentry_id):
                 connection.close("replaced")
-            entries.async_update_subentry(self.entry, pc, data=data)
+            entries.async_update_subentry(self.entry, pc, data={**pc.data, **data})
         else:
             pc = ConfigSubentry(
                 data=MappingProxyType(data),
@@ -141,15 +157,12 @@ class Hub:
         if sent is None or subentry is None or not sent.allows(action, reply):
             return False
         del waiting[notification]
-        device = dr.async_get(self.hass).async_get_device_by_identifier(
-            (DOMAIN, subentry.data[CONF_PC_ID]), self.entry.entry_id
-        )
         data = {
             "action": action,
             "reply": None if reply is None else reply[:MAX_REPLY],
             "tag": sent.tag,
             "pc": subentry.title,
-            "device_id": device.id if device else None,
+            "device_id": self.device_id(pc),
         }
         self.hass.bus.async_fire(EVENT_ACTION, data)
         return True

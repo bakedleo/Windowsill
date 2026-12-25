@@ -1,8 +1,10 @@
 //! The app itself: what is shared, what is pinned, and what every command does.
 
+use crate::app::assistant;
 use crate::app::buttons::Editor;
 use crate::app::cards;
 use crate::app::designer::Designer;
+use crate::app::ears::Ears;
 use crate::app::net::{self, Link, NetMsg, Target};
 use crate::app::numbers::Known;
 use crate::app::panel::{self, Act, Light, NoticeRow, Question, RoomRow, State, View};
@@ -12,12 +14,14 @@ use crate::app::tray::{self, Look, MenuItem, Spec};
 use crate::app::ui::{PAGE_CONNECTION, PAGE_POPUP, PAGE_UPDATES};
 use crate::app::ui_queue::{push, Cmd};
 use crate::app::updater::{self, UpdateMsg};
+use crate::app::voice::Voice;
 use crate::app::{pc, sys, theme, toast};
 use crate::{CountdownWindow, SettingsWindow};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use windowsill::core::button::{is_button, Run};
+use windowsill::core::chat::Chat;
 use windowsill::core::demo::Demo;
 use windowsill::core::glyph;
 use windowsill::core::home::{badge, from_level, short_name, stepped, Home};
@@ -49,13 +53,14 @@ pub struct Update {
 
 /// What the popup shows.
 #[derive(Debug, Clone, PartialEq)]
-enum Screen {
+pub(super) enum Screen {
     /// The page of the popup it was left on.
     Grid,
     /// Everything about one device.
     Page(String),
     /// The notifications that came.
     Notices,
+    Assistant,
     /// A room, mostly a pinned one.
     Room(String),
     /// A pinned device, from its own icon.
@@ -99,7 +104,7 @@ pub struct App {
     args: Args,
     started: u64,
     signalled: bool,
-    link: Option<Link>,
+    pub(super) link: Option<Link>,
     runs: u64,
     online: Online,
     /// The version of the integration that was reached last.
@@ -107,7 +112,7 @@ pub struct App {
     /// Home Assistant removed this PC.
     thrown_out: bool,
     seq: u64,
-    screen: Screen,
+    pub(super) screen: Screen,
     /// The page of the popup.
     pub(super) page: usize,
     pub(super) design: Designer,
@@ -117,8 +122,19 @@ pub struct App {
     /// Numbers that are still being changed with plus and minus: what to send, and when.
     steps: HashMap<String, (Action, u64)>,
     /// What waits for a yes.
-    ask: Option<(String, Action)>,
+    pub(super) ask: Option<(String, Action)>,
     pub(super) ran: Option<(String, u64)>,
+    pub(super) chat: Chat,
+    /// Whether Home Assistant lets this PC use the assistant, and whether that understands speech.
+    pub(super) offer: (bool, bool),
+    pub(super) ears: Ears,
+    pub(super) voice: Voice,
+    /// After this answer was read out, the microphone goes on again.
+    pub(super) follow_up: bool,
+    /// The popup came by itself. When it goes again, once that is known.
+    pub(super) linger: Option<Option<u64>>,
+    /// Why the microphone does not work.
+    pub(super) mic_note: String,
     /// Buttons of the user's own that are at work.
     pub(super) runs_now: Vec<Run>,
     pub(super) editor: Editor,
@@ -176,6 +192,13 @@ impl App {
             steps: HashMap::new(),
             ask: None,
             ran: None,
+            chat: Chat::default(),
+            offer: (false, false),
+            ears: Ears::default(),
+            voice: Voice::default(),
+            follow_up: false,
+            linger: None,
+            mic_note: String::new(),
             runs_now: vec![],
             editor: Editor::default(),
             art: HashMap::new(),
@@ -399,6 +422,7 @@ impl App {
         // (what was missed meanwhile has to come from Home Assistant)
         self.days.clear();
         (self.slide, self.ask) = (None, None);
+        self.assistant_offline();
     }
 
     pub fn try_now(&mut self) {
@@ -435,6 +459,8 @@ impl App {
         self.design = Designer::default();
         self.seen.clear();
         self.page = 0;
+        self.offer = (false, false);
+        self.chat = Chat::default();
         self.home = Home::default();
         self.screen = Screen::Grid;
         self.save();
@@ -452,6 +478,8 @@ impl App {
                 self.integration = semver::Version::parse(&version).ok();
                 self.online = Online::Yes;
                 self.told.clear();
+                // (an older integration does not say whether it has one)
+                self.offer = (false, false);
                 self.tell_pc();
                 for (id, action, reply, _) in std::mem::take(&mut self.unsent) {
                     self.answer_notice(id, action, reply);
@@ -531,6 +559,8 @@ impl App {
                     a.1 = art;
                 }
             }
+            NetMsg::Message(FromHome::Assist { on, voice }) => self.offered(on, voice),
+            NetMsg::Message(FromHome::AssistEvent(n)) => self.assistant_news(n),
             NetMsg::Message(FromHome::History { id, points }) => self.day_came(id, points),
             NetMsg::Message(FromHome::PcCommand { seq, action, data }) => self.asked(seq, &action, &data),
             NetMsg::Message(_) => {}
@@ -652,7 +682,7 @@ impl App {
         Some(View::Page { id: id.into(), name: self.name_of(id, &device), alone: Some(self.icon_of(id, &device)), device, pinned: pin.is_some() })
     }
 
-    fn panel_state(&self) -> State {
+    pub(super) fn panel_state(&self) -> State {
         let (light, status) = self.status();
         let view = match &self.screen {
             _ if !self.settings.paired() => View::Welcome,
@@ -669,6 +699,7 @@ impl App {
             },
             Screen::Pinned(id) => self.alone(id).unwrap_or_else(|| self.grid()),
             Screen::Notices => View::Notices(self.notice_rows()),
+            Screen::Assistant => View::Assistant(self.talk_view()),
             Screen::Grid => self.grid(),
         };
         let shown = |id: &String| self.art.get(id).filter(|a| self.home.device(id).is_some_and(|d| d.picture.as_ref() == Some(&a.0))).and_then(|a| a.1.clone());
@@ -686,7 +717,9 @@ impl App {
         State {
             grid: (self.settings.popup.columns, self.settings.popup.rows),
             // (what a menu on Windowsill's own icon would offer)
-            update: self.update.available.clone().filter(|_| !matches!(view, View::Page { .. } | View::Room { .. } | View::Notices(_))),
+            update: self.update.available.clone().filter(|_| !matches!(view, View::Page { .. } | View::Room { .. } | View::Notices(_) | View::Assistant(_))),
+            assistant: self.assistant().0,
+            mute: self.mute(),
             bell: (!self.history.all().is_empty()).then(|| self.history.unseen()),
             view,
             online: self.is_online(),
@@ -786,7 +819,7 @@ impl App {
         match &self.screen {
             Screen::Room(id) => self.home.room(id).map(|r| r.devices.clone()).unwrap_or_default(),
             Screen::Page(id) | Screen::Pinned(id) => vec![id.clone()],
-            Screen::Notices => vec![],
+            Screen::Notices | Screen::Assistant => vec![],
             Screen::Grid => self.settings.popup.tiles().map(|t| t.device.clone()).collect(),
         }
     }
@@ -813,6 +846,7 @@ impl App {
         let volume = "pc:volume";
         let own = self.settings.is_device_pinned(volume) || self.settings.popup.tile(volume).is_some() && (panel::is_open() || self.settings_open());
         pc::watch(self.is_online() || own);
+        self.set_ears();
         let (light, status) = self.status();
         let dot = match light {
             Light::Ok => Some(tray::DOT_OK),
@@ -867,26 +901,26 @@ impl App {
     fn reopen(&mut self) {
         if let Some(at) = self.settings.popup_at {
             self.screen = Screen::Grid;
-            panel::show(self.panel_state(), tray::MAIN, Some(at));
+            panel::show(self.panel_state(), tray::MAIN, Some(at), false);
         }
     }
 
     /// Closes the popup for good, wherever it is.
-    fn close_panel(&mut self) {
+    pub(super) fn close_panel(&mut self) {
         panel::hide();
         if self.settings.popup_at.take().is_some() {
             self.save();
         }
     }
 
-    fn open_panel(&mut self, icon: u32) {
+    pub(super) fn open_panel(&mut self, icon: u32) {
         self.close_panel();
         self.page = self.page.min(self.settings.popup.pages.len() - 1);
         self.screen = self.screen_of_icon(icon);
         (self.note, self.ask) = (None, None);
         self.want_covers();
         self.want_day();
-        panel::show(self.panel_state(), icon, None);
+        panel::show(self.panel_state(), icon, None, false);
         self.refresh();
     }
 
@@ -984,13 +1018,16 @@ impl App {
     pub(super) fn shortcut_mut(&mut self, icon: u32) -> Option<&mut String> {
         if icon == tray::MAIN {
             Some(&mut self.settings.shortcut)
+        } else if icon == assistant::SHORTCUT {
+            Some(&mut self.settings.assistant.shortcut)
         } else {
             self.settings.pin_mut(icon).map(|p| &mut p.shortcut)
         }
     }
 
     fn shortcuts(&self) -> Vec<(u32, &str)> {
-        std::iter::once((tray::MAIN, self.settings.shortcut.as_str())).chain(self.settings.pins.iter().map(|p| (p.id, p.shortcut.as_str()))).collect()
+        let assistant = (assistant::SHORTCUT, if self.assistant().0 { self.settings.assistant.shortcut.as_str() } else { "" });
+        [(tray::MAIN, self.settings.shortcut.as_str()), assistant].into_iter().chain(self.settings.pins.iter().map(|p| (p.id, p.shortcut.as_str()))).collect()
     }
 
     /// Gives the shortcuts back to Windows: while a new one is being pressed, and before a pin goes away.
@@ -1107,6 +1144,9 @@ impl App {
 
     fn on_panel(&mut self, a: Act) {
         self.note = None;
+        if !matches!(a, Act::Assistant | Act::Ask(_) | Act::Listen | Act::StartOver | Act::Mute | Act::Moved(..)) && self.screen == Screen::Assistant {
+            self.leave_assistant();
+        }
         // (a question is answered by its own two buttons; anything else takes it back)
         let asked = self.ask.take();
         match a {
@@ -1128,6 +1168,14 @@ impl App {
                 toast::clear_all();
                 self.screen = Screen::Grid;
             }
+            Act::Assistant => return self.open_assistant(false),
+            Act::Ask(text) => self.ask_assistant(text),
+            Act::Listen => self.mic_button(),
+            Act::StartOver => {
+                self.stop_talking();
+                self.chat.clear();
+            }
+            Act::Mute => self.set_assistant(assistant::Set::Muted(!self.settings.assistant.muted)),
             Act::Flip(page) => self.page = page.min(self.settings.popup.pages.len() - 1),
             Act::Edit { button } => {
                 panel::dismiss();
@@ -1202,6 +1250,17 @@ impl App {
             Cmd::Balloon { title, text } => tray::notify(&title, &text),
             Cmd::Toast { used, typed } => self.used(used, typed),
             Cmd::MenuClosed => panel::after_menu(),
+            Cmd::Shortcut(assistant::SHORTCUT) => self.open_assistant(true),
+            Cmd::Mic(why) => {
+                self.mic_trouble(why);
+                self.refresh();
+            }
+            Cmd::Level(l) => panel::level(l),
+            Cmd::Woken => self.woken(),
+            Cmd::Spoken => {
+                self.spoken();
+                self.refresh();
+            }
             Cmd::Shortcut(icon) => self.clicked(icon, false),
             Cmd::BalloonClick => self.open_settings(self.update.available.is_some().then_some(PAGE_UPDATES)),
             Cmd::ShowSettings => self.open_settings(None),
@@ -1225,6 +1284,7 @@ impl App {
                     self.facts = Some(f);
                 }
                 self.tell_pc();
+                self.set_ears();
                 if new && (self.settings.popup.tile("pc:volume").is_some() || self.settings.is_device_pinned("pc:volume")) {
                     self.refresh();
                 }
@@ -1369,6 +1429,7 @@ impl App {
             }
         }
         self.buttons_tick(now);
+        self.assistant_tick(now);
         let ran = self.ran.as_ref().is_some_and(|r| now >= r.1);
         if ran {
             self.ran = None;

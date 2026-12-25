@@ -4,6 +4,7 @@ pub mod core {
     pub mod address;
     pub mod appearance;
     pub mod button;
+    pub mod chat;
     pub mod demo;
     pub mod glyph;
     pub mod graph;
@@ -19,6 +20,7 @@ pub mod core {
     pub mod shortcut;
     pub mod tiles;
     pub mod update;
+    pub mod wake;
     pub mod watch;
 }
 

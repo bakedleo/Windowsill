@@ -1,0 +1,193 @@
+"""One PC's talk with Home Assistant's own assistant, typed or spoken.
+
+The assistant reaches whatever Home Assistant lets it reach, not only what is shared with the PC. So a PC
+may use it only after that was turned on for the PC, in Home Assistant.
+"""
+
+import asyncio
+from collections.abc import AsyncGenerator, Callable
+from typing import Any
+
+from homeassistant.core import Context, HomeAssistant, callback
+from homeassistant.helpers import chat_session
+
+from .const import LOGGER
+
+LONGEST_QUESTION = 2000
+# Asking an assistant on the internet that looks at a few things first takes a while.
+TIMEOUT = 180
+# 16-bit numbers, 16000 a second. Nobody gives a command for longer than this.
+MOST_SOUND = 60 * 32_000
+
+_TROUBLE = {
+    "stt-no-text-recognized": "Nothing was understood",
+    "stt-provider-missing": "Home Assistant cannot turn speech into text at the moment",
+    "stt-stream-failed": "Home Assistant could not turn the speech into text",
+    "intent-not-supported": "The assistant chosen in Home Assistant is not there",
+    "intent-agent-not-found": "The assistant chosen in Home Assistant is not there",
+}
+_NO_ANSWER = "The assistant did not answer"
+
+type Send = Callable[[dict[str, Any]], None]
+
+
+@callback
+def offers(hass: HomeAssistant) -> tuple[bool, bool]:
+    """Return whether there is an assistant to type to, and whether it understands speech."""
+    if "assist_pipeline" not in hass.config.components:
+        return False, False
+    # (Home Assistant need not have it)
+    from homeassistant.components.assist_pipeline import (  # noqa: PLC0415
+        PipelineNotFound,
+        async_get_pipeline,
+    )
+
+    try:
+        return True, async_get_pipeline(hass).stt_engine is not None
+    except PipelineNotFound:
+        return False, False
+
+
+class Talk:
+    """What a connected PC says to the assistant. One question at a time: a new one ends the one before."""
+
+    def __init__(self, hass: HomeAssistant, send: Send) -> None:
+        """Start without a conversation."""
+        self._hass = hass
+        self._send = send
+        self._conversation: str | None = None
+        self._seq = 0
+        self._task: asyncio.Task[None] | None = None
+        self._sound: asyncio.Queue[bytes] | None = None
+        self._heard = 0
+
+    @callback
+    def ask(self, seq: int, text: str | None, device_id: str | None, fresh: bool) -> None:
+        """Pass on a question. Without a text it is spoken, and `sound` brings it."""
+        self.stop()
+        if fresh:
+            self._conversation = None
+        self._seq = seq
+        sound = None
+        if text is None:
+            sound = self._sound = asyncio.Queue()
+            self._heard = 0
+        self._task = self._hass.async_create_background_task(
+            self._run(seq, text, sound, device_id), "windowsill assistant"
+        )
+
+    @callback
+    def sound(self, data: bytes) -> None:
+        """Take a piece of what is spoken. An empty one is the end."""
+        if self._sound is None:
+            return
+        self._heard += len(data)
+        if self._heard > MOST_SOUND:
+            data = b""
+        self._sound.put_nowait(data)
+        if not data:
+            self._sound = None
+
+    @callback
+    def stop(self, seq: int | None = None) -> None:
+        """Give up on the question, or on this one if it is still the last."""
+        if self._task is None or (seq is not None and seq != self._seq):
+            return
+        self._task.cancel()
+        self._task = None
+        self._sound = None
+
+    async def _run(
+        self, seq: int, text: str | None, sound: asyncio.Queue[bytes] | None, device_id: str | None
+    ) -> None:
+        over = False
+
+        def say(event: str, **more: Any) -> None:
+            nonlocal over
+            if not over and seq == self._seq:
+                over = event in ("answer", "failed")
+                self._send({"type": "assist_event", "seq": seq, "event": event, **more})
+
+        try:
+            async with asyncio.timeout(TIMEOUT):
+                await self._pipeline(say, text, sound, device_id)
+            say("failed", text=_NO_ANSWER)
+        except TimeoutError:
+            say("failed", text=_NO_ANSWER)
+        except Exception:  # noqa: BLE001 - any assistant's code runs here
+            LOGGER.exception("The assistant failed")
+            say("failed", text=_NO_ANSWER)
+
+    async def _pipeline(
+        self,
+        say: Callable[..., None],
+        text: str | None,
+        sound: asyncio.Queue[bytes] | None,
+        device_id: str | None,
+    ) -> None:
+        from homeassistant.components import stt  # noqa: PLC0415
+        from homeassistant.components.assist_pipeline import (  # noqa: PLC0415
+            AudioSettings,
+            PipelineEvent,
+            PipelineEventType as Event,
+            PipelineInput,
+            PipelineRun,
+            PipelineStage,
+            async_get_pipeline,
+        )
+
+        async def stream() -> AsyncGenerator[bytes]:
+            while sound is not None and (piece := await sound.get()):
+                yield piece
+
+        @callback
+        def happened(event: PipelineEvent) -> None:
+            data = event.data or {}
+            if event.type is Event.STT_VAD_END:
+                self._sound = None
+                say("listened")
+            elif event.type is Event.STT_END:
+                self._sound = None
+                say("heard", text=data["stt_output"]["text"])
+            elif event.type is Event.INTENT_PROGRESS:
+                delta = data.get("chat_log_delta") or {}
+                if delta.get("role") == "assistant":
+                    say("part", text="", first=True)
+                if isinstance(delta.get("content"), str) and delta.get("role", "assistant") == "assistant":
+                    say("part", text=delta["content"], first=False)
+            elif event.type is Event.INTENT_END:
+                output = data["intent_output"]
+                self._conversation = output.get("conversation_id")
+                speech = output["response"].get("speech", {}).get("plain", {}).get("speech") or ""
+                say("answer", text=speech, more=output.get("continue_conversation") is True)
+            elif event.type is Event.ERROR:
+                LOGGER.debug("The assistant: %s", data)
+                say("failed", text=_TROUBLE.get(data.get("code", ""), _NO_ANSWER))
+
+        pipeline = async_get_pipeline(self._hass)
+        spoken: dict[str, Any] = {"intent_input": text}
+        if text is None:
+            spoken = {
+                "stt_stream": stream(),
+                "stt_metadata": stt.SpeechMetadata(
+                    language=pipeline.stt_language or pipeline.language,
+                    format=stt.AudioFormats.WAV,
+                    codec=stt.AudioCodecs.PCM,
+                    bit_rate=stt.AudioBitRates.BITRATE_16,
+                    sample_rate=stt.AudioSampleRates.SAMPLERATE_16000,
+                    channel=stt.AudioChannels.CHANNEL_MONO,
+                ),
+            }
+        with chat_session.async_get_chat_session(self._hass, self._conversation, context=None) as session:
+            run = PipelineRun(
+                self._hass,
+                context=Context(),
+                pipeline=pipeline,
+                start_stage=PipelineStage.INTENT if text is not None else PipelineStage.STT,
+                end_stage=PipelineStage.INTENT,
+                event_callback=happened,
+                audio_settings=AudioSettings(),
+            )
+            await PipelineInput(run=run, session=session, device_id=device_id, **spoken).execute(
+                validate=True
+            )

@@ -4,6 +4,7 @@
 //! that one list. A click leaves here as an `Act`.
 
 use crate::app::cards;
+use crate::app::field;
 use crate::app::gdi::{fill, Buffer};
 use crate::app::graph::{self, Graph};
 use crate::app::look;
@@ -24,6 +25,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windowsill::core::appearance::{clear, mix};
+use windowsill::core::chat::{Doing, Line};
 use windowsill::core::glyph;
 use windowsill::core::place::{flyout_rect, Rect};
 use windowsill::core::protocol::{Action, Device};
@@ -43,6 +45,14 @@ pub enum Act {
     Notices,
     Notice(String),
     ClearNotices,
+    /// The page of the assistant, and a question for it (empty: what was typed).
+    Assistant,
+    Ask(String),
+    /// The microphone button: starts, ends, or gives up.
+    Listen,
+    StartOver,
+    /// Listening for "Okay Nabu" pauses, or goes on.
+    Mute,
     /// What a button of the user's own does.
     Edit {
         button: String,
@@ -105,6 +115,17 @@ pub struct NoticeRow {
     pub opens: bool,
 }
 
+/// The talk with the assistant.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Talk {
+    pub lines: Vec<Line>,
+    pub doing: Doing,
+    /// It understands speech.
+    pub voice: bool,
+    /// What could be asked.
+    pub ideas: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum View {
     /// Not paired yet.
@@ -129,6 +150,7 @@ pub enum View {
         alone: Option<String>,
     },
     Notices(Vec<NoticeRow>),
+    Assistant(Talk),
     /// A room with an icon of its own.
     Room {
         row: RoomRow,
@@ -166,6 +188,10 @@ pub struct State {
     /// A newer version to change to.
     pub update: Option<String>,
     pub ask: Option<Question>,
+    /// The assistant can be used.
+    pub assistant: bool,
+    /// Whether listening for "Okay Nabu" is muted. None: it is not on.
+    pub mute: Option<bool>,
     /// Whether there are new notifications. None: there are none at all.
     pub bell: Option<bool>,
     /// The scene or button that was just pressed.
@@ -243,6 +269,12 @@ pub enum Draw {
     },
     Graph {
         graph: Arc<Graph>,
+        color: u32,
+    },
+    /// Where the text field goes.
+    Field,
+    /// Behind the microphone button while it listens: grows with the voice.
+    Halo {
         color: u32,
     },
     /// Darkens what is behind it.
@@ -332,6 +364,12 @@ impl Maker {
         let font = font(size, weight, self.s);
         self.put(x, y, w, h, Draw::Text { text: text.into(), font, color, align: Align::Left }, None);
     }
+    /// The switch for listening for "Okay Nabu": crossed out and red while it is muted.
+    fn mute(&mut self, p: &Palette, x: f32, muted: bool) {
+        self.put(x, 11.0, 36.0, 34.0, Draw::Box { color: p.bg, border: None, radius: 8.0, hot: Some(p.hover) }, Some(Act::Mute));
+        let (icon, color) = if muted { ("microphone-off", p.err) } else { ("microphone", p.text) };
+        self.icon(x, 11.0, 36.0, 34.0, icon, 20.0, color);
+    }
     /// A button with an icon in the top bar.
     fn tool(&mut self, p: &Palette, x: f32, icon: &str, act: Act) {
         self.put(x, 11.0, 36.0, 34.0, Draw::Box { color: p.bg, border: None, radius: 8.0, hot: Some(p.hover) }, Some(act));
@@ -343,8 +381,113 @@ impl Maker {
     }
 }
 
-fn plan(state: &State, s: f32, p: &Palette, floats: bool) -> Plan {
-    let popup = matches!(state.view, View::Grid { .. } | View::Page { alone: None, .. } | View::Notices(_));
+const BUBBLE: f32 = 13.0;
+const LINE: f32 = 19.0;
+const FIELD_FOOT: f32 = 66.0;
+
+impl Maker {
+    /// What was said, as bubbles. Returns the height.
+    fn bubbles(&mut self, p: &Palette, talk: &Talk) -> f32 {
+        let (w, f) = (self.w - 28.0, font(BUBBLE, 400, self.s));
+        let most = w * 0.84;
+        let mine = mix(p.bg, p.accent, if p.dark { 0.4 } else { 0.24 });
+        let mut y = 4.0;
+        for l in &talk.lines {
+            let lines = text::wrap(&l.text, f, self.px(most - 26.0), 200);
+            let wide = lines.iter().map(|t| measure(t, f)).max().unwrap_or(0) as f32 / self.s;
+            let (bw, bh) = ((wide + 28.0).min(most), LINE * lines.len() as f32 + 16.0);
+            let x = if l.mine { 14.0 + w - bw } else { 14.0 };
+            let back = if l.mine { mine } else { p.card };
+            self.put(x, y, bw, bh, Draw::Box { color: back, border: (!l.mine).then_some(p.line), radius: 15.0, hot: None }, None);
+            for (i, t) in lines.iter().enumerate() {
+                self.text(x + 13.0, y + 8.0 + LINE * i as f32, bw - 20.0, LINE, t, BUBBLE, 400, if l.bad { p.err } else { p.text });
+            }
+            y += bh + 8.0;
+        }
+        match talk.doing {
+            Doing::Listening => {
+                let bw = 96.0;
+                self.put(14.0 + w - bw, y, bw, 35.0, Draw::Box { color: p.bg, border: Some(mine), radius: 15.0, hot: None }, None);
+                self.put(14.0 + w - bw, y, bw, 35.0, Draw::Text { text: "Listening".into(), font: f, color: p.text_dim, align: Align::Center }, None);
+                y += 43.0;
+            }
+            Doing::Thinking if talk.lines.last().is_none_or(|l| l.mine) => {
+                self.put(14.0, y, 58.0, 35.0, Draw::Box { color: p.card, border: Some(p.line), radius: 15.0, hot: None }, None);
+                for i in 0..3 {
+                    self.put(29.0 + 11.0 * i as f32, y + 14.0, 6.0, 6.0, Draw::Dot { color: p.text_dim }, None);
+                }
+                y += 43.0;
+            }
+            _ => {}
+        }
+        y
+    }
+
+    /// Before anything was said: what can be done here.
+    fn hints(&mut self, p: &Palette, talk: &Talk, state: &State) -> f32 {
+        let (w, f) = (self.w - 28.0, font(BUBBLE, 400, self.s));
+        let words = match (state.online, talk.voice, state.mute) {
+            (false, ..) => state.status.as_str(),
+            (_, true, Some(false)) => "Type, press the microphone and speak, or say \"Okay Nabu\".",
+            (_, true, _) => "Type, or press the microphone and speak.",
+            _ => "Type what you want to know or have done.",
+        };
+        let mut y = 26.0;
+        for t in text::wrap(words, f, self.px(w - 30.0), 4) {
+            self.put(14.0, y, w, LINE, Draw::Text { text: t, font: f, color: p.text_dim, align: Align::Center }, None);
+            y += LINE;
+        }
+        y += 18.0;
+        for idea in talk.ideas.iter().filter(|_| state.online) {
+            let bw = (measure(idea, f) as f32 / self.s + 32.0).min(w);
+            let x = 14.0 + (w - bw) / 2.0;
+            self.put(x, y, bw, 36.0, Draw::Box { color: look::key(p), border: None, radius: 18.0, hot: Some(clear(p.text, 0.2)) }, Some(Act::Ask(idea.clone())));
+            self.put(x + 10.0, y, bw - 20.0, 36.0, Draw::Text { text: idea.clone(), font: f, color: p.text, align: Align::Center }, None);
+            y += 44.0;
+        }
+        y
+    }
+
+    /// The text field and the round button beside it, from `y` on.
+    fn field(&mut self, p: &Palette, talk: &Talk, y: f32, typed: bool, online: bool) {
+        let w = self.w;
+        let back = field_back(p);
+        self.put(14.0, y, w - 80.0, 44.0, Draw::Box { color: back, border: Some(mix(p.line, p.text, 0.12)), radius: 22.0, hot: None }, None);
+        self.put(30.0, y + 12.0, w - 112.0, 20.0, Draw::Field, None);
+        let busy = talk.doing != Doing::Nothing;
+        let (icon, act) = match talk.doing {
+            Doing::Listening => ("microphone", Act::Listen),
+            _ if typed || !talk.voice && !busy => ("send", Act::Ask(String::new())),
+            Doing::Thinking => ("stop", Act::Listen),
+            Doing::Nothing => ("microphone", Act::Listen),
+        };
+        let can = online && (typed || talk.voice || busy);
+        let (back, color) = match talk.doing {
+            _ if !can => (clear(p.text, 0.08), p.text_faint),
+            Doing::Listening => (RED, 0x2d0703),
+            _ => (p.accent, p.on_accent),
+        };
+        let x = w - 58.0;
+        if talk.doing == Doing::Listening {
+            self.put(x, y, 44.0, 44.0, Draw::Halo { color: back }, None);
+        }
+        self.put(x, y, 44.0, 44.0, Draw::Box { color: back, border: None, radius: 22.0, hot: Some(mix(back, p.text, 0.12)) }, can.then_some(act));
+        self.icon(x, y, 44.0, 44.0, icon, 22.0, color);
+    }
+}
+
+const RED: u32 = 0xff7a6b;
+
+fn field_back(p: &Palette) -> u32 {
+    if p.dark {
+        p.card
+    } else {
+        0xffffff
+    }
+}
+
+fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
+    let popup = matches!(state.view, View::Grid { .. } | View::Page { alone: None, .. } | View::Notices(_) | View::Assistant(_));
     let (width, height) = if popup { popup_size(state.grid.0, state.grid.1) } else { (W, 0.0) };
     let mut m = Maker::new(s, Zone::Head, width);
     let border = mix(p.line, p.text, 0.04);
@@ -442,6 +585,24 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool) -> Plan {
             m.text(50.0, 10.0, right - 56.0, 36.0, "Notifications", 15.0, 600, p.text);
             head = HEAD;
         }
+        View::Assistant(talk) => {
+            m.tool(p, 8.0, "arrow-left", Act::Back);
+            let mut right = width - 8.0;
+            if floats {
+                right -= 36.0;
+                m.tool(p, right, "close", Act::Close);
+            }
+            if !talk.lines.is_empty() {
+                right -= 38.0;
+                m.tool(p, right, "delete-outline", Act::StartOver);
+            }
+            if let Some(muted) = state.mute {
+                right -= 38.0;
+                m.mute(p, right, muted);
+            }
+            m.text(50.0, 10.0, right - 56.0, 36.0, "Assistant", 15.0, 600, p.text);
+            head = HEAD;
+        }
         view => {
             m.put(17.0, 24.0, 9.0, 9.0, Draw::Dot { color: status_color }, None);
             let mut tools = vec![("cog-outline", Act::Settings), if floats { ("close", Act::Close) } else { ("power", Act::Quit) }];
@@ -459,11 +620,20 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool) -> Plan {
             if state.update.is_some() {
                 tools.insert(0, ("arrow-up-circle-outline", Act::Update));
             }
+            if state.assistant {
+                tools.insert(0, ("message-processing", Act::Assistant));
+            }
+            // (a narrow popup has it on the page of the assistant only)
             let left = width - 8.0 - 38.0 * tools.len() as f32;
+            let mute = state.mute.filter(|_| state.light == Light::Ok && left >= 150.0);
+            let end = if mute.is_some() { left - 38.0 } else { left };
             let (size, weight) = if state.light == Light::Ok { (15.0, 600) } else { (12.0, 400) };
-            m.text(34.0, 10.0, left - 38.0, 36.0, title, size, weight, p.text);
+            m.text(34.0, 10.0, end - 38.0, 36.0, title, size, weight, p.text);
             for (i, (icon, act)) in tools.into_iter().enumerate() {
                 m.tool(p, left + i as f32 * 38.0, icon, act);
+            }
+            if let Some(muted) = mute {
+                m.mute(p, end, muted);
             }
             head = HEAD;
         }
@@ -529,6 +699,9 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool) -> Plan {
                 m.text(28.0, y + 6.0, w - 28.0, 22.0, "There are no notifications.", 13.0, 400, p.text_dim);
             }
         }
+        View::Assistant(talk) => {
+            y = if talk.lines.is_empty() && talk.doing == Doing::Nothing { m.hints(p, talk, state) } else { m.bubbles(p, talk) };
+        }
         View::Room { row, devices, .. } => {
             let room = cards::Room { name: &row.name, online: state.online, ran: state.ran.as_deref(), art: &state.art };
             y = m.devices(p, &room, devices, y);
@@ -556,6 +729,10 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool) -> Plan {
         m.icon(16.0, 5.0, 18.0, 22.0, "alert-circle-outline", 17.0, p.err);
         m.text(40.0, 5.0, width - 56.0, 22.0, n, 12.0, 400, p.err);
         foot += 34.0;
+    }
+    if let View::Assistant(talk) = &state.view {
+        m.field(p, talk, foot + 8.0, typed, state.online);
+        foot += FIELD_FOOT;
     }
     if let View::Grid { page, pages, .. } = &state.view {
         // (always as high: the tiles stay where they are)
@@ -653,6 +830,10 @@ struct Panel {
     moving: Option<(POINT, (i32, i32), bool)>,
     /// The page that is leaving: what was on it, to which side it goes, and since when.
     flip: Option<(Vec<El>, i32, u64)>,
+    /// Something is typed into the text field.
+    typed: bool,
+    /// How loud the user speaks, 0 to 100.
+    level: u8,
     /// Turns of the wheel that were not a whole notch yet, and when it flipped last.
     wheel: (i32, u64),
 }
@@ -813,6 +994,12 @@ impl Panel {
                         let r = rect(0, 0, self.plan.w, self.h);
                         g.round_rect(r.left, r.top, r.right, r.bottom, 0.0, 0x000000, if p.dark { 150 } else { 90 });
                     }
+                    // (Windows draws it)
+                    Draw::Field => {}
+                    Draw::Halo { color } => {
+                        let r = w as f32 / 2.0 + (3.0 + 6.0 * self.level as f32 / 100.0) * s;
+                        g.circle(cx, cy, r, mix(p.bg, *color, 0.32));
+                    }
                     Draw::Dot { color } => g.circle(cx, cy, w as f32 / 2.0, *color),
                     Draw::Switch { on, enabled } => {
                         let (tw, th) = ((42.0 * s).round() as i32, (22.0 * s).round() as i32);
@@ -889,14 +1076,14 @@ impl Panel {
             .max_by_key(|m| m.full.overlap_area(&near))
             .unwrap_or_else(|| crate::app::sys::monitor_for(""));
         self.s = crate::app::sys::scale_at(mon.work);
-        self.plan = plan(&self.state, self.s, &self.pal, self.at.is_some());
+        self.plan = plan(&self.state, self.s, &self.pal, self.at.is_some(), self.typed);
         let edge = (EDGE * self.s) as i32;
         // (a small screen: everything on the popup gets smaller, so that all of it is there)
         if let Some(h) = self.plan.fixed {
             let k = ((mon.work.h - 2 * edge) as f32 / h as f32).min((mon.work.w - 2 * edge) as f32 / self.plan.w as f32);
             if k < 1.0 {
                 self.s *= k;
-                self.plan = plan(&self.state, self.s, &self.pal, self.at.is_some());
+                self.plan = plan(&self.state, self.s, &self.pal, self.at.is_some(), self.typed);
             }
         }
         let want = self.plan.fixed.unwrap_or(self.plan.head + self.plan.body + self.plan.foot).max(self.plan.over);
@@ -970,6 +1157,8 @@ pub fn picture(t: &TileView, now: &Now, pal: &Palette, s: f32) -> (i32, i32, Vec
         bell: None,
         update: None,
         ask: None,
+        assistant: false,
+        mute: None,
         ran: None,
         art: vec![],
         graph: None,
@@ -992,6 +1181,8 @@ pub fn picture(t: &TileView, now: &Now, pal: &Palette, s: f32) -> (i32, i32, Vec
         at: None,
         moving: None,
         flip: None,
+        typed: !field::is_empty(),
+        level: 0,
         wheel: (0, 0),
     };
     // painted on black and on white: the difference is what shows through
@@ -1022,7 +1213,8 @@ fn window() -> HWND {
             ..Default::default()
         };
         RegisterClassExW(&wc);
-        let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, PCWSTR(c.as_ptr()), PCWSTR(t.as_ptr()), WS_POPUP, 0, 0, 10, 10, None, None, hinst, None).expect("panel");
+        let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, PCWSTR(c.as_ptr()), PCWSTR(t.as_ptr()), WS_POPUP | WS_CLIPCHILDREN, 0, 0, 10, 10, None, None, hinst, None)
+            .expect("panel");
         let round = DWMWCP_ROUND;
         let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as *const _, 4);
         h
@@ -1039,8 +1231,8 @@ fn theme_frame(hwnd: HWND, pal: &Palette) {
 }
 
 /// Opens the panel beside the tray icon `icon`, or at the place it was dragged to: then without taking the
-/// keyboard.
-pub fn show(state: State, icon: u32, at: Option<(i32, i32)>) {
+/// keyboard. `quiet`: beside the icon, but the keyboard stays where it is, too.
+pub fn show(state: State, icon: u32, at: Option<(i32, i32)>, quiet: bool) {
     let hwnd = window();
     let anchor = crate::app::tray::icon_rect(icon).unwrap_or_else(|| {
         let m = crate::app::sys::monitor_for("").work;
@@ -1067,18 +1259,56 @@ pub fn show(state: State, icon: u32, at: Option<(i32, i32)>) {
         at,
         moving: None,
         flip: None,
+        typed: !field::is_empty(),
+        level: 0,
         wheel: (0, 0),
     };
     let r = p.place();
     PANEL.with(|x| *x.borrow_mut() = Some(p));
     unsafe {
         let _ = InvalidateRect(hwnd, None, false);
-        let _ = SetWindowPos(hwnd, HWND_TOPMOST, r.x, r.y, r.w, r.h, if at.is_some() { SWP_SHOWWINDOW | SWP_NOACTIVATE } else { SWP_SHOWWINDOW });
-        if at.is_some() {
+        let _ = SetWindowPos(hwnd, HWND_TOPMOST, r.x, r.y, r.w, r.h, if at.is_some() || quiet { SWP_SHOWWINDOW | SWP_NOACTIVATE } else { SWP_SHOWWINDOW });
+        put_field();
+        if at.is_some() || quiet {
             return;
         }
         let _ = SetForegroundWindow(hwnd);
         let _ = SetFocus(hwnd);
+    }
+}
+
+/// Puts the text field where the plan has it, or takes it away.
+fn put_field() {
+    let where_ = with(|p| {
+        let r = p.plan.els.iter().find(|e| matches!(e.draw, Draw::Field)).map(|e| p.spot(e));
+        (p.hwnd, r, font(BUBBLE, 400, p.s), p.pal.text, field_back(&p.pal))
+    });
+    if let Some((h, r, f, color, back)) = where_ {
+        field::place(h, r, f, color, back);
+    }
+}
+
+/// The keyboard is with it.
+pub fn is_active() -> bool {
+    is_open() && PANEL.with(|p| p.borrow().as_ref().is_some_and(|p| unsafe { GetForegroundWindow() } == p.hwnd))
+}
+
+/// The mouse is on it.
+pub fn pointed_at() -> bool {
+    let (mut pt, mut r) = (POINT::default(), RECT::default());
+    let h = PANEL.with(|p| p.borrow().as_ref().map(|p| p.hwnd));
+    h.is_some_and(|h| unsafe { GetCursorPos(&mut pt).is_ok() && GetWindowRect(h, &mut r).is_ok() } && inside(&r, pt.x, pt.y))
+}
+
+pub fn level(l: u8) {
+    let h = with(|p| {
+        p.level = l;
+        p.hwnd
+    });
+    if let Some(h) = h {
+        unsafe {
+            let _ = InvalidateRect(h, None, false);
+        }
     }
 }
 
@@ -1092,6 +1322,7 @@ pub fn update(state: State) {
         }
         let which = |s: &State| match &s.view {
             View::Notices(_) => (5, String::new()),
+            View::Assistant(_) => (7, String::new()),
             View::Welcome => (0, String::new()),
             View::Grid { .. } => (1, String::new()),
             View::Empty { .. } => (3, String::new()),
@@ -1105,6 +1336,13 @@ pub fn update(state: State) {
         }
         if state.ask.is_some() != p.state.ask.is_some() {
             (p.hover, p.pressed, p.focus) = (None, None, None);
+        }
+        if let (View::Assistant(new), old) = (&state.view, &p.state.view) {
+            let same = matches!(old, View::Assistant(old) if old.lines == new.lines && old.doing == new.doing);
+            if !same {
+                // (what was said last is in view)
+                (p.scroll, p.level) = (i32::MAX / 4, 0);
+            }
         }
         // (not while it is dragged: it would jump back)
         let still = p.moving.is_none_or(|m| !m.2);
@@ -1133,6 +1371,7 @@ pub fn update(state: State) {
             let _ = SetWindowPos(h, None, r.x, r.y, r.w, r.h, SWP_NOACTIVATE | SWP_NOZORDER | keep);
             let _ = InvalidateRect(h, None, false);
         }
+        put_field();
     }
 }
 
@@ -1334,6 +1573,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let _ = ReleaseCapture();
             if let Some(r) = place {
                 let _ = SetWindowPos(hwnd, None, r.x, r.y, r.w, r.h, SWP_NOZORDER | SWP_NOACTIVATE);
+                put_field();
             }
             again();
             if let Some(Some(a)) = act {
@@ -1396,7 +1636,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let act = with(|p| match wp.0 as u32 {
                 0x1B => Some(match p.state.view {
                     _ if p.plan.over > 0 => Act::NotNow,
-                    View::Page { alone: None, .. } => Act::Back,
+                    View::Page { alone: None, .. } | View::Assistant(_) => Act::Back,
                     // (one that was put somewhere stays there)
                     _ if p.at.is_some() => return None,
                     _ => Act::Close,
@@ -1421,7 +1661,13 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     }
                     _ => p.beside(key == 0x27),
                 },
+                0x21 | 0x22 if !matches!(p.state.view, View::Grid { .. }) => {
+                    let far = p.view_height() * 4 / 5 * if wp.0 == 0x22 { 1 } else { -1 };
+                    p.scroll = (p.scroll + far).clamp(0, p.max_scroll());
+                    None
+                }
                 0x21 | 0x22 => p.beside(wp.0 == 0x22),
+                0x0D if p.focus.is_none() && matches!(p.state.view, View::Assistant(_)) => p.typed.then(|| Act::Ask(String::new())),
                 0x0D | 0x20 => p.focus.as_ref().and_then(|f| p.find(f)).and_then(|e| e.act.clone()).filter(|a| !matches!(a, Act::Slide { .. })),
                 _ => None,
             });
@@ -1445,9 +1691,29 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             again();
             LRESULT(0)
         }
+        // something was typed
+        WM_COMMAND if wp.0 >> 16 == EN_CHANGE as usize => {
+            let typed = !field::is_empty();
+            with(|p| {
+                p.focus = None;
+                if p.typed != typed {
+                    p.typed = typed;
+                    p.place();
+                }
+            });
+            again();
+            LRESULT(0)
+        }
+        WM_CTLCOLOREDIT => field::colors(HDC(wp.0 as *mut _)),
+        WM_SETFOCUS => {
+            field::focus();
+            LRESULT(0)
+        }
         WM_ACTIVATE => {
             // (it stays behind a menu of its own)
-            if (wp.0 & 0xffff) as u32 == WA_INACTIVE && !crate::app::tray::menu_open() {
+            if (wp.0 & 0xffff) as u32 != WA_INACTIVE {
+                let _ = SetFocus(hwnd);
+            } else if !crate::app::tray::menu_open() {
                 dismiss();
             }
             LRESULT(0)
