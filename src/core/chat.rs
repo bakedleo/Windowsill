@@ -7,6 +7,10 @@ use serde_json::json;
 const LONGEST: usize = 2000;
 /// Lines that are kept to look at.
 const MOST: usize = 100;
+/// A question counts as asked while no more than this comes after it.
+const AFTER: usize = 160;
+/// As the integration says it.
+const SILENCE: &str = "Nothing was understood";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Line {
@@ -65,6 +69,8 @@ pub struct Chat {
     spoken: bool,
     /// The last line is an answer that is still coming.
     growing: bool,
+    /// The microphone went on by itself, because the assistant had asked something.
+    asked: bool,
 }
 
 impl Chat {
@@ -72,6 +78,7 @@ impl Chat {
         self.seq += 1;
         self.spoken = spoken;
         self.growing = false;
+        self.asked = false;
         self.doing = if spoken { Doing::Listening } else { Doing::Thinking };
         std::mem::take(&mut self.fresh)
     }
@@ -97,6 +104,13 @@ impl Chat {
     pub fn listen(&mut self) -> String {
         let fresh = self.begin(true);
         json!({"type": "assist", "seq": self.seq, "fresh": fresh}).to_string()
+    }
+
+    /// The same, for the reply to what the assistant asked. Saying nothing is fine then.
+    pub fn listen_on(&mut self) -> String {
+        let m = self.listen();
+        self.asked = true;
+        m
     }
 
     /// Everything was said, and the answer may come.
@@ -166,7 +180,11 @@ impl Chat {
                 }
                 self.doing = Doing::Nothing;
                 self.growing = false;
-                Then::Over { spoken: self.spoken, answer: Some(text.into()), more: n.more }
+                Then::Over { spoken: self.spoken, answer: Some(text.into()), more: n.more || asks(text) }
+            }
+            "failed" if self.asked && n.text == SILENCE => {
+                self.doing = Doing::Nothing;
+                Then::Over { spoken: self.spoken, answer: None, more: false }
             }
             "failed" => {
                 self.fail(if n.text.is_empty() { "The assistant did not answer" } else { &n.text });
@@ -176,6 +194,17 @@ impl Chat {
             _ => Then::Nothing,
         }
     }
+}
+
+/// Whether an answer waits for a reply. Home Assistant says so only when the very last character is a question
+/// mark, but assistants like to add something: "Which one? The lamp and the desk light are both on."
+fn asks(text: &str) -> bool {
+    let ends = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric() && !matches!(c, '/' | '=' | '&' | '%'));
+    let marks = text.char_indices().filter(|(_, c)| matches!(c, '?' | '？' | '؟'));
+    let Some(rest) = marks.map(|(i, c)| &text[i + c.len_utf8()..]).filter(|r| ends(r.chars().next())).last() else {
+        return false;
+    };
+    rest.chars().count() <= AFTER
 }
 
 /// What could be asked, from the devices the user has: a light, a lock, a temperature.
@@ -238,6 +267,38 @@ mod tests {
         // the next one belongs to it
         assert!(c.listen().contains(r#""fresh":false"#));
         assert_eq!(c.came(news(2, "failed", "Nothing was understood")), Then::Over { spoken: true, answer: None, more: false });
+        assert!(c.lines[2].bad);
+    }
+
+    #[test]
+    fn asks_back() {
+        for yes in [
+            "Which room?",
+            "Which one? The lamp and the desk light are both on.",
+            "**Do you want me to turn it off?**",
+            "Should I lock it? 🔒",
+            "Did you mean \"office\"? Just say yes, or name another room.",
+            "どの部屋ですか？",
+        ] {
+            assert!(asks(yes), "{yes}");
+        }
+        let long = format!("Do you know what? {}", "The light is on. ".repeat(12));
+        for no in ["The lamp is on.", "", "See http://ha.local/?q=1 for more.", &long] {
+            assert!(!asks(no), "{no}");
+        }
+        // it counts also when Home Assistant does not say so
+        let mut c = Chat::default();
+        c.listen();
+        assert!(matches!(c.came(news(1, "answer", "Which one? Both are on.")), Then::Over { more: true, .. }));
+        // and then nobody has to reply
+        c.listen_on();
+        assert_eq!(c.came(news(2, "failed", SILENCE)), Then::Over { spoken: true, answer: None, more: false });
+        assert_eq!((c.doing, c.lines.len()), (Doing::Nothing, 1));
+        c.listen_on();
+        c.came(news(3, "failed", "The assistant did not answer"));
+        assert!(c.lines[1].bad);
+        c.listen();
+        c.came(news(4, "failed", SILENCE));
         assert!(c.lines[2].bad);
     }
 

@@ -106,7 +106,7 @@ impl App {
             return;
         }
         self.screen = Screen::Assistant;
-        self.listen();
+        self.listen(false);
         if !panel::is_open() {
             self.linger = Some(None);
             (self.note, self.ask) = (None, None);
@@ -133,10 +133,10 @@ impl App {
     pub(super) fn mic_button(&mut self) {
         if self.screen != Screen::Assistant {
             self.screen = Screen::Assistant;
-            return self.listen();
+            return self.listen(false);
         }
         match self.chat.doing {
-            Doing::Nothing => self.listen(),
+            Doing::Nothing => self.listen(false),
             Doing::Listening => {
                 self.chat.listened();
                 self.ears.hush(true);
@@ -145,7 +145,8 @@ impl App {
         }
     }
 
-    fn listen(&mut self) {
+    /// `asked`: by the assistant, and not by the user.
+    fn listen(&mut self, asked: bool) {
         if !self.is_online() || !self.assistant().1 {
             return;
         }
@@ -154,7 +155,7 @@ impl App {
         }
         self.hush();
         self.follow_up = false;
-        let m = self.chat.listen();
+        let m = if asked { self.chat.listen_on() } else { self.chat.listen() };
         self.say(m);
         if let Some(l) = self.link.as_ref().filter(|_| hears()) {
             self.ears.talk(l.sounds());
@@ -232,7 +233,7 @@ impl App {
     pub(super) fn spoken(&mut self) {
         if std::mem::take(&mut self.follow_up) && panel::is_open() {
             // (the answer was a question)
-            self.listen();
+            self.listen(true);
         } else if self.linger.is_some() {
             self.linger = Some(Some(sys::mono_ms() + LINGER_MS));
         }
