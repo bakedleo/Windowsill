@@ -27,6 +27,7 @@ fn sort(a: &Action) -> u8 {
         Action::Mode(_) => 4,
         Action::Target(_) => 5,
         Action::Mute(_) => 6,
+        Action::Group(..) => 8,
         Action::Press(_) => 7,
     }
 }
@@ -66,6 +67,12 @@ pub(crate) fn apply(a: &Action, d: &mut Device) {
         }
         Action::Target(t) => d.target = Some(*t),
         Action::Mute(on) => d.muted = Some(*on),
+        Action::Group(with, on) => {
+            d.group.retain(|m| m != with);
+            if *on {
+                d.group.push(with.clone());
+            }
+        }
         Action::Press("play") => {
             state("playing");
             d.on = Some(true);
@@ -93,6 +100,7 @@ fn met(a: &Action, d: &Device) -> bool {
         Action::Mode(m) => d.mode.as_ref() == Some(m),
         Action::Target(t) => near(d.target, *t),
         Action::Mute(on) => d.muted == Some(*on),
+        Action::Group(with, on) => d.group.contains(with) == *on,
         Action::Press("play") => d.on == Some(true),
         Action::Press("pause") => d.on != Some(true),
         Action::Press(_) => true,
@@ -171,7 +179,11 @@ impl Home {
             Action::Brightness(_) | Action::Color(_) | Action::Kelvin(_) | Action::Level(_) => w.asked.retain(|a| sort(a) != 0),
             _ => {}
         }
-        w.asked.retain(|a| sort(a) != sort(action));
+        w.asked.retain(|a| match (a, action) {
+            // (each speaker is a wish of its own)
+            (Action::Group(a, _), Action::Group(b, _)) => a != b,
+            _ => sort(a) != sort(action),
+        });
         w.asked.push(action.clone());
         w.until = now + HOLD_MS;
         w.seq = seq;
@@ -224,6 +236,35 @@ impl Home {
             false => parts.join(", "),
         }
     }
+}
+
+/// Where a song is now, and how long it is, in seconds. None: it is not known.
+pub fn song_at(d: &Device, now: u64) -> Option<(u32, u32)> {
+    let (at, length) = (d.position?, d.length?);
+    let since = if d.state.as_deref() == Some("playing") { d.position_age.max(0.0) + now.saturating_sub(d.heard) as f64 / 1000.0 } else { 0.0 };
+    Some(((at as f64 + since).min(length as f64) as u32, length))
+}
+
+/// 3:07, or 1:02:09.
+pub fn clock(seconds: u32) -> String {
+    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+/// The volumes of a group when its common one goes from what it was to `to`: all by the same amount.
+pub fn group_volumes(start: &[(String, u8)], to: u8) -> Vec<(String, u8)> {
+    let by = to as i32 - middle(start) as i32;
+    start.iter().map(|(id, l)| (id.clone(), (*l as i32 + by).clamp(0, 100) as u8)).collect()
+}
+
+/// The common volume of a group.
+pub fn middle(all: &[(String, u8)]) -> u8 {
+    let sum: u32 = all.iter().map(|a| a.1 as u32).sum();
+    (sum as f32 / all.len().max(1) as f32).round() as u8
 }
 
 /// A value with its unit, in few characters.

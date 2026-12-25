@@ -364,6 +364,55 @@ async def test_the_cover_of_what_plays(s, house):
     assert (await house.command(id=ref, action="turn_on"))["ok"]
 
 
+async def test_speakers_play_together(s, pc):
+    room = await share(
+        s,
+        "Music",
+        [s.pc_sub],
+        more_devices=["media_player.patio", "media_player.porch", "media_player.hi_fi"],
+    )
+    await pc.read_until(lambda: any(r["name"] == "Music" for r in pc.rooms))
+    patio, porch, hi_fi = (pc.device(name) for name in ("Patio", "Porch", "Hi-Fi"))
+    assert (pc.devices[patio]["mates"], pc.devices[patio]["group"]) == ([porch], [])
+    assert "mates" not in pc.devices[hi_fi]
+    assert (await pc.command(id=patio, action="play"))["ok"]
+    await pc.read_until(lambda: "song" in pc.devices[patio])
+    now = pc.devices[patio]
+    assert (now["song"], now["by"], now["title"]) == (
+        "Slow Orchard",
+        "June Avenue",
+        "June Avenue - Slow Orchard",
+    )
+    assert (now["length"], now["position"], 0 <= now["position_age"] < 5) == (187, 60, True)
+    assert "position_at" not in now
+    assert (await pc.command(id=patio, action="group", data={"with": porch, "on": True}))["ok"]
+    await pc.read_until(
+        lambda: pc.devices[patio]["group"] == [porch] and pc.devices[porch]["group"] == [patio]
+    )
+    for data in (
+        {},
+        {"with": porch},
+        {"with": porch, "on": 1},
+        {"with": hi_fi, "on": True},
+        {"with": patio, "on": True},
+        {"with": "media_player.porch", "on": True},
+        {"with": s.ids["light.plain_light"], "on": True},
+        {"with": porch, "on": True, "entity_id": "x"},
+        [],
+    ):
+        assert (await pc.command(id=patio, action="group", data=data))["error"] == "refused", data
+    assert (await pc.command(id=hi_fi, action="group", data={"with": porch, "on": True}))[
+        "error"
+    ] == "refused"
+    # the one that leads can be sent away as well
+    assert (await pc.command(id=porch, action="group", data={"with": patio, "on": False}))["ok"]
+    await pc.read_until(lambda: not pc.devices[patio]["group"] and not pc.devices[porch]["group"])
+    # a leader that is not shared is left alone
+    await s.home.call("media_player.join", "media_player.porch", group_members=["media_player.patio"])
+    await pc.read_until(lambda: pc.devices[patio]["group"] == [porch])
+    await s.home.remove_subentry(s.entry, room["subentry_id"])
+
+
 async def test_no_picture_of_anything_else(s, house):
     house.seen.clear()
     for ref in (house.device("Curtain"), house.device("Radio"), "media_player.radio", None, ["x"]):

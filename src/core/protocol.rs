@@ -145,6 +145,19 @@ pub struct Device {
     pub muted: Option<bool>,
     /// What plays.
     pub title: Option<String>,
+    /// The same in two parts, from version 0.13 of the integration on.
+    pub song: Option<String>,
+    pub by: Option<String>,
+    /// Seconds: how long it is, where it was, and how long ago that was.
+    pub length: Option<u32>,
+    pub position: Option<u32>,
+    pub position_age: f64,
+    /// When this was heard, on this PC's own clock.
+    #[serde(skip)]
+    pub heard: u64,
+    /// Speakers that can play with this one, and those that do.
+    pub mates: Vec<String>,
+    pub group: Vec<String>,
     /// Changes with the cover; there is none without it.
     pub picture: Option<String>,
 }
@@ -191,6 +204,8 @@ pub enum Action {
     /// A temperature, a humidity, a number.
     Target(f64),
     Mute(bool),
+    /// Another speaker plays along, or no longer.
+    Group(String, bool),
     /// What needs nothing else said: "open", "lock", "next", "run", ...
     Press(&'static str),
 }
@@ -206,6 +221,7 @@ pub fn command(seq: u64, id: &str, action: &Action) -> String {
         Action::Mode(m) => ("set_mode", json!({"mode": m})),
         Action::Target(t) => ("set_target", json!({"target": t})),
         Action::Mute(on) => ("mute", json!({"on": on})),
+        Action::Group(with, on) => ("group", json!({"with": with, "on": on})),
         Action::Press(name) => (*name, json!({})),
     };
     json!({"type": "command", "seq": seq, "id": id, "action": name, "data": data}).to_string()

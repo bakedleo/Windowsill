@@ -50,6 +50,12 @@ fn house() -> Vec<(&'static str, &'static str, Vec<(&'static str, Device)>)> {
                         state: s("playing"),
                         text: s("Playing"),
                         title: s(SONGS[0]),
+                        song: s(SONGS[0].split(" - ").nth(1).unwrap_or("")),
+                        by: s(SONGS[0].split(" - ").next().unwrap_or("")),
+                        length: Some(214),
+                        position: Some(62),
+                        mates: vec!["media_player.kitchen".into(), "media_player.patio".into(), "media_player.bedroom".into()],
+                        group: vec!["media_player.kitchen".into()],
                         level: Some(35),
                         muted: Some(false),
                         can: all(&["play", "pause", "next", "previous", "level", "mute", "turn_on", "turn_off"]),
@@ -169,6 +175,7 @@ fn read(name: &str, data: &Value) -> Option<Action> {
         "set_mode" => Action::Mode(data["mode"].as_str()?.into()),
         "set_target" => Action::Target(data["target"].as_f64()?),
         "mute" => Action::Mute(data["on"].as_bool()?),
+        "group" => Action::Group(data["with"].as_str()?.into(), data["on"].as_bool()?),
         _ => return None,
     })
 }
@@ -208,7 +215,10 @@ impl Demo {
             "next" | "previous" => {
                 let now = SONGS.iter().position(|t| d.title.as_deref() == Some(*t)).unwrap_or(0);
                 let step = if name == "next" { 1 } else { SONGS.len() - 1 };
-                d.title = s(SONGS[(now + step) % SONGS.len()]);
+                let title = SONGS[(now + step) % SONGS.len()];
+                d.title = s(title);
+                (d.by, d.song) = title.split_once(" - ").map_or((None, s(title)), |(by, song)| (s(by), s(song)));
+                d.position = Some(0);
             }
             _ => {
                 let action = read(name, data)?;

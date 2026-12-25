@@ -6,6 +6,7 @@ through `service_call`. Both work from fixed lists, so nothing else gets out or 
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 import hashlib
 import math
 import re
@@ -322,6 +323,16 @@ def _describe_media(hass: HomeAssistant, state: State) -> dict[str, Any]:
     by = attrs.get("media_artist") or attrs.get("media_series_title")
     if title:
         out["title"] = " - ".join(str(t) for t in (by, title) if t)[:MAX_TEXT]
+        out["song"] = str(title)[:MAX_TEXT]
+        out |= _some(by=str(by)[:MAX_TEXT] if by else None)
+        length, position = attrs.get("media_duration"), attrs.get("media_position")
+        at = attrs.get("media_position_updated_at")
+        if (
+            all(type(v) in (int, float) for v in (length, position))
+            and length > 0
+            and isinstance(at, datetime)
+        ):
+            out |= {"length": round(length), "position": round(position), "position_at": at.timestamp()}
     # its address holds a key to Home Assistant, so the PC gets only a mark that changes with it
     if picture := attrs.get(ATTR_ENTITY_PICTURE):
         out["picture"] = hashlib.sha256(str(picture).encode()).hexdigest()[:16]

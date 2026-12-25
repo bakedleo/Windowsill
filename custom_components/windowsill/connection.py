@@ -24,6 +24,7 @@ from .const import LOGGER
 from .history import last_day
 from .hub import Hub
 from .kinds import KINDS, BadCommand, describe, service_call
+from .music import describe_group, group_call, with_age
 from .pc import Report, read_report
 from .sharing import SharedDevice, SharedRoom, device_name, rooms_for
 from .words import load_icons
@@ -173,15 +174,23 @@ class Connection:
     def _state_changed(self, event: Event[EventStateChangedData]) -> None:
         if ref := self._by_entity.get(event.data["entity_id"]):
             self._devices_due[ref] = None
+            if self._devices[ref].kind == "media_player":
+                # who can play with whom may have changed
+                self._devices_due.update(
+                    {r: None for r, d in self._devices.items() if d.kind == "media_player"}
+                )
             self._wake.set()
 
     def _describe(self, device: SharedDevice) -> dict[str, Any]:
-        return describe(
+        out = describe(
             self._hass,
             device.kind,
             device_name(self._hass, device.entity_id),
             self._hass.states.get(device.entity_id),
         )
+        if device.kind == "media_player":
+            out |= describe_group(self._hass, device, self._devices)
+        return out
 
     def _next_messages(self, sent: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         """Take what is due. `sent`: what the PC knows already."""
@@ -201,7 +210,7 @@ class Connection:
                         }
                         for r in self._rooms
                     ],
-                    "devices": dict(sent),
+                    "devices": {ref: with_age(d) for ref, d in sent.items()},
                 }
             )
         else:
@@ -211,7 +220,7 @@ class Connection:
                 now = self._describe(device)
                 if sent.get(ref) != now:
                     sent[ref] = now
-                    out.append({"type": "state", "id": ref, "device": now})
+                    out.append({"type": "state", "id": ref, "device": with_age(now)})
         self._rooms_due = False
         self._devices_due = {}
         if self._assist_due:
@@ -401,6 +410,9 @@ class Connection:
         device = self._devices.get(ref) if isinstance(ref, str) else None
         if device is None:
             raise BadCommand("no such device")
+        if device.kind == "media_player" and action == "group":
+            service, data = group_call(self._hass, device, self._devices, message.get("data", {}))
+            return [(device.kind, service, data)]
         service, data = service_call(
             device.kind, self._hass.states.get(device.entity_id), action, message.get("data", {})
         )
