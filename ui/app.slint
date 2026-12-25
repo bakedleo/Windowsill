@@ -262,6 +262,12 @@ export component SettingsWindow inherits Window {
     callback set-speak(bool);
     in-out property <bool> quiet;
     callback set-quiet(bool);
+    in property <[string]> note-monitors;
+    in-out property <int> note-monitor;
+    in-out property <int> note-corner;
+    in-out property <int> note-width;
+    callback save-notes();
+    callback try-note();
     in property <string> setup-note;
     in property <bool> setup-bad;
     in property <bool> setup-undo;
@@ -566,10 +572,36 @@ export component SettingsWindow inherits Window {
                     SettingCard {
                         icon: "\u{E740}";
                         title: "Quiet while something is full-screen";
-                        description: "During a game or a movie notifications wait, and come when it is over. Critical ones and timers come at once";
+                        description: "During a game or a movie notifications wait, and come when it is over. The same while this PC is locked. Critical ones and timers come at once";
                         control-width: 120px;
                         Switch { checked <=> root.quiet; accessible-label: "Quiet while something is full-screen"; toggled => { root.set-quiet(self.checked); } }
                     }
+                    Rectangle { height: 10px; }
+                    SectionTitle { text: "Where they are shown"; }
+                    Hint { text: "Notifications share their corner with the windows of Porchlight and Tapline and never cover them, if all of them use the same monitor and corner. Drag one away to keep it open; \"Back to stack\" puts it back."; }
+                    Rectangle { height: 4px; }
+                    SettingCard {
+                        icon: "\u{E7F4}";
+                        title: "Show them on";
+                        description: "While it is off or unplugged, they are on the primary monitor";
+                        control-width: 280px; fill: true;
+                        ComboBox { model: root.note-monitors; current-index <=> root.note-monitor; accessible-label: "Show them on"; selected => { root.save-notes(); } }
+                    }
+                    SettingCard {
+                        icon: "\u{E8A9}";
+                        title: "Start in this corner";
+                        description: "From a bottom corner they stack upward, from a top corner downward";
+                        control-width: 200px; fill: true;
+                        ComboBox { model: ["Top left", "Top right", "Bottom left", "Bottom right"]; current-index <=> root.note-corner; accessible-label: "Start in this corner"; selected => { root.save-notes(); } }
+                    }
+                    SettingCard {
+                        icon: "\u{E740}";
+                        title: "Width";
+                        description: "As wide as a popup with this many columns";
+                        control-width: 200px; fill: true;
+                        ComboBox { model: ["3 popup columns", "4 popup columns", "5 popup columns"]; current-index <=> root.note-width; accessible-label: "Width"; selected => { root.save-notes(); } }
+                    }
+                    HorizontalLayout { alignment: start; padding-top: 4px; Button { text: "Show one"; clicked => { root.try-note(); } } }
                     if root.limit-rows.length > 0: VerticalLayout {
                         spacing: 6px;
                         padding-top: 10px;
@@ -594,7 +626,7 @@ export component SettingsWindow inherits Window {
                     }
                     Rectangle { height: 10px; }
                     SectionTitle { text: "When a device changes"; }
-                    Hint { text: "Windows tells you when a device you choose here changes, while this PC is connected. What you change from this PC yourself is not reported. Click a notification to open the device."; }
+                    Hint { text: "You are told when a device you choose here changes, while this PC is connected. What you change from this PC yourself is not reported. Click a notification to open the device."; }
                     Rectangle { height: 4px; }
                     if root.watch-nothing == "" || root.watch-filter != "": LineEdit { text <=> root.watch-filter; placeholder-text: "Search"; edited => { root.watch-filtered(); } }
                     if root.watch-nothing != "": Card {
@@ -1085,52 +1117,6 @@ export component SettingsWindow inherits Window {
                     }
                     Hint { text: "Icons: Material Design Icons by Pictogrammers (Apache License 2.0). \"Okay Nabu\": microWakeWord by Kevin Ahrendt (Apache License 2.0)."; }
                 }
-            }
-        }
-    }
-}
-
-// The minute before Home Assistant's shutdown, restart, sleep, ...
-export component CountdownWindow inherits Window {
-    in property <string> doing;
-    in property <string> left;
-    in property <string> text;
-    in property <string> now-label;
-    in property <string> later-label;
-    in property <string> skip-label;
-    in property <bool> warning;
-    in property <float> part: 1;
-    callback cancel();
-    callback now();
-    callback later();
-    public function set-scheme(dark: bool) { Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light; }
-    title: "Windowsill";
-    no-frame: true;
-    always-on-top: true;
-    width: root.warning ? 460px : 380px;
-    height: 176px;
-    background: Look.page;
-    Rectangle {
-        border-width: 1px;
-        border-color: Look.line;
-        VerticalLayout {
-            padding: 20px;
-            spacing: 6px;
-            Text { text: root.doing + " in " + root.left; color: Look.text; font-size: 20px; font-weight: 600; }
-            Text { text: root.text; color: Look.text-dim; font-size: 13px; wrap: word-wrap; }
-            Rectangle { height: 6px; }
-            Rectangle {
-                height: 4px;
-                border-radius: 2px;
-                background: Look.line;
-                Rectangle { x: 0; width: parent.width * root.part; border-radius: 2px; background: Look.accent; }
-            }
-            Rectangle { vertical-stretch: 1; }
-            HorizontalLayout {
-                spacing: 8px;
-                if root.warning: Button { text: root.later-label; primary: true; horizontal-stretch: 1; clicked => { root.later(); } }
-                Button { text: root.skip-label; primary: !root.warning; horizontal-stretch: 1; clicked => { root.cancel(); } }
-                Button { text: root.now-label; horizontal-stretch: 1; clicked => { root.now(); } }
             }
         }
     }

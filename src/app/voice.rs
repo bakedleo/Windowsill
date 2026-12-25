@@ -73,7 +73,7 @@ fn run(rx: &Receiver<Job>) {
                 }
                 let first = if after { 0 } else { SPF_PURGEBEFORESPEAK.0 };
                 let flags = (SPF_ASYNC.0 | SPF_IS_NOT_XML.0 | first) as u32;
-                if chime && !speaking {
+                if chime && !speaking && !crate::app::notes::RINGS.load(std::sync::atomic::Ordering::Relaxed) {
                     unsafe {
                         let _ = PlaySoundW(w!("Notification.Default"), None, SND_ALIAS | SND_SYNC);
                     }
@@ -83,7 +83,7 @@ fn run(rx: &Receiver<Job>) {
                 if let Err(e) = &r {
                     log::warn!("this cannot be read out: {e}");
                     if after {
-                        crate::app::toast::plain("Announcement", &text, "");
+                        post(Cmd::Tell("Announcement".into(), text.clone()));
                     }
                 }
                 speaking = wants && r.is_ok();

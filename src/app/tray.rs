@@ -318,23 +318,6 @@ pub fn picture(file: &str) {
     }
 }
 
-/// A balloon / toast from the app's own icon.
-pub fn notify(title: &str, body: &str) {
-    TRAY.with(|t| {
-        if let Some((hwnd, s)) = t.borrow().as_ref().and_then(|t| Some((t.hwnd, t.shown.iter().find(|s| s.spec.id == MAIN)?))) {
-            let mut d = data(hwnd, s);
-            d.uFlags = NIF_INFO;
-            copy_into(&mut d.szInfoTitle, title);
-            copy_into(&mut d.szInfo, body);
-            d.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON;
-            d.hBalloonIcon = app_icon(32);
-            unsafe {
-                let _ = Shell_NotifyIconW(NIM_MODIFY, &d);
-            }
-        }
-    });
-}
-
 fn build(menu: HMENU, items: &[MenuItem]) {
     for it in items {
         // (an & would underline the next letter)
@@ -425,7 +408,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 // (and WM_LBUTTONUP, then NIN_SELECT) for one click: act on one of each, or it closes again.
                 WM_CONTEXTMENU => push(Cmd::TrayClick { icon: id, right: true }),
                 0x400 | 0x401 => push(Cmd::TrayClick { icon: id, right: false }),
-                0x405 => push(Cmd::BalloonClick),
                 _ => {}
             }
             LRESULT(0)

@@ -4,7 +4,7 @@ use crate::app::state::App;
 use crate::app::theme;
 use crate::app::ui::{hwnd_of, s};
 use crate::app::ui_queue::{post, Cmd};
-use crate::app::{shortcuts, sys, toast};
+use crate::app::{shortcuts, sys};
 use crate::SettingsWindow;
 use slint::ComponentHandle;
 use std::path::{Path, PathBuf};
@@ -95,7 +95,7 @@ impl App {
         self.fill_appearance();
         self.restyle();
         shortcuts::sync(theme::icon());
-        toast::sync_icon();
+        crate::app::notes::set(&self.settings.notes);
     }
 }
 

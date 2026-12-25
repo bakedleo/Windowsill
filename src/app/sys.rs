@@ -12,6 +12,7 @@ use windows::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectDat
 use windows::Win32::System::Registry::*;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windowsill::core::monitor::MonitorId;
 
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -225,6 +226,79 @@ pub fn monitors() -> Vec<Monitor> {
     out
 }
 
+/// The names and lasting ids of `all`, in the same order.
+pub fn monitor_ids(all: &[Monitor]) -> Vec<MonitorId> {
+    use windows::Win32::Graphics::Gdi::{EnumDisplayDevicesW, DISPLAY_DEVICEW};
+    const INTERFACE_NAME: u32 = 1; // EDD_GET_DEVICE_INTERFACE_NAME
+    all.iter()
+        .map(|m| {
+            let name = wide(&m.device);
+            let mut d = DISPLAY_DEVICEW { cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
+            let ok = unsafe { EnumDisplayDevicesW(PCWSTR(name.as_ptr()), 0, &mut d, INTERFACE_NAME) }.as_bool();
+            let len = d.DeviceID.iter().position(|&c| c == 0).unwrap_or(d.DeviceID.len());
+            MonitorId { device: m.device.clone(), id: if ok { String::from_utf16_lossy(&d.DeviceID[..len]) } else { String::new() }, primary: m.primary }
+        })
+        .collect()
+}
+
+/// The monitor chosen in Settings, while it is connected.
+pub fn chosen_monitor(device: &str, id: &str) -> Option<Monitor> {
+    if device.is_empty() && id.is_empty() {
+        return None;
+    }
+    let all = monitors();
+    let i = windowsill::core::monitor::find(&monitor_ids(&all), device, id)?;
+    all.get(i).cloned()
+}
+
+/// Whether Do not disturb is on in Windows.
+pub fn do_not_disturb() -> bool {
+    use windows::UI::Notifications::{ToastNotificationManager, ToastNotificationMode};
+    // (a demo shows what it is there to show)
+    if is_demo() {
+        return false;
+    }
+    if let Ok(mode) = ToastNotificationManager::GetDefault().and_then(|m| m.NotificationMode()) {
+        return mode != ToastNotificationMode::Unrestricted;
+    }
+    focus_assist()
+}
+
+/// The same for Windows 10, which has no official way to ask: 0 off, 1 priority only, 2 alarms only.
+fn focus_assist() -> bool {
+    use windows::core::{s, w};
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    type Query = unsafe extern "system" fn(*const u64, *const u8, *const u8, *mut u32, *mut u32, *mut u32) -> i32;
+    const ACTIVE_PROFILE: u64 = 0x0D83_063E_A3BF_1C75; // WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED
+    unsafe {
+        let Some(f) = GetModuleHandleW(w!("ntdll.dll")).ok().and_then(|h| GetProcAddress(h, s!("NtQueryWnfStateData"))) else {
+            return false;
+        };
+        let query: Query = std::mem::transmute(f);
+        let (mut stamp, mut profile, mut size) = (0u32, 0u32, 4u32);
+        query(&ACTIVE_PROFILE, std::ptr::null(), std::ptr::null(), &mut stamp, &mut profile, &mut size) == 0 && size >= 4 && profile > 0
+    }
+}
+
+/// Notifications of earlier versions were shown by Windows, under a name registered for them.
+pub fn forget_windows_notifications() {
+    use windows::UI::Notifications::ToastNotificationManager;
+    const APP: &str = r"Software\Classes\AppUserModelId\Windowsill.App";
+    const SERVER: &str = r"Software\Classes\CLSID\{7C0E6F0B-53A4-4D0E-9A5E-2F6B1A7D94C3}";
+    if is_demo() || std::env::var_os("WINDOWSILL_HOME").is_some() || reg_string(HKEY_CURRENT_USER, APP, "DisplayName").is_none() {
+        return;
+    }
+    std::thread::spawn(|| {
+        let _ = ToastNotificationManager::History().and_then(|h| h.ClearWithId(&HSTRING::from("Windowsill.App")));
+        for key in [APP, SERVER] {
+            unsafe {
+                let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(key));
+            }
+        }
+        let _ = std::fs::remove_dir_all(data_dir().join("notification-pictures"));
+    });
+}
+
 /// The monitor named `device`, else the primary one.
 pub fn monitor_for(device: &str) -> Monitor {
     let all = monitors();
@@ -327,19 +401,6 @@ pub fn reg_string(root: HKEY, path: &str, name: &str) -> Option<String> {
     }
 }
 
-/// Writes a string value of this user, with the keys on the way to it.
-pub fn reg_set(path: &str, name: &str, value: &str) -> Result<()> {
-    let v = wide(value);
-    unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(path), &HSTRING::from(name), REG_SZ.0, Some(v.as_ptr() as *const _), v.len() as u32 * 2) }.ok()?;
-    Ok(())
-}
-
-/// 22631, for example.
-pub fn windows_build() -> u32 {
-    let n = reg_string(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber");
-    n.and_then(|n| n.parse().ok()).unwrap_or(0)
-}
-
 /// Reads a DWORD value under `root\path` (None if missing).
 pub fn reg_dword(root: HKEY, path: &str, name: &str) -> Option<u32> {
     unsafe {
@@ -405,11 +466,4 @@ pub fn twelve_hours() -> bool {
     let mut b = [0u16; 80];
     let n = unsafe { GetLocaleInfoEx(windows::core::PCWSTR::null(), LOCALE_SSHORTTIME, Some(&mut b)) };
     String::from_utf16_lossy(&b[..n.max(0) as usize]).contains('h')
-}
-
-/// The sound of Windows for something that needs attention.
-pub fn beep() {
-    use windows::Win32::System::Diagnostics::Debug::MessageBeep;
-    use windows::Win32::UI::WindowsAndMessaging::MB_ICONWARNING;
-    let _ = unsafe { MessageBeep(MB_ICONWARNING) };
 }

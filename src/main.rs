@@ -22,13 +22,18 @@ mod app {
     pub mod graph;
     pub mod look;
     pub mod net;
+    pub mod notes;
+    pub mod notify;
     pub mod numbers;
     pub mod paint;
     pub mod panel;
     pub mod pc;
     pub mod pictures;
+    pub mod popupstack;
     pub mod setup;
+    pub mod sheet;
     pub mod shortcuts;
+    pub mod slotmark;
     pub mod state;
     pub mod sys;
     pub mod text;
@@ -36,7 +41,6 @@ mod app {
     pub mod tiles;
     pub mod timing;
     pub mod tls;
-    pub mod toast;
     pub mod tray;
     pub mod ui;
     pub mod ui_queue;
@@ -86,7 +90,7 @@ fn main() {
         match a.as_str() {
             "--after-update" => args.after_update = argv.next().and_then(|p| p.parse().ok()),
             "--autostart" => {}
-            // (Windows started it for a click on a notification)
+            // (a click on a notification that a version before 0.13 left with Windows)
             "-Embedding" => {}
             "--settings" => open_settings = true,
             // (seen to already)
@@ -204,11 +208,26 @@ fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::A
                     let data = serde_json::from_str(data).unwrap_or_default();
                     push(Cmd::PcAsked { seq: 0, action: what.into(), data });
                 }
-                // what Windows hands back from a notification: arguments|reply
-                "toast" => {
-                    let (what, typed) = arg.split_once('|').unwrap_or((&arg, ""));
-                    push(Cmd::Toast { used: windowsill::core::notice::Used::read(what), typed: typed.into() });
+                // one of the app itself: title|text|what a click is
+                "report" => {
+                    if let [title, text, launch] = arg.split('|').collect::<Vec<_>>()[..] {
+                        state.borrow_mut().report(title, text, launch);
+                    }
                 }
+                "ring" => state.borrow_mut().ring_card("t", "Pasta timer", "Time is up. It is 6:42 PM.", "Pasta"),
+                // where notifications are: the corner's number, the columns
+                "notes" => {
+                    let n: Vec<usize> = arg.split(',').filter_map(|n| n.parse().ok()).collect();
+                    if let [corner, columns] = n[..] {
+                        let mut s = state.borrow_mut();
+                        s.settings.notes.corner = windowsill::core::stack::Corner::ALL[corner];
+                        s.settings.notes.columns = columns;
+                        app::notes::set(&s.settings.notes);
+                    }
+                }
+                // types a reply: into the field of the first one that has one
+                "reply" => app::notes::type_reply(&arg),
+                "places" => app::notes::places().iter().for_each(|p| log::info!("{p:?}")),
                 // the buttons of the countdown: 0 cancel, 1 now, 2 later
                 "countdown" => push(Cmd::Countdown(match number {
                     1 => app::ui_queue::Chosen::Now,

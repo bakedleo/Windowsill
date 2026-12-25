@@ -1,16 +1,12 @@
-//! Notifications that Home Assistant sends: what they can have, how Windows is told to show them, and the
-//! short history of them.
+//! Notifications that Home Assistant sends: what they can have, what is done with them, and the short
+//! history of them.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::path::Path;
 
 /// How many the history keeps.
 pub const KEPT: usize = 30;
-/// Windows takes 5 KB for a whole notification, and shows a few lines of it.
-const LONG_TEXT: usize = 700;
-const LONG_LINE: usize = 120;
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default)]
@@ -34,6 +30,8 @@ pub struct Notice {
     pub url: Option<String>,
     /// The id of a room.
     pub room: Option<String>,
+    /// "mdi:weather-pouring"
+    pub icon: Option<String>,
     pub sound: String,
     pub critical: bool,
     /// Read out, and with `only_aloud` not shown at all (after a chime, unless that is false).
@@ -47,115 +45,15 @@ pub struct Notice {
 impl Notice {
     pub fn read(data: &Value) -> Option<Notice> {
         let mut n = Notice::deserialize(data).ok()?;
-        // (the id becomes part of a file name)
         if n.id.is_empty() || n.id.len() > 64 || !n.id.bytes().all(|b| b.is_ascii_alphanumeric()) {
             return None;
         }
         n.buttons.truncate(5);
         Some(n)
     }
-
-    /// The name Windows knows it by. A later one with the same name takes its place.
-    pub fn name(&self) -> String {
-        self.tag.as_deref().map_or_else(|| self.id.clone(), name_of_tag)
-    }
-
-    /// What Windows is to show. `picture`: a file. `urgent`: Windows knows notifications that ask to be
-    /// shown while Do not disturb is on.
-    pub fn xml(&self, picture: Option<&Path>, urgent: bool) -> String {
-        let id = &self.id;
-        let scenario = if self.critical && urgent { " scenario=\"urgent\"" } else { "" };
-        let mut x = format!("<toast launch=\"open:{id}\"{scenario}><visual><binding template=\"ToastGeneric\">");
-        if let Some(t) = self.title.as_deref().filter(|t| !t.trim().is_empty()) {
-            x += &format!("<text>{}</text>", clean(t, LONG_LINE));
-        }
-        x += &format!("<text>{}</text>", clean(&self.message, LONG_TEXT));
-        if let Some(p) = picture {
-            x += &format!("<image src=\"{}\"/>", clean(&file_url(p), 1000));
-        }
-        x += "</binding></visual>";
-        if self.reply.is_some() || !self.buttons.is_empty() {
-            x += "<actions>";
-            if let Some(hint) = &self.reply {
-                x += &format!("<input id=\"reply\" type=\"text\" placeHolderContent=\"{}\"/>", clean(hint, LONG_LINE));
-                x += &format!("<action content=\"Send\" arguments=\"reply:{id}\" hint-inputId=\"reply\" activationType=\"background\"/>");
-            }
-            for (i, b) in self.buttons.iter().enumerate() {
-                x += &format!("<action content=\"{}\" arguments=\"press:{id}:{i}\" activationType=\"background\"/>", clean(&b.title, 60));
-            }
-            x += "</actions>";
-        }
-        x += match self.sound.as_str() {
-            "none" => "<audio silent=\"true\"/>",
-            "message" => "<audio src=\"ms-winsoundevent:Notification.IM\"/>",
-            "mail" => "<audio src=\"ms-winsoundevent:Notification.Mail\"/>",
-            "reminder" => "<audio src=\"ms-winsoundevent:Notification.Reminder\"/>",
-            _ => "",
-        };
-        x + "</toast>"
-    }
 }
 
-/// A notification of the app itself. `launch`: what a click on it is (see `Used`).
-pub fn plain_xml(title: &str, text: &str, launch: &str) -> String {
-    format!(
-        "<toast launch=\"{}\"><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual></toast>",
-        clean(launch, 1000),
-        clean(title, LONG_LINE),
-        clean(text, LONG_TEXT)
-    )
-}
-
-/// A timer that is over: rings until somebody reacts.
-pub fn timer_xml(title: &str, text: &str, name: &str) -> String {
-    format!(
-        "<toast launch=\"stop:\" scenario=\"alarm\"><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual><actions><action content=\"Stop\" arguments=\"stop:\" activationType=\"background\"/><action content=\"1 more minute\" arguments=\"{}\" activationType=\"background\"/></actions><audio src=\"ms-winsoundevent:Notification.Looping.Alarm2\" loop=\"true\"/></toast>",
-        clean(title, LONG_LINE),
-        clean(text, LONG_TEXT),
-        clean(&format!("again:{name}"), 200)
-    )
-}
-
-/// Windows allows 64 characters at most, and compares them without regard to case.
-pub fn name_of_tag(tag: &str) -> String {
-    hex::encode(&Sha256::digest(tag.as_bytes())[..16])
-}
-
-/// For XML, with "..." when it is too long.
-fn clean(text: &str, long: usize) -> String {
-    let short: String = match text.char_indices().nth(long) {
-        Some((at, _)) => format!("{}…", text[..at].trim_end()),
-        None => text.into(),
-    };
-    let mut out = String::new();
-    for c in short.chars() {
-        match c {
-            '&' => out += "&amp;",
-            '<' => out += "&lt;",
-            '>' => out += "&gt;",
-            '"' => out += "&quot;",
-            '\n' => out += "&#10;",
-            '\t' => out.push(' '),
-            // (not allowed in XML at all: the whole notification would be lost)
-            c if c < ' ' || matches!(c, '\u{fffe}' | '\u{ffff}') => {}
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-fn file_url(p: &Path) -> String {
-    let mut out = String::from("file:///");
-    for b in p.to_string_lossy().replace('\\', "/").bytes() {
-        match b {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'/' | b':' | b'.' | b'-' | b'_' => out.push(b as char),
-            b => out += &format!("%{b:02X}"),
-        }
-    }
-    out
-}
-
-/// What was done with a notification, as Windows hands it back.
+/// What was done with a notification.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Used {
     /// A click on one of Home Assistant's.
@@ -236,6 +134,9 @@ pub struct Past {
     /// What each of its buttons is called in Home Assistant.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<String>,
+    /// Of the app itself: what a click on it is (see `Used::read`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub launch: String,
     pub seen: bool,
 }
 
@@ -271,8 +172,21 @@ impl History {
             room: n.room.clone(),
             actions: n.buttons.iter().map(|b| b.action.clone()).collect(),
             seen: false,
+            ..Past::default()
         };
-        self.0.insert(0, past);
+        self.put(past);
+    }
+
+    /// One of the app itself. Returns its id.
+    pub fn add_own(&mut self, title: &str, text: &str, launch: &str, at: i64) -> String {
+        let n = self.0.iter().filter(|p| p.at == at).count();
+        let id = format!("own{at}x{n}");
+        self.put(Past { id: id.clone(), title: title.into(), text: text.into(), at, launch: launch.into(), ..Past::default() });
+        id
+    }
+
+    fn put(&mut self, p: Past) {
+        self.0.insert(0, p);
         self.0.truncate(KEPT);
     }
 
@@ -290,6 +204,11 @@ impl History {
 
     pub fn all(&self) -> &[Past] {
         &self.0
+    }
+
+    /// Returns whether that is news.
+    pub fn see_one(&mut self, id: &str) -> bool {
+        self.0.iter_mut().find(|p| p.id == id && !p.seen).map(|p| p.seen = true).is_some()
     }
 
     pub fn unseen(&self) -> bool {
@@ -310,34 +229,6 @@ mod tests {
     }
 
     #[test]
-    fn everything_goes_to_windows() {
-        let n = notice(json!({
-            "id": "a1", "title": "Garage & door", "message": "Open <20> \u{1}minutes\nnow", "reply": "Say \"yes\"",
-            "buttons": [{"action": "close", "title": "Close it"}, {"action": "x", "title": "Later"}],
-            "sound": "mail", "critical": true, "tag": "Garage", "later": 1,
-        }));
-        let x = n.xml(Some(Path::new(r"C:\Users\Jörg K\a1.png")), true);
-        assert!(x.starts_with("<toast launch=\"open:a1\" scenario=\"urgent\">"));
-        assert!(x.contains("<text>Garage &amp; door</text><text>Open &lt;20&gt; minutes&#10;now</text><image src=\"file:///C:/Users/J%C3%B6rg%20K/a1.png\"/>"));
-        assert!(x.contains("placeHolderContent=\"Say &quot;yes&quot;\""));
-        assert!(x.contains("<action content=\"Later\" arguments=\"press:a1:1\""));
-        assert!(x.contains("Notification.Mail"));
-        assert!(!n.xml(None, false).contains("urgent"));
-        assert_eq!(n.name().len(), 32);
-        assert_ne!(n.name(), name_of_tag("garage"));
-    }
-
-    #[test]
-    fn a_plain_one_has_only_its_text() {
-        let n = notice(json!({"id": "a1", "message": "x".repeat(5000), "title": " "}));
-        let x = n.xml(None, true);
-        assert_eq!(x.matches("<text>").count(), 1);
-        assert!(x.len() < 1000 && x.contains("…"));
-        assert!(!x.contains("<actions>") && !x.contains("<audio"));
-        assert_eq!(n.name(), "a1");
-    }
-
-    #[test]
     fn a_strange_id_is_refused() {
         for id in ["", "../../x", "a b"] {
             assert_eq!(Notice::read(&json!({"id": id, "message": "x"})), None);
@@ -355,7 +246,6 @@ mod tests {
         assert_eq!(Used::read(""), Used::Nothing);
         assert_eq!(Used::read("again:my: tea"), Used::Again("my: tea".into()));
         assert_eq!(Used::read("stop:"), Used::Stop);
-        assert!(timer_xml("T", "x", "a\"&b").contains("arguments=\"again:a&quot;&amp;b\""));
         let a: Value = serde_json::from_str(&answer(3, "a1", "reply", Some("On my way"))).unwrap();
         assert_eq!(a, json!({"type": "notification_answer", "seq": 3, "id": "a1", "action": "reply", "reply": "On my way"}));
     }
@@ -384,6 +274,10 @@ mod tests {
         assert!(!h.unseen());
         let text = serde_json::to_string(&h).unwrap();
         assert_eq!(serde_json::from_str::<History>(&text).unwrap(), h);
+        let own = h.add_own("Front door", "Unlocked", "device:lock.x", 60);
+        assert_eq!(h.get(&own).map(|p| Used::read(&p.launch)), Some(Used::Device("lock.x".into())));
+        assert_ne!(h.add_own("Back door", "Unlocked", "", 60), own);
+        assert!(h.see_one(&own) && !h.see_one(&own) && h.unseen());
         h.remove("garage");
         assert!(h.get("g2").is_none());
     }

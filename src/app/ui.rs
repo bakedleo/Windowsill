@@ -4,14 +4,16 @@ use crate::app::assistant::Set;
 use crate::app::auto::AutoAct;
 use crate::app::state::App;
 use crate::app::theme;
-use crate::app::ui_queue::{push, Chosen, Cmd};
-use crate::app::{net, shortcuts, sys, tray};
-use crate::{CountdownWindow, IconTile, Look, SettingsWindow, SwitchRow};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use crate::app::ui_queue::{push, Cmd};
+use crate::app::{net, notes, shortcuts, sys, tray};
+use crate::{IconTile, Look, SettingsWindow, SwitchRow};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use windows::Win32::Foundation::HWND;
 use windowsill::core::appearance::{ThemeMode, DEFAULT_SCHEME};
 use windowsill::core::icon::{render_icon, ICONS};
-use windowsill::core::pc::{Plan, Shared, LATER_MINUTES};
+use windowsill::core::pc::Shared;
+use windowsill::core::settings::Notes;
+use windowsill::core::stack::Corner;
 use windowsill::core::{address, protocol};
 
 #[derive(Debug, Clone)]
@@ -46,6 +48,9 @@ pub enum UiAct {
     SetNotify(bool),
     SetSpeak(bool),
     SetQuiet(bool),
+    /// Where notifications are, as chosen in the lists.
+    Notes(NotePlace),
+    TryNote,
     Auto(AutoAct),
     /// The setup, to a file, from one, or as it was before.
     SaveSetup,
@@ -172,75 +177,6 @@ impl App {
         w.set_pc_do(rows(&DO));
     }
 
-    /// The time before a shutdown and the like.
-    pub fn show_countdown(&mut self, plan: &Plan) {
-        if self.countdown_win.is_none() {
-            match CountdownWindow::new() {
-                Ok(w) => {
-                    w.on_cancel(|| push(Cmd::Countdown(Chosen::Skip)));
-                    w.on_now(|| push(Cmd::Countdown(Chosen::Now)));
-                    w.on_later(|| push(Cmd::Countdown(Chosen::Later)));
-                    w.window().on_close_requested(|| {
-                        push(Cmd::Countdown(Chosen::Skip));
-                        slint::CloseRequestResponse::HideWindow
-                    });
-                    self.countdown_win = Some(w);
-                }
-                Err(e) => {
-                    log::error!("countdown window: {e}");
-                    return;
-                }
-            }
-        }
-        let w = self.countdown_win.as_ref().unwrap();
-        let (doing, what, now) = plan.action.words();
-        w.set_doing(s(doing));
-        w.set_text(s(&match plan.warning {
-            true => format!("It will {what} by itself, unless you say something else. Save your work."),
-            false => format!("Home Assistant asked this PC to {what}."),
-        }));
-        w.set_warning(plan.warning);
-        w.set_later_label(s(&format!("{LATER_MINUTES} more minutes")));
-        let hour = chrono::Timelike::hour(&chrono::Local::now());
-        w.set_skip_label(s(match plan.warning {
-            true if !(6..18).contains(&hour) => "Skip tonight",
-            true => "Skip today",
-            false => "Cancel",
-        }));
-        w.set_now_label(s(now));
-        let p = theme::palette();
-        dress(&w.global::<Look>(), &p);
-        w.invoke_set_scheme(p.dark);
-        self.fill_countdown(1.0, plan.span / 1000);
-        if plan.warning {
-            // (whoever plays a game may not see it)
-            sys::beep();
-        }
-        let w = self.countdown_win.as_ref().unwrap();
-        if let Err(e) = w.show() {
-            log::error!("cannot show window: {e}");
-        }
-        set_widget_accent(w.window(), rgb(p.accent));
-        // beside the clock, above everything else
-        let m = sys::monitor_for("").work;
-        let k = sys::scale_at(m);
-        let (width, height, gap) = (((if plan.warning { 460.0 } else { 380.0 }) * k) as i32, (176.0 * k) as i32, (12.0 * k) as i32);
-        w.window().set_position(slint::PhysicalPosition::new(m.x + m.w - width - gap, m.y + m.h - height - gap));
-    }
-
-    pub fn fill_countdown(&self, part: f32, seconds: u64) {
-        if let Some(w) = &self.countdown_win {
-            w.set_part(part);
-            w.set_left(s(&format!("{}:{:02}", seconds / 60, seconds % 60)));
-        }
-    }
-
-    pub fn hide_countdown(&self) {
-        if let Some(w) = &self.countdown_win {
-            let _ = w.hide();
-        }
-    }
-
     pub(super) fn fill_appearance(&self) {
         let Some(w) = &self.settings_win else { return };
         let a = &self.settings.appearance;
@@ -261,7 +197,6 @@ impl App {
         self.fill_appearance();
         self.restyle();
         shortcuts::sync(theme::icon());
-        crate::app::toast::sync_icon();
     }
 
     /// The parts that change by themselves: the connection and the devices.
@@ -289,6 +224,10 @@ impl App {
                 w.set_notify(self.settings.pc.notify);
                 w.set_speak(self.settings.pc.speak);
                 w.set_quiet(self.settings.quiet.full_screen);
+                let n = &self.settings.notes;
+                show_monitors(w, n);
+                w.set_note_corner(Corner::ALL.iter().position(|c| *c == n.corner).unwrap_or(3) as i32);
+                w.set_note_width(n.columns.clamp(3, 5) as i32 - 3);
                 self.fill_watched(w);
                 self.fill_limits(w)
             }
@@ -431,6 +370,18 @@ impl App {
                 self.settings.quiet.full_screen = on;
                 self.save();
             }
+            UiAct::Notes(i) => {
+                let n = &mut self.settings.notes;
+                match monitor_rows(n).1.get(i.monitor as usize) {
+                    Some((device, id)) => (n.monitor, n.monitor_id) = (device.clone(), id.clone()),
+                    None => log::warn!("no such monitor"),
+                }
+                n.corner = Corner::ALL[i.corner.clamp(0, 3) as usize];
+                n.columns = i.width.clamp(0, 2) as usize + 3;
+                self.save();
+                notes::set(&self.settings.notes);
+            }
+            UiAct::TryNote => self.try_note(),
             UiAct::Auto(a) => self.set_auto(a),
             UiAct::SaveSetup => self.save_setup(&w),
             UiAct::LoadSetup => self.load_setup(&w),
@@ -593,6 +544,13 @@ fn wire(w: &SettingsWindow) {
     w.on_watch_filtered(|| q(UiAct::Refill));
     w.on_set_notify(|on| q(UiAct::SetNotify(on)));
     w.on_set_speak(|on| q(UiAct::SetSpeak(on)));
+    let weak = w.as_weak();
+    w.on_save_notes(move || {
+        if let Some(w) = weak.upgrade() {
+            q(UiAct::Notes(NotePlace { monitor: w.get_note_monitor(), corner: w.get_note_corner(), width: w.get_note_width() }));
+        }
+    });
+    w.on_try_note(|| q(UiAct::TryNote));
     w.on_set_quiet(|on| q(UiAct::SetQuiet(on)));
     w.on_setup_save(|| q(UiAct::SaveSetup));
     w.on_setup_load(|| q(UiAct::LoadSetup));
@@ -642,4 +600,42 @@ fn bring_to_front(w: &slint::Window) {
             let _ = SetForegroundWindow(h);
         }
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct NotePlace {
+    pub monitor: i32,
+    pub corner: i32,
+    pub width: i32,
+}
+
+/// The monitors for the list, each with its name and lasting id, and which one is chosen. One that is off or
+/// unplugged is in it too: it stays chosen until the user picks another.
+fn monitor_rows(n: &Notes) -> (Vec<String>, Vec<(String, String)>, usize) {
+    let mons = sys::monitors();
+    let ids = sys::monitor_ids(&mons);
+    let mut names = vec!["Primary monitor".to_string()];
+    let mut rows = vec![(String::new(), String::new())];
+    for (i, (m, id)) in mons.iter().zip(&ids).enumerate() {
+        names.push(format!("Monitor {} ({} x {}{})", i + 1, m.full.w, m.full.h, if m.primary { ", primary" } else { "" }));
+        rows.push((id.device.clone(), id.id.clone()));
+    }
+    let mut at = 0;
+    if !n.monitor.is_empty() || !n.monitor_id.is_empty() {
+        at = windowsill::core::monitor::find(&ids, &n.monitor, &n.monitor_id).map_or(rows.len(), |i| i + 1);
+        if at == rows.len() {
+            names.push("Your monitor (not connected)".into());
+            rows.push((n.monitor.clone(), n.monitor_id.clone()));
+        }
+    }
+    (names, rows, at)
+}
+
+fn show_monitors(w: &SettingsWindow, n: &Notes) {
+    let (names, _, at) = monitor_rows(n);
+    let same = w.get_note_monitors().iter().map(|t| t.to_string()).eq(names.iter().cloned());
+    if !same {
+        w.set_note_monitors(ModelRc::new(VecModel::from(names.iter().map(|t| s(t)).collect::<Vec<_>>())));
+    }
+    w.set_note_monitor(at as i32);
 }

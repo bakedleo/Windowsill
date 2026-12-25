@@ -2,19 +2,17 @@
 //! announcements that are read out one after the other.
 
 use crate::app::state::{App, Screen};
-use crate::app::{panel, sys, toast, tray};
+use crate::app::{notes, panel, sys, tray};
 use windowsill::core::chat::Doing;
 use windowsill::core::notice::Notice;
 use windowsill::core::timers::{self, Do, Over, Row, Timers, Told};
 
-/// More than this are not shown one by one afterwards.
-const ONE_BY_ONE: usize = 3;
 /// A game that changes the screen is not over yet.
 const REALLY_MS: u64 = 3000;
 
 pub enum Waiting {
     Home(Box<Notice>),
-    Own { title: String, text: String, launch: String },
+    Own { past: String, title: String, text: String, launch: String },
 }
 
 #[derive(Default)]
@@ -57,7 +55,7 @@ impl App {
         for o in over {
             log::info!("a timer is over");
             let clock = chrono::Local::now().format(if sys::twelve_hours() { "%-I:%M %p" } else { "%H:%M" });
-            toast::ring(&o.id, &timers::title(&o.name), &format!("Time is up. It is {clock}."), &o.name);
+            self.ring_card(&o.id, &timers::title(&o.name), &format!("Time is up. It is {clock}."), &o.name);
         }
     }
 
@@ -70,10 +68,14 @@ impl App {
         }
     }
 
-    // ---------------------------------------------------------------- while something is full-screen
+    // ---------------------------------------------------------------- while something is full-screen, or the PC is locked
+
+    pub(super) fn locked(&self) -> bool {
+        self.facts.as_ref().is_some_and(|f| f.locked == Some(true))
+    }
 
     pub(super) fn in_the_way(&self) -> bool {
-        self.settings.quiet.full_screen && self.facts.as_ref().is_some_and(|f| f.full_screen == Some(true))
+        self.locked() || self.settings.quiet.full_screen && self.facts.as_ref().is_some_and(|f| f.full_screen == Some(true))
     }
 
     /// Something has to come out yet, so this PC has to be watched.
@@ -81,50 +83,20 @@ impl App {
         !self.timing.waiting.is_empty()
     }
 
-    /// A notification of the app itself, now or when nothing is full-screen any more.
-    pub(super) fn report(&mut self, title: &str, text: &str, launch: &str) {
-        if self.in_the_way() || self.holds_back() {
-            self.timing.waiting.push(Waiting::Own { title: title.into(), text: text.into(), launch: launch.into() });
-        } else {
-            toast::plain(title, text, launch);
-        }
+    pub(super) fn hold_own(&mut self, past: String, title: &str, text: &str, launch: &str) {
+        // (of a device only the last news)
+        self.timing.waiting.retain(|w| !matches!(w, Waiting::Own { launch: l, .. } if l == launch && l.starts_with("device:")));
+        self.timing.waiting.push(Waiting::Own { past, title: title.into(), text: text.into(), launch: launch.into() });
     }
 
-    /// One of Home Assistant's. Returns whether it waits.
-    pub(super) fn hold_back(&mut self, n: &Notice) -> bool {
-        // (the later one with a tag takes the place of the one before)
-        if n.tag.is_some() {
-            self.never_mind(n.tag.as_deref());
-        }
-        let wait = !n.critical && (self.in_the_way() || self.holds_back());
-        if wait {
-            // (read out hours later it would only confuse)
-            let n = Notice { aloud: false, only_aloud: false, ..n.clone() };
-            self.timing.waiting.push(Waiting::Home(Box::new(n)));
-        }
-        wait
+    /// One of Home Assistant's waits.
+    pub(super) fn hold_back(&mut self, n: Notice) {
+        self.timing.waiting.push(Waiting::Home(Box::new(n)));
     }
 
     /// Takes back what waits: with this tag, or everything.
     pub(super) fn never_mind(&mut self, tag: Option<&str>) {
         self.timing.waiting.retain(|w| tag.is_some() && !matches!(w, Waiting::Home(n) if n.tag.as_deref() == tag));
-    }
-
-    fn let_out(&mut self) {
-        let all = std::mem::take(&mut self.timing.waiting);
-        log::info!("nothing is full-screen any more: {} notifications waited", all.len());
-        // (Home Assistant's are in the list under the bell; the app's own are nowhere else)
-        let many = all.iter().filter(|w| matches!(w, Waiting::Home(_))).count();
-        if many > ONE_BY_ONE {
-            toast::plain(&format!("{many} notifications"), "They came while something was full-screen. Click to see them.", "notices:");
-        }
-        for w in all {
-            match w {
-                Waiting::Home(_) if many > ONE_BY_ONE => {}
-                Waiting::Home(n) => toast::show(*n, None),
-                Waiting::Own { title, text, launch } => toast::plain(&title, &text, &launch),
-            }
-        }
     }
 
     // ---------------------------------------------------------------- announcements
@@ -156,15 +128,16 @@ impl App {
             }
         }
         if self.holds_back() {
-            let locked = self.facts.as_ref().and_then(|f| f.locked) == Some(true);
-            if self.in_the_way() || locked {
+            if self.in_the_way() {
                 self.timing.clear_since = None;
             } else if now >= *self.timing.clear_since.get_or_insert(now) + REALLY_MS {
                 self.timing.clear_since = None;
-                self.let_out();
+                let all = std::mem::take(&mut self.timing.waiting);
+                self.let_out(all);
             }
         }
         self.speak_up();
+        notes::tick(now, self.locked());
     }
 
     pub(super) fn show_notices(&mut self) {

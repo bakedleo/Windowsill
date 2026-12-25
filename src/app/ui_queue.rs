@@ -28,17 +28,12 @@ pub enum Cmd {
     MenuClosed,
     /// The keyboard shortcut of this icon.
     Shortcut(u32),
-    BalloonClick,
-    /// A notification that Windows did not take.
-    Balloon {
-        title: String,
-        text: String,
-    },
-    /// Something was done with a notification; `typed`: into its field.
-    Toast {
-        used: windowsill::core::notice::Used,
-        typed: String,
-    },
+    /// Something was done with a notification.
+    Note(u32, crate::app::notes::Do),
+    /// One of Home Assistant's, once its picture is read.
+    Notice(Box<windowsill::core::notice::Notice>, Option<std::sync::Arc<crate::app::pictures::Art>>),
+    /// From another thread: title and text for a notification.
+    Tell(String, String),
     /// Another start of the program asks this one to show itself.
     ShowSettings,
     /// Windows changed its theme or accent colour.

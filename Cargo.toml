@@ -43,9 +43,8 @@ slint = { version = "=1.19.1", default-features = false, features = ["std", "com
 windows-core = "0.58"
 windows = { version = "0.58", features = [
     "implement",
-    "Data_Xml_Dom",
     "UI_Notifications",
-    "Win32_UI_Notifications", "Win32_Globalization",
+    "Win32_Globalization",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_GdiPlus",

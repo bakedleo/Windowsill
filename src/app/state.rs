@@ -7,6 +7,7 @@ use crate::app::cards;
 use crate::app::designer::Designer;
 use crate::app::ears::Ears;
 use crate::app::net::{self, Link, NetMsg, Target};
+use crate::app::notify::When;
 use crate::app::numbers::Known;
 use crate::app::panel::{self, Act, Light, NoticeRow, Question, RoomRow, State, View};
 use crate::app::pictures::Art;
@@ -17,8 +18,8 @@ use crate::app::ui::{PAGE_CONNECTION, PAGE_POPUP, PAGE_UPDATES};
 use crate::app::ui_queue::{push, Chosen, Cmd};
 use crate::app::updater::{self, UpdateMsg};
 use crate::app::voice::Voice;
-use crate::app::{pc, sys, theme, toast};
-use crate::{CountdownWindow, SettingsWindow};
+use crate::app::{notes, pc, sys, theme};
+use crate::SettingsWindow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -166,7 +167,6 @@ pub struct App {
     countdown: Option<Plan>,
     countdown_shown: bool,
     pub(super) auto: Autos,
-    pub countdown_win: Option<CountdownWindow>,
 }
 
 impl App {
@@ -227,7 +227,6 @@ impl App {
             countdown: None,
             countdown_shown: false,
             auto: Autos::default(),
-            countdown_win: None,
         };
         a.set_shortcuts();
         a.refresh();
@@ -296,7 +295,8 @@ impl App {
             let tag = data.get("tag").and_then(|t| t.as_str()).unwrap_or_default();
             self.history.remove(tag);
             self.never_mind(Some(tag));
-            toast::clear(tag.into(), seq);
+            self.take_back(tag);
+            self.answer(seq, None);
         } else {
             let Some(n) = Notice::read(data) else {
                 return self.answer(seq, Some("This version of Windowsill does not understand it"));
@@ -313,28 +313,33 @@ impl App {
             if panel::is_open() && self.screen == Screen::Notices {
                 self.history.see();
             }
-            if self.hold_back(&n) {
-                self.answer(seq, None);
-            } else {
-                toast::show(n, Some(seq));
+            // (the later one with a tag takes the place of the one before)
+            if n.tag.is_some() {
+                self.never_mind(n.tag.as_deref());
             }
+            match self.when(n.critical) {
+                When::Now => self.show_notice(n),
+                When::Later => self.hold_back(n),
+                When::Bell => {}
+            }
+            self.answer(seq, None);
         }
         self.save_history();
     }
 
-    fn save_history(&self) {
+    pub(super) fn save_history(&self) {
         if let Err(e) = self.history.save(&history_file()) {
             log::warn!("the notifications cannot be stored: {e}");
         }
     }
 
-    /// Something was done with a notification, perhaps before this start of the app.
-    fn used(&mut self, u: Used, typed: String) {
+    /// Something was done with a notification.
+    pub(super) fn used(&mut self, u: Used, typed: String) {
         match u {
             Used::Open(id) => self.open_notice(&id),
             Used::Press(id, n) => match self.history.get(&id).and_then(|p| p.actions.get(n)).cloned() {
                 Some(action) => self.answer_notice(id, action, None),
-                None => toast::plain("Not sent to Home Assistant", "This notification is too old.", ""),
+                None => self.report("Not sent to Home Assistant", "This notification is too old.", ""),
             },
             // (sent without having typed anything)
             Used::Reply(_) if typed.trim().is_empty() => {}
@@ -356,7 +361,10 @@ impl App {
 
     /// What a click on a notification leads to: its page or room, or else the list of them all.
     fn open_notice(&mut self, id: &str) {
-        let (url, room) = self.history.get(id).map(|p| (p.url.clone(), p.room.clone())).unwrap_or_default();
+        let (url, room, launch) = self.history.get(id).map(|p| (p.url.clone(), p.room.clone(), p.launch.clone())).unwrap_or_default();
+        if !launch.is_empty() {
+            return self.used(Used::read(&launch), String::new());
+        }
         if let Some(page) = url.and_then(|u| notice::page(&u, &self.settings.connection.address)) {
             sys::open_url(&page);
             return;
@@ -392,9 +400,9 @@ impl App {
         }
     }
 
-    fn not_answered(&self, why: &str) {
+    fn not_answered(&mut self, why: &str) {
         log::info!("an answer to a notification did not arrive: {why}");
-        toast::plain("Not sent to Home Assistant", why, "");
+        self.report("Not sent to Home Assistant", why, "");
     }
 
     fn asked(&mut self, seq: i64, action: &str, data: &serde_json::Value) {
@@ -428,6 +436,21 @@ impl App {
     fn answer(&self, seq: i64, error: Option<&str>) {
         if let Some(l) = &self.link {
             l.say(pc_core::result(seq, error));
+        }
+    }
+
+    pub(super) fn countdown_chosen(&mut self, c: Chosen) {
+        if c != Chosen::Later {
+            return self.end_countdown(c == Chosen::Now);
+        }
+        if let Some(plan) = self.countdown.as_mut().filter(|p| p.warning) {
+            plan.put_off();
+            log::info!("{:?}: put off", plan.action);
+            // (it comes back that long before the new time)
+            self.countdown_shown = plan.shows(sys::mono_ms());
+            if !self.countdown_shown {
+                self.hide_countdown();
+            }
         }
     }
 
@@ -488,7 +511,7 @@ impl App {
         self.save_history();
         self.never_mind(None);
         self.forget_timers();
-        toast::clear_all();
+        notes::close_where(|c| c.closes);
         self.design = Designer::default();
         self.seen.clear();
         self.page = 0;
@@ -817,12 +840,12 @@ impl App {
             title: p.title.clone(),
             text: p.text.clone(),
             when: when(p.at),
-            opens: p.url.is_some() || p.room.as_ref().is_some_and(|r| self.home.room(r).is_some()),
+            opens: p.url.is_some() || p.room.as_ref().is_some_and(|r| self.home.room(r).is_some()) || !p.launch.is_empty(),
         };
         self.history.all().iter().map(row).collect()
     }
 
-    fn own_icon(&self, id: &str) -> Option<&str> {
+    pub(super) fn own_icon(&self, id: &str) -> Option<&str> {
         self.settings.popup.tile(id).map(|t| t.own_icon.as_str()).filter(|i| !i.is_empty())
     }
 
@@ -1250,7 +1273,7 @@ impl App {
                 self.history.clear();
                 self.save_history();
                 self.never_mind(None);
-                toast::clear_all();
+                notes::close_where(|c| !c.past.is_empty());
                 self.screen = Screen::Grid;
             }
             Act::Assistant => return self.open_assistant(false),
@@ -1307,6 +1330,8 @@ impl App {
             Act::Slide { device, level, done } => self.slide(device, level, done),
             Act::TryAgain => self.try_now(),
             Act::Close => self.close_panel(),
+            // (not on the panel)
+            Act::Note(_) => {}
             Act::Settings => {
                 panel::dismiss();
                 self.open_settings(self.settings.paired().then_some(PAGE_POPUP));
@@ -1328,13 +1353,15 @@ impl App {
                 self.refresh();
             }
             Cmd::Connect => {
-                toast::start();
+                sys::forget_windows_notifications();
+                notes::set(&self.settings.notes);
                 self.connect();
                 self.reopen();
                 self.refresh();
             }
-            Cmd::Balloon { title, text } => tray::notify(&title, &text),
-            Cmd::Toast { used, typed } => self.used(used, typed),
+            Cmd::Note(id, what) => self.on_note(id, what),
+            Cmd::Notice(n, art) => self.notice_ready(*n, art),
+            Cmd::Tell(title, text) => self.report(&title, &text, ""),
             Cmd::MenuClosed => panel::after_menu(),
             Cmd::Shortcut(assistant::SHORTCUT) => self.open_assistant(true),
             Cmd::Mic(why) => {
@@ -1348,7 +1375,6 @@ impl App {
                 self.refresh();
             }
             Cmd::Shortcut(icon) => self.clicked(icon, false),
-            Cmd::BalloonClick => self.open_settings(self.update.available.is_some().then_some(PAGE_UPDATES)),
             Cmd::ShowSettings => self.open_settings(None),
             Cmd::ThemeChanged => {
                 theme::refresh();
@@ -1382,21 +1408,10 @@ impl App {
             Cmd::PcDone { seq: Some(seq), error } => self.answer(seq, error.as_deref()),
             Cmd::PcDone { seq: None, error } => {
                 if let Some(e) = error {
-                    toast::plain("Windowsill", &e, "");
+                    self.report("Windowsill", &e, "");
                 }
             }
-            Cmd::Countdown(Chosen::Later) => {
-                if let Some(plan) = self.countdown.as_mut().filter(|p| p.warning) {
-                    plan.put_off();
-                    log::info!("{:?}: put off", plan.action);
-                    // (it comes back that long before the new time)
-                    self.countdown_shown = plan.shows(sys::mono_ms());
-                    if !self.countdown_shown {
-                        self.hide_countdown();
-                    }
-                }
-            }
-            Cmd::Countdown(c) => self.end_countdown(c == Chosen::Now),
+            Cmd::Countdown(c) => self.countdown_chosen(c),
             Cmd::Pretend(what) => self.pretend(&what),
             Cmd::Panel(a) => self.on_panel(a),
             Cmd::Net { run, msg } if run == self.runs => self.on_net(msg),
@@ -1497,7 +1512,8 @@ impl App {
         self.connect();
         self.reopen();
         self.refresh();
-        toast::plain("Windowsill was not updated", &self.update.status, "updates");
+        let why = self.update.status.clone();
+        self.report("Windowsill was not updated", &why, "updates");
         self.refresh_update_ui();
     }
 
@@ -1513,7 +1529,7 @@ impl App {
                     if !std::mem::replace(&mut self.countdown_shown, true) {
                         self.show_countdown(&plan);
                     }
-                    self.fill_countdown((left as f32 / plan.span as f32).min(1.0), left.div_ceil(1000));
+                    self.fill_countdown(&plan, left);
                 }
                 _ => {}
             }
@@ -1554,7 +1570,7 @@ impl App {
             if !self.signalled && now >= self.started + 3000 {
                 self.signalled = true;
                 updater::signal_started(pid);
-                toast::plain("Windowsill updated", &format!("Now running version {}.", windowsill::VERSION), "updates");
+                self.report("Windowsill updated", &format!("Now running version {}.", windowsill::VERSION), "updates");
             }
         }
         let u = &self.settings.updates;
@@ -1579,9 +1595,9 @@ impl App {
     pub fn shutdown(&mut self) {
         use slint::ComponentHandle;
         let _ = self.settings_win.as_ref().map(|w| w.hide());
-        self.hide_countdown();
         self.link = None;
         panel::hide();
+        notes::close_all();
         sys::closing("tray icons");
         tray::remove();
     }

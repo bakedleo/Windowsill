@@ -3,7 +3,7 @@
 use crate::app::designer::renew;
 use crate::app::state::{App, NOTE_MS, RAN_MS};
 use crate::app::ui::{q, s, UiAct};
-use crate::app::{cards, panel, sys, toast};
+use crate::app::{cards, panel, sys};
 use crate::{SettingsWindow, StepRow};
 use slint::{Model, ModelRc, SharedString, VecModel};
 use windowsill::core::button::{self, choices, count, is_button, Button, Choice, Mark, Number, Run, Step, Waits, MOST_STEPS};
@@ -163,7 +163,8 @@ impl App {
         if panel::is_open() {
             self.note = Some((format!("{}: {text}", b.title()), sys::mono_ms() + NOTE_MS));
         } else {
-            toast::plain(b.title(), &text, &format!("device:{}", b.id));
+            let (title, launch) = (b.title().to_string(), format!("device:{}", b.id));
+            self.report(&title, &text, &launch);
         }
     }
 

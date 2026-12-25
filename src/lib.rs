@@ -12,6 +12,7 @@ pub mod core {
     pub mod home;
     pub mod icon;
     pub mod limit;
+    pub mod monitor;
     pub mod notice;
     pub mod pc;
     pub mod place;
@@ -20,6 +21,7 @@ pub mod core {
     pub mod settings;
     pub mod setup;
     pub mod shortcut;
+    pub mod stack;
     pub mod tiles;
     pub mod timers;
     pub mod update;

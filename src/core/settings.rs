@@ -5,6 +5,7 @@ use crate::core::auto::Autos;
 use crate::core::button::Button;
 use crate::core::limit::Limit;
 use crate::core::pc::Shared;
+use crate::core::stack::Corner;
 use crate::core::tiles::{Layout, Tile};
 use crate::core::watch::When;
 use serde::{Deserialize, Serialize};
@@ -42,6 +43,8 @@ pub struct Settings {
     pub assistant: Assistant,
     /// Notifications wait while something is full-screen.
     pub quiet: Quiet,
+    /// Where notifications are shown.
+    pub notes: Notes,
     /// What happens when the PC is locked, and the like.
     pub autos: Autos,
 }
@@ -55,6 +58,24 @@ pub struct Quiet {
 impl Default for Quiet {
     fn default() -> Self {
         Quiet { full_screen: true }
+    }
+}
+
+/// The stack of notifications: chosen as in Porchlight and Tapline.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Notes {
+    /// \\.\DISPLAY2, and its lasting id (core::monitor). Empty: the primary one.
+    pub monitor: String,
+    pub monitor_id: String,
+    pub corner: Corner,
+    /// As wide as a popup with so many columns.
+    pub columns: usize,
+}
+
+impl Default for Notes {
+    fn default() -> Self {
+        Notes { monitor: String::new(), monitor_id: String::new(), corner: Corner::default(), columns: 4 }
     }
 }
 
