@@ -383,7 +383,12 @@ pub fn own_devices(facts: Option<&Facts>) -> Vec<(String, Vec<(String, Device)>)
             ids.extend(LEVELS.iter().map(|l| format!("pc:{way}:{}:{}", l.0, s.id)));
         }
         ids.push(format!("pc:picture:normal:{}", s.id));
-        out.push((s.name.clone(), all(ids)));
+        let mut group: Vec<(String, Device)> = all(ids);
+        let on = format!(" on {}", s.name);
+        for (_, d) in &mut group {
+            d.name = d.name.trim_end_matches(&on).to_string();
+        }
+        out.push((s.name.clone(), group));
     }
     out
 }
@@ -423,8 +428,8 @@ pub fn own_device(id: &str, facts: Option<&Facts>) -> Option<Device> {
         }
         "pc:output" => sound("Sound Output", "speaker", |s| (&s.outputs, &s.output)),
         "pc:output_calls" => sound("Sound Output for Calls", "headset", |s| (&s.outputs, &s.output_calls)),
-        "pc:input" => sound("Microphone", "microphone", |s| (&s.inputs, &s.input)),
-        "pc:input_calls" => sound("Microphone for Calls", "phone", |s| (&s.inputs, &s.input_calls)),
+        "pc:input" => sound("Sound Input", "microphone", |s| (&s.inputs, &s.input)),
+        "pc:input_calls" => sound("Sound Input for Calls", "phone", |s| (&s.inputs, &s.input_calls)),
         "pc:media" => {
             let m = facts.and_then(|f| f.media.as_ref()).filter(|m| !m.title.is_empty());
             let some = |t: &str| (!t.is_empty()).then(|| t.to_string());
@@ -458,7 +463,9 @@ pub fn own_device(id: &str, facts: Option<&Facts>) -> Option<Device> {
 
 /// The picture of one monitor.
 fn picture_device(f: &Facts, s: &Screen, way: Option<Way>, what: &str) -> Option<Device> {
-    let base = |kind: &str, name: &str, icon: &str| Device { kind: kind.into(), name: format!("{} {name}", s.name), icon: Some(icon.into()), available: true, ..Default::default() };
+    // (last, so that a small tile leaves it out and not what it is)
+    let on = if f.screens.len() > 1 { format!(" on {}", s.name) } else { String::new() };
+    let base = |kind: &str, name: &str, icon: &str| Device { kind: kind.into(), name: format!("{name}{on}"), icon: Some(icon.into()), available: true, ..Default::default() };
     let Some(way) = way else {
         return (what == "normal").then(|| base("button", "Reset Picture", "restore"));
     };

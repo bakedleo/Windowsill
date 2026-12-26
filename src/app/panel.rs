@@ -770,6 +770,10 @@ struct Panel {
     at: Option<(i32, i32)>,
     /// The popup itself is being dragged: from where on the screen, where it was then, and whether it moved yet.
     moving: Option<(POINT, (i32, i32), bool)>,
+    /// A wide tile that is a slider was pressed here. Until the mouse moves it is only a click.
+    tapped: Option<i32>,
+    /// And then it goes on from there: where the mouse was, and the slider.
+    grip: Option<(i32, f32)>,
     /// Something is typed into the text field.
     typed: bool,
     /// Turns of the wheel that were not a whole notch yet, and when it flipped last.
@@ -934,7 +938,7 @@ pub fn show(state: State, at: Option<(i32, i32)>, quiet: bool) {
     });
     let pal = look::popup(&theme::palette());
     theme_frame(hwnd, &pal);
-    let mut p = Panel { hwnd, state, sheet: Sheet::new(pal, 1.0, Plan::default(), 0), anchor, hidden_at: 0, at, moving: None, typed: !field::is_empty(), wheel: (0, 0) };
+    let mut p = Panel { hwnd, state, sheet: Sheet::new(pal, 1.0, Plan::default(), 0), anchor, hidden_at: 0, at, moving: None, tapped: None, grip: None, typed: !field::is_empty(), wheel: (0, 0) };
     let r = p.place();
     PANEL.with(|x| *x.borrow_mut() = Some(p));
     unsafe {
@@ -1050,8 +1054,15 @@ pub fn update(state: State) {
         };
         p.state = state;
         p.pal = look::popup(&theme::palette());
+        let was = p.standing();
         let old = std::mem::take(&mut p.plan.els);
         let r = p.place();
+        // (what is open already)
+        if moves() && unsafe { IsWindowVisible(p.hwnd) }.as_bool() && p.glide(was) {
+            unsafe {
+                SetTimer(p.hwnd, FLIP_TIMER, 12, None);
+            }
+        }
         if let Some(side) = turned {
             p.flip = Some((old.into_iter().filter(|e| e.zone == Zone::Body).collect(), side, mono_ms()));
             (p.hover, p.focus) = (None, None);
@@ -1202,8 +1213,16 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     return false;
                 }
                 if let Some(a @ Act::Slide { device, .. }) = p.pressed.clone().as_ref() {
-                    slide = p.level_at(a, x, y).map(|level| Act::Slide { device: device.clone(), level, done: false });
-                    return false;
+                    if p.tapped.is_some_and(|from| (x - from).abs() <= (5.0 * p.s) as i32) {
+                        return false;
+                    }
+                    p.tapped = None;
+                    p.held = match p.grip {
+                        Some((from, level)) => p.find(a).and_then(|e| Some((e.r.right - e.r.left, e.low()?))).map(|(w, low)| (level + (x - from) as f32 / w as f32 * 100.0).clamp(low, 100.0)),
+                        None => p.level_at(a, x, y),
+                    };
+                    slide = p.held.map(|level| Act::Slide { device: device.clone(), level: level.round() as u8, done: false });
+                    return true;
                 }
                 let h = p.hit(x, y).and_then(|e| e.act.clone());
                 let on_graph = p.plan.over == 0 && p.plan.els.iter().any(|e| matches!(e.draw, Draw::Graph { .. }) && inside(&p.spot(e), x, y));
@@ -1241,10 +1260,12 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     let _ = GetWindowRect(hwnd, &mut r);
                     p.moving = Some((pt, (r.left, r.top), false));
                 }
-                match &p.pressed {
-                    Some(a @ Act::Slide { device, .. }) => p.level_at(a, x, y).map(|level| Act::Slide { device: device.clone(), level, done: false }),
-                    _ => None,
-                }
+                let pressed = p.pressed.clone();
+                let Some(a @ Act::Slide { device, .. }) = &pressed else { return None };
+                let across = p.find(a).is_some_and(|e| matches!(e.draw, Draw::Level { across: true, .. }));
+                p.grip = p.standing().get(device).filter(|_| across).map(|level| (x, *level));
+                (p.tapped, p.held) = (across.then_some(x), if across { None } else { p.level_at(a, x, y) });
+                p.held.map(|level| Act::Slide { device: device.clone(), level: level.round() as u8, done: false })
             });
             SetCapture(hwnd);
             if let Some(Some(a)) = act {
@@ -1266,8 +1287,17 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     }
                     return moved.then_some(Act::Moved(r.left, r.top));
                 }
+                let was = p.standing();
+                let held = p.held.take();
                 match p.pressed.take()? {
-                ref a @ Act::Slide { ref device, .. } => p.level_at(a, x, y).map(|level| Act::Slide { device: device.clone(), level, done: true }),
+                Act::Slide { device, .. } if p.tapped.take().is_some() => Some(Act::Open { device }),
+                Act::Slide { device, .. } => {
+                    // (from where it was let go to the step that is nearest)
+                    if moves() && p.glide(was) {
+                        unsafe { SetTimer(p.hwnd, FLIP_TIMER, 12, None) };
+                    }
+                    held.map(|level| Act::Slide { device, level: level.round() as u8, done: true })
+                }
                 // (what the button does now: a report may have come since it was pressed)
                 a => p.hit(x, y).and_then(|e| e.act.clone()).filter(|b| same(&a, b)),
                 }
@@ -1300,7 +1330,10 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             LRESULT(0)
         }
         WM_CAPTURECHANGED => {
-            with(|p| (p.pressed, p.moving) = (None, None));
+            with(|p| {
+                (p.pressed, p.moving) = (None, None);
+                (p.tapped, p.held) = (None, None);
+            });
             again();
             LRESULT(0)
         }
@@ -1371,7 +1404,11 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 }
                 0x21 | 0x22 => p.beside(wp.0 == 0x22),
                 0x0D if p.focus.is_none() && matches!(p.state.view, View::Assistant(_) | View::Grid { .. }) => p.typed.then(|| Act::Ask(String::new())),
-                0x0D | 0x20 => p.focus.as_ref().and_then(|f| p.find(f)).and_then(|e| e.act.clone()).filter(|a| !matches!(a, Act::Slide { .. })),
+                0x0D | 0x20 => p.focus.as_ref().and_then(|f| p.find(f)).and_then(|e| match (&e.act, &e.draw) {
+                    (Some(Act::Slide { device, .. }), Draw::Level { across: true, .. }) => Some(Act::Open { device: device.clone() }),
+                    (Some(Act::Slide { .. }), _) => None,
+                    (a, _) => a.clone(),
+                }),
                 _ => None,
             });
             again();
@@ -1382,11 +1419,11 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_TIMER if wp.0 == FLIP_TIMER => {
             let done = with(|p| {
-                let done = p.flipping().is_none();
-                if done {
+                let still = p.flipping().is_some();
+                if !still {
                     p.flip = None;
                 }
-                done
+                !p.gliding() && !still
             });
             if done != Some(false) {
                 let _ = KillTimer(hwnd, FLIP_TIMER);

@@ -146,7 +146,7 @@ impl G {
     /// A rectangle with round corners, filled with `fill` from the bottom up to `level` (0 to 1) and with
     /// `back` above that.
     #[allow(clippy::too_many_arguments)]
-    pub fn round_level(&self, x: i32, y: i32, w: i32, h: i32, r: f32, back: u32, fill: u32, level: f32) {
+    pub fn round_level(&self, x: i32, y: i32, w: i32, h: i32, r: f32, back: u32, fill: u32, level: f32, across: bool) {
         self.round_rect(x, y, w, h, r, back, 255);
         if level <= 0.0 {
             return;
@@ -156,13 +156,18 @@ impl G {
         }
         unsafe {
             // a gradient that changes at one place: so the round corners stay smooth
-            let (a, b) = (PointF { X: x as f32, Y: y as f32 - 1.0 }, PointF { X: x as f32, Y: (y + h) as f32 + 1.0 });
+            let (a, b) = match across {
+                // (from right to left: what is reached comes last, as from top to bottom)
+                true => (PointF { X: (x + w) as f32 + 1.0, Y: y as f32 }, PointF { X: x as f32 - 1.0, Y: y as f32 }),
+                false => (PointF { X: x as f32, Y: y as f32 - 1.0 }, PointF { X: x as f32, Y: (y + h) as f32 + 1.0 }),
+            };
             let mut brush = std::ptr::null_mut();
             let _ = GdipCreateLineBrush(&a, &b, argb(back, 255), argb(fill, 255), WrapModeTileFlipXY, &mut brush);
             if brush.is_null() {
                 return;
             }
-            let edge = ((y as f32 + h as f32 * (1.0 - level)).round() - a.Y) / (b.Y - a.Y);
+            let long = if across { w } else { h } as f32;
+            let edge = ((long * (1.0 - level)).round() + 1.0) / (long + 2.0);
             let colors = [argb(back, 255), argb(back, 255), argb(fill, 255), argb(fill, 255)];
             let places = [0.0, edge, (edge + 0.0005).min(1.0), 1.0];
             let _ = GdipSetLinePresetBlend(brush, colors.as_ptr(), places.as_ptr(), 4);

@@ -10,6 +10,7 @@ use crate::app::pictures::Art;
 use crate::app::sys::mono_ms;
 use crate::app::text::{self, colorref, font, Align, Font};
 use crate::app::theme::Palette;
+use std::collections::HashMap;
 use std::sync::Arc;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -67,8 +68,9 @@ pub enum Draw {
         raised: bool,
         glow: Option<u32>,
     },
-    /// A slider from bottom to top.
-    Tall {
+    /// A tile that is a slider: from bottom to top, or from left to right.
+    Level {
+        across: bool,
         level: u8,
         low: u8,
         back: u32,
@@ -106,6 +108,29 @@ pub struct El {
     pub act: Option<Act>,
     /// The number of the tile it is part of.
     pub tile: Option<usize>,
+    /// The color of a text where the slider of its tile has reached it.
+    pub over: Option<u32>,
+}
+
+impl El {
+    /// The lowest level of a slider.
+    pub fn low(&self) -> Option<f32> {
+        match self.draw {
+            Draw::Level { low, .. } | Draw::Slider { low, .. } => Some(low as f32),
+            _ => None,
+        }
+    }
+}
+
+/// How long a slider takes to its place.
+const GLIDE_MS: u64 = 240;
+
+/// The device of a slider, and where it stands.
+fn slider(e: &El) -> Option<(&str, u8)> {
+    match (&e.act, &e.draw) {
+        (Some(Act::Slide { device, .. }), Draw::Level { level, .. } | Draw::Slider { level, .. }) => Some((device, *level)),
+        _ => None,
+    }
 }
 
 #[derive(Default)]
@@ -167,7 +192,7 @@ impl Maker {
     }
     pub fn put(&mut self, x: f32, y: f32, w: f32, h: f32, draw: Draw, act: Option<Act>) {
         let r = RECT { left: self.px(x + self.dx), top: self.px(y + self.dy), right: self.px(x + self.dx + w), bottom: self.px(y + self.dy + h) };
-        self.els.push(El { zone: self.zone, r, draw, act, tile: self.tile });
+        self.els.push(El { zone: self.zone, r, draw, act, tile: self.tile, over: None });
     }
     pub fn text(&mut self, x: f32, y: f32, w: f32, h: f32, text: &str, size: f32, weight: u16, color: u32) {
         let font = font(size, weight, self.s);
@@ -199,11 +224,15 @@ pub struct Sheet {
     pub flip: Option<(Vec<El>, i32, u64)>,
     /// How loud the user speaks, 0 to 100.
     pub level: u8,
+    /// Where the mouse holds the slider that is pressed. What it does may be a step beside that.
+    pub held: Option<f32>,
+    /// Sliders on their way: from where, to where, and since when.
+    pub glides: HashMap<String, (f32, u8, u64)>,
 }
 
 impl Sheet {
     pub fn new(pal: Palette, s: f32, plan: Plan, h: i32) -> Sheet {
-        Sheet { pal, s, plan, h, scroll: 0, hover: None, over: None, pressed: None, focus: None, flip: None, level: 0 }
+        Sheet { pal, s, plan, h, scroll: 0, hover: None, over: None, pressed: None, focus: None, flip: None, level: 0, held: None, glides: HashMap::new() }
     }
 
     /// Where an element is in the window.
@@ -222,6 +251,54 @@ impl Sheet {
         let (_, side, since) = self.flip.as_ref()?;
         let k = 1.0 - mono_ms().saturating_sub(*since) as f32 / FLIP_MS as f32;
         (k > 0.0).then_some((k * k * k, *side))
+    }
+
+    /// Where a slider is drawn.
+    fn stands(&self, e: &El) -> f32 {
+        let Some((device, level)) = slider(e) else {
+            return match e.draw {
+                Draw::Level { level, .. } | Draw::Slider { level, .. } => level as f32,
+                _ => 0.0,
+            };
+        };
+        if let (Some(at), Some(Act::Slide { device: pressed, .. })) = (self.held, &self.pressed) {
+            if pressed == device {
+                return at;
+            }
+        }
+        match self.glides.get(device) {
+            Some((from, _, since)) => {
+                let k = 1.0 - (mono_ms().saturating_sub(*since) as f32 / GLIDE_MS as f32).min(1.0);
+                level as f32 + (from - level as f32) * k * k * k
+            }
+            None => level as f32,
+        }
+    }
+
+    /// Where all of them are now, for `glide`.
+    pub fn standing(&self) -> HashMap<String, f32> {
+        self.plan.els.iter().filter_map(|e| Some((slider(e)?.0.to_string(), self.stands(e)))).collect()
+    }
+
+    /// The sliders go to their new places from where they were. True: some are on their way.
+    pub fn glide(&mut self, was: HashMap<String, f32>) -> bool {
+        let now = mono_ms();
+        let mut on = HashMap::new();
+        for (device, level) in self.plan.els.iter().filter_map(slider) {
+            match (self.glides.get(device), was.get(device)) {
+                (Some(g), _) if g.1 == level => _ = on.insert(device.to_string(), *g),
+                (_, Some(from)) if (from - level as f32).abs() >= 1.0 => _ = on.insert(device.to_string(), (*from, level, now)),
+                _ => {}
+            }
+        }
+        self.glides = on;
+        self.gliding()
+    }
+
+    /// Whether some are still on their way; forgets those that are there.
+    pub fn gliding(&mut self) -> bool {
+        self.glides.retain(|_, g| mono_ms() < g.2 + GLIDE_MS);
+        !self.glides.is_empty()
     }
 
     pub fn view_height(&self) -> i32 {
@@ -243,11 +320,12 @@ impl Sheet {
     }
 
     /// The level the slider of `act` has at a place in the window.
-    pub fn level_at(&self, act: &Act, x: i32, y: i32) -> Option<u8> {
+    pub fn level_at(&self, act: &Act, x: i32, y: i32) -> Option<f32> {
         let e = self.find(act)?;
-        if let Draw::Tall { low, .. } = e.draw {
+        if let Draw::Level { low, across, .. } = e.draw {
             let r = self.spot(e);
-            return Some(((r.bottom - y) as f32 / (r.bottom - r.top) as f32 * 100.0).round().clamp(low as f32, 100.0) as u8);
+            let k = if across { (x - r.left) as f32 / (r.right - r.left) as f32 } else { (r.bottom - y) as f32 / (r.bottom - r.top) as f32 };
+            return Some((k * 100.0).clamp(low as f32, 100.0));
         }
         let Draw::Slider { low, .. } = e.draw else {
             return None;
@@ -255,7 +333,7 @@ impl Sheet {
         let (r, low) = (e.r, low as f32);
         let k = (8.0 * self.s) as i32;
         let (l, w) = (r.left + k, r.right - r.left - 2 * k);
-        Some((low + (x - l) as f32 / w as f32 * (100.0 - low)).round().clamp(low, 100.0) as u8)
+        Some((low + (x - l) as f32 / w as f32 * (100.0 - low)).clamp(low, 100.0))
     }
 
     /// The background, from `y` on, as wide as the window.
@@ -311,7 +389,25 @@ impl Sheet {
                 let (cx, cy) = ((r.left + r.right) as f32 / 2.0, (r.top + r.bottom) as f32 / 2.0);
                 let hot = is(&self.hover, e) && (self.pressed.is_none() || is(&self.pressed, e));
                 match &e.draw {
-                    Draw::Text { text, font, color, align } => text::draw(dc, r, text, *font, *color, *align),
+                    Draw::Text { text, font, color, align } => {
+                        let l = e.over.and_then(|over| self.plan.els.iter().find(|s| s.tile == e.tile && matches!(s.draw, Draw::Level { .. })).map(|s| (over, s)));
+                        match l {
+                            // (where the slider is behind it, in the other color)
+                            Some((over, l)) => {
+                                let at = self.spot(l);
+                                let end = (at.left + dx + ((at.right - at.left) as f32 * self.stands(l) / 100.0).round() as i32).clamp(r.left, r.right);
+                                for (left, right, c) in [(r.left, end, over), (end, r.right, *color)].into_iter().filter(|p| p.0 < p.1) {
+                                    unsafe {
+                                        let was = SaveDC(dc);
+                                        IntersectClipRect(dc, left, r.top, right, r.bottom);
+                                        text::draw(dc, r, text, *font, c, *align);
+                                        let _ = RestoreDC(dc, was);
+                                    }
+                                }
+                            }
+                            None => text::draw(dc, r, text, *font, *color, *align),
+                        }
+                    }
                     Draw::Box { color, border, radius, hot: hot_color } => {
                         let c = match hot_color {
                             Some(c) if hot && is(&self.pressed, e) => mix(*c, p.pressed, 0.6),
@@ -384,10 +480,10 @@ impl Sheet {
                             g.round_rect(r.left, r.top, w, h, radius * s, 0xffffff, if is(&self.pressed, e) { 34 } else { 16 });
                         }
                     }
-                    Draw::Slider { level, low, track, fill } => {
+                    Draw::Slider { low, track, fill, .. } => {
                         let k = 8.0 * s;
                         let (l, len) = (r.left as f32 + k, w as f32 - 2.0 * k);
-                        let x = l + len * (*level as f32 - *low as f32).max(0.0) / (100 - *low) as f32;
+                        let x = l + len * (self.stands(e) - *low as f32).max(0.0) / (100 - *low) as f32;
                         let th = (6.0 * s).round() as i32;
                         let y = cy as i32 - th / 2;
                         g.round_rect(l as i32, y, len as i32, th, th as f32 / 2.0, *track, 255);
@@ -395,9 +491,10 @@ impl Sheet {
                         g.circle(x, cy, if hot { 9.0 * s } else { k }, 0xffffff);
                         g.ring(x, cy, if hot { 9.0 * s } else { k }, clear(0x000000, 0.25), s);
                     }
-                    Draw::Tall { level, back, fill, radius, .. } => {
-                        g.round_level(r.left, r.top, w, h, radius * s, *back, *fill, *level as f32 / 100.0);
-                        if *level < 100 {
+                    Draw::Level { across, back, fill, radius, .. } => {
+                        let level = self.stands(e);
+                        g.round_level(r.left, r.top, w, h, radius * s, *back, *fill, level / 100.0, *across);
+                        if level < 100.0 {
                             g.round_outline(r.left, r.top, w, h, radius * s, if hot { p.text_faint } else { p.line }, s.max(1.0).floor());
                         }
                     }

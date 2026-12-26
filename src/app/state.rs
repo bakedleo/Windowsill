@@ -28,7 +28,7 @@ use windowsill::core::button::{is_button, Run};
 use windowsill::core::chat::Chat;
 use windowsill::core::demo::Demo;
 use windowsill::core::glyph;
-use windowsill::core::home::{from_level, group_volumes, short_name, song_at, stepped, Home, TOGETHER};
+use windowsill::core::home::{at_step, from_level, group_volumes, short_name, song_at, stepped, Home, TOGETHER};
 use windowsill::core::limit::Side;
 use windowsill::core::notice::{self, History, Notice, Used};
 use windowsill::core::picture::named;
@@ -1197,7 +1197,7 @@ impl App {
             "media_player" | "volume" => (Action::Level(level), true),
             "number" | "input_number" => (Action::Target(from_level(&d, level)?), pc_core::is_own(device)),
             // (a motor should not start and stop on the way)
-            _ => (Action::Level(level), false),
+            _ => (Action::Level(at_step(level, d.steps)), false),
         })
     }
 

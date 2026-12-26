@@ -130,6 +130,10 @@ fn brief(d: &Device) -> String {
         "light" if on && d.can_dim => format!("{}%", d.brightness.unwrap_or(100)),
         "fan" if on && can(d, "level") => {
             let level = d.level.unwrap_or(0);
+            // (none: it is about to stop)
+            if level == 0 {
+                return "Off".into();
+            }
             cards::speeds(d).into_iter().find(|s| s.1.abs_diff(level) <= 1).map(|s| s.0).unwrap_or_else(|| format!("{level}%"))
         }
         "media_player" => d.title.clone().unwrap_or_else(|| word(d)),
@@ -387,7 +391,7 @@ impl Maker {
                 let rest = look(p, hue, false, usable);
                 let fill = look(p, hue, true, true).back;
                 self.put(x, y, w, h, plain(&rest), None);
-                self.put(x, y, w, h, Draw::Tall { level: shown, low, back: rest.back, fill, radius: ROUND }, usable.then(|| Act::Slide { device: id.into(), level, done: true }));
+                self.put(x, y, w, h, Draw::Level { across: false, level: shown, low, back: rest.back, fill, radius: ROUND }, usable.then(|| Act::Slide { device: id.into(), level, done: true }));
                 // what the slider has reached is a deep color
                 let over = |from_bottom: f32| {
                     if shown as f32 / 100.0 * h > from_bottom {
@@ -414,13 +418,25 @@ impl Maker {
             _ => {
                 let large = t.size == Size::Large;
                 let chip = cards::is_chip(d);
-                self.put(x, y, w, h, plain(&l), Some(if chip { tap.clone().unwrap_or(open.clone()) } else { open.clone() }));
+                // (what plays is more than its volume)
+                let slider = level.filter(|_| usable && t.size == Size::Wide && d.kind != "media_player");
+                let on = l;
+                let l = if slider.is_some() { look(p, hue, false, true) } else { l };
+                match slider {
+                    Some((level, low)) => {
+                        self.put(x, y, w, h, plain(&l), None);
+                        let fill = look(p, hue, true, true).back;
+                        self.put(x, y, w, h, Draw::Level { across: true, level, low, back: l.back, fill, radius: ROUND }, Some(Act::Slide { device: id.into(), level, done: true }));
+                    }
+                    None => self.put(x, y, w, h, plain(&l), Some(if chip { tap.clone().unwrap_or(open.clone()) } else { open.clone() })),
+                }
+                let words = self.els.len();
                 let top = if large { y + 12.0 } else { y + (h - 40.0) / 2.0 };
                 let side = if art.is_some() { 48.0 } else { 40.0 };
                 match art {
                     Some(a) => self.put(x + 10.0, y + (h - side) / 2.0, side, side, Draw::Picture { art: a, radius: 10.0, shade: false }, Some(tap.clone().unwrap_or(open))),
                     None => {
-                        self.disc(x + 10.0, top, 40.0, l.disc, &icon, 40.0 * ICON, l.icon, tap);
+                        self.disc(x + 10.0, top, 40.0, on.disc, &icon, 40.0 * ICON, on.icon, tap);
                     }
                 }
                 let state = if ran {
@@ -447,6 +463,10 @@ impl Maker {
                     self.text(tx, top + 21.0, tw, 18.0, &t.short, 12.0, 400, l.dim);
                 } else {
                     self.named(tx, top - (CELL - 40.0) / 2.0, tw, &name, &state, (l.text, l.dim));
+                }
+                if slider.is_some() {
+                    let over = look(p, hue, true, true).text;
+                    self.els[words..].iter_mut().filter(|e| matches!(e.draw, Draw::Text { .. })).for_each(|e| e.over = Some(over));
                 }
                 if own && d.on == Some(true) {
                     self.progress(&l, tx, y + h - 12.0, w - 72.0, d.level.unwrap_or(0));
@@ -795,7 +815,7 @@ impl Maker {
         if let Some((level, low)) = level {
             let (w, h) = (112.0, 250.0);
             let fill = look(p, hue, true, true).back;
-            self.put(mid - w / 2.0, y, w, h, Draw::Tall { level, low, back: p.card, fill, radius: 30.0 }, Some(Act::Slide { device: id.into(), level, done: true }));
+            self.put(mid - w / 2.0, y, w, h, Draw::Level { across: false, level, low, back: p.card, fill, radius: 30.0 }, Some(Act::Slide { device: id.into(), level, done: true }));
             let over = if level as f32 / 100.0 * h > 42.0 { 0xffffff } else { p.text };
             self.icon(mid - w / 2.0, y + h - 60.0, w, 36.0, device_icon(d), 32.0, over);
             y += h + 6.0;

@@ -1,4 +1,5 @@
-import { Button, CheckBox, ComboBox, LineEdit, ScrollView, Switch } from "std-widgets.slint";
+import { Button, CheckBox, LineEdit, ScrollView, Switch } from "std-widgets.slint";
+import { Pick } from "pick.slint";
 import { Look, Icon, Hint, PageTitle, SectionTitle, Tool, ShortcutBox, IconButton } from "look.slint";
 import { ButtonEditor, StepRow } from "button.slint";
 
@@ -445,7 +446,7 @@ export component PopupPage inherits Rectangle {
                 if root.ask: VerticalLayout {
                     spacing: 5px;
                     Text { text: "Text Box for the Assistant"; color: Look.text; wrap: word-wrap; }
-                    ComboBox { model: ["Off", "Top", "Bottom"]; current-index: root.bar; accessible-label: "Text Box for the Assistant"; selected => { root.set-bar(self.current-index); } }
+                    Pick { model: ["Off", "Top", "Bottom"]; current-index: root.bar; accessible-label: "Text Box for the Assistant"; selected => { root.set-bar(self.current-index); } }
                 }
                 Text { text: "Shortcut"; color: Look.text; }
                 ShortcutBox {

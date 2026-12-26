@@ -1,0 +1,122 @@
+import { ScrollView, Palette } from "std-widgets.slint";
+import { Look, Icon } from "look.slint";
+
+// A list to choose from. It opens as wide as its longest entry needs; what is longer than the limit has more lines.
+export component Pick inherits Rectangle {
+    in property <[string]> model;
+    in property <bool> enabled: true;
+    in-out property <int> current-index;
+    property <int> count: root.model.length;
+    property <string> now: root.current-index >= 0 && root.current-index < root.count ? root.model[root.current-index] : "";
+    property <bool> open;
+    // the entry the arrow keys are at
+    property <int> marked;
+    callback selected(string);
+
+    function to(i: int) {
+        if (root.enabled && i >= 0 && i < root.count && i != root.current-index) {
+            root.current-index = i;
+            root.selected(root.model[i]);
+        }
+    }
+    function show() {
+        if (root.enabled && root.count > 0) { root.marked = root.current-index; list.show(); }
+    }
+
+    min-width: 110px;
+    preferred-width: 160px;
+    horizontal-stretch: 1;
+    min-height: 32px;
+    preferred-height: 32px;
+    vertical-stretch: 0;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: Look.card-border;
+    background: root.enabled && ta.has-hover ? Look.nav-hover : Palette.control-background;
+    forward-focus: fs;
+    accessible-role: combobox;
+    accessible-enabled: root.enabled;
+    accessible-expandable: true;
+    accessible-expanded: root.open;
+    accessible-value: root.now;
+    accessible-action-expand => { root.show(); }
+
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == Key.UpArrow) { root.to(root.current-index - 1); return accept; }
+            if (e.text == Key.DownArrow) { root.to(root.current-index + 1); return accept; }
+            if (e.text == Key.Return || e.text == Key.Space) { root.show(); return accept; }
+            return reject;
+        }
+    }
+    ta := TouchArea { enabled: root.enabled; clicked => { fs.focus(); root.show(); } }
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 11px;
+        spacing: 8px;
+        Text { horizontal-stretch: 1; min-width: 0px; text: root.now; color: root.enabled ? Look.text : Look.text-faint; overflow: elide; vertical-alignment: center; accessible-role: none; }
+        Icon { text: "\u{E70D}"; font-size: 11px; color: Look.text-dim; accessible-role: none; }
+    }
+    Rectangle { visible: fs.has-focus && root.enabled; border-radius: root.border-radius; border-width: 2px; border-color: Look.accent; }
+
+    list := PopupWindow {
+        x: 0px;
+        y: -4px;
+        width: clamp(sizer.preferred-width + 48px, root.width, max(root.width, 460px));
+        height: min(rows.preferred-height, 300px) + 2px;
+        close-policy: close-on-click-outside;
+        forward-focus: keys;
+        // (how wide the entries are in one line)
+        sizer := VerticalLayout {
+            visible: false;
+            height: 0px;
+            for m in root.model: Text { height: 0px; text: m; }
+        }
+        keys := FocusScope {
+            changed has-focus => { root.open = self.has-focus; }
+            key-pressed(e) => {
+                if (e.text == Key.UpArrow) { root.marked = max(root.marked - 1, 0); return accept; }
+                if (e.text == Key.DownArrow) { root.marked = min(root.marked + 1, root.count - 1); return accept; }
+                if (e.text == Key.Return || e.text == Key.Space) { root.to(root.marked); list.close(); return accept; }
+                if (e.text == Key.Escape || e.text == Key.Tab) { list.close(); return accept; }
+                return reject;
+            }
+            Rectangle {
+                border-radius: 7px;
+                border-width: 1px;
+                border-color: Look.card-border;
+                background: Look.card;
+                clip: true;
+                ScrollView {
+                    x: 1px;
+                    y: 1px;
+                    width: parent.width - 2px;
+                    height: parent.height - 2px;
+                    content-width: self.width;
+                    // (the marked one stays in sight)
+                    content-y: -clamp((root.marked - 3) * 36px, 0px, max(0px, rows.preferred-height - self.height));
+                    rows := VerticalLayout {
+                        padding: 4px;
+                        alignment: start;
+                        for m[i] in root.model: Rectangle {
+                            border-radius: 4px;
+                            background: i == root.marked || row.has-hover ? Look.nav-hover : transparent;
+                            Rectangle { x: 0px; width: 3px; height: 16px; border-radius: 1.5px; background: Look.accent; visible: i == root.current-index; }
+                            row := TouchArea { clicked => { root.to(i); list.close(); } }
+                            VerticalLayout {
+                                alignment: center;
+                                min-height: 36px;
+                                padding-left: 12px;
+                                padding-right: 20px;
+                                padding-top: 6px;
+                                padding-bottom: 6px;
+                                Text { width: list.width - 42px; text: m; wrap: word-wrap; color: Look.text; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

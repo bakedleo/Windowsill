@@ -335,6 +335,14 @@ pub fn to_level(d: &Device) -> Option<u8> {
     (max > min).then(|| ((v - min) / (max - min) * 100.0).round().clamp(0.0, 100.0) as u8)
 }
 
+/// The nearest of the few speeds a fan has: 33, 66 or 100 of three, as Home Assistant rounds them.
+pub fn at_step(level: u8, steps: Option<u32>) -> u8 {
+    match steps {
+        Some(n @ 1..100) => (100 * ((level as u32 * n + 50) / 100) / n).min(100) as u8,
+        _ => level,
+    }
+}
+
 pub fn from_level(d: &Device, level: u8) -> Option<f64> {
     let (min, max, step) = (d.min?, d.max?, step_of(d));
     let v = min + (max - min) * level.min(100) as f64 / 100.0;
@@ -374,6 +382,13 @@ mod tests {
         let mut d = h.devices["a"].clone();
         (d.on, d.brightness) = (Some(on), level);
         h.set_device("a".into(), d);
+    }
+
+    #[test]
+    fn a_fan_has_only_its_speeds() {
+        let three = [0, 16, 17, 40, 50, 83, 84, 100].map(|l| at_step(l, Some(3)));
+        assert_eq!(three, [0, 0, 33, 33, 66, 66, 100, 100]);
+        assert_eq!((at_step(41, None), at_step(41, Some(100))), (41, 41));
     }
 
     #[test]

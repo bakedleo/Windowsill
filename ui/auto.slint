@@ -1,4 +1,5 @@
-import { Button, ComboBox, LineEdit, ScrollView, Switch } from "std-widgets.slint";
+import { Button, LineEdit, ScrollView, Switch } from "std-widgets.slint";
+import { Pick } from "pick.slint";
 import { Look, Hint, PageTitle, SectionTitle, Tool } from "look.slint";
 import { Slide, PictureLevels } from "slide.slint";
 
@@ -11,7 +12,7 @@ export struct AutoField { kind: int, text: string, choices: [string], index: int
 // A trigger, a condition or a step. levels: it has sliders. busy: it is being tried out.
 export struct AutoPart { icon: image, fields: [AutoField], hint: string, wrong: string, levels: bool, nvidia: bool, now: PictureLevels, busy: bool }
 
-component Choice inherits ComboBox {
+component Choice inherits Pick {
     in property <int> now;
     in property <string> label;
     callback chosen(int);

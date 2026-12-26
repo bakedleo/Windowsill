@@ -1,4 +1,5 @@
-import { Button, CheckBox, ComboBox, LineEdit, Switch, ScrollView, Palette } from "std-widgets.slint";
+import { Button, CheckBox, LineEdit, Switch, ScrollView, Palette } from "std-widgets.slint";
+import { Pick } from "pick.slint";
 import { Look, Icon, Hint, PageTitle, SectionTitle, ShortcutBox } from "look.slint";
 import { PopupPage, DesignRow, DesignTile, IconTile } from "popup.slint";
 import { StepRow } from "button.slint";
@@ -21,7 +22,7 @@ component PresetChoice inherits HorizontalLayout {
     in property <[string]> names;
     callback chosen(int);
     changed now => { box.current-index = root.now; }
-    box := ComboBox {
+    box := Pick {
         width: 220px;
         model: root.names;
         current-index: root.now;
@@ -764,21 +765,21 @@ export component SettingsWindow inherits Window {
                         title: "Show Them On";
                         description: "While it is off or unplugged, they are on the primary monitor";
                         control-width: 280px; fill: true;
-                        ComboBox { model: root.note-monitors; current-index <=> root.note-monitor; accessible-label: "Show Them On"; selected => { root.save-notes(); } }
+                        Pick { model: root.note-monitors; current-index <=> root.note-monitor; accessible-label: "Show Them On"; selected => { root.save-notes(); } }
                     }
                     SettingCard {
                         icon: "\u{E8A9}";
                         title: "Start in This Corner";
                         description: "From a bottom corner they stack upward, from a top corner downward";
                         control-width: 200px; fill: true;
-                        ComboBox { model: ["Top Left", "Top Right", "Bottom Left", "Bottom Right"]; current-index <=> root.note-corner; accessible-label: "Start in This Corner"; selected => { root.save-notes(); } }
+                        Pick { model: ["Top Left", "Top Right", "Bottom Left", "Bottom Right"]; current-index <=> root.note-corner; accessible-label: "Start in This Corner"; selected => { root.save-notes(); } }
                     }
                     SettingCard {
                         icon: "\u{E740}";
                         title: "Width";
                         description: "As wide as a popup with this many columns";
                         control-width: 200px; fill: true;
-                        ComboBox { model: ["3 Popup Columns", "4 Popup Columns", "5 Popup Columns"]; current-index <=> root.note-width; accessible-label: "Width"; selected => { root.save-notes(); } }
+                        Pick { model: ["3 Popup Columns", "4 Popup Columns", "5 Popup Columns"]; current-index <=> root.note-width; accessible-label: "Width"; selected => { root.save-notes(); } }
                     }
                     HorizontalLayout { alignment: start; padding-top: 4px; Button { text: "Show One"; clicked => { root.try-note(); } } }
                     if root.door-there: VerticalLayout {
@@ -799,21 +800,21 @@ export component SettingsWindow inherits Window {
                             title: "Doorbell";
                             description: "The doorbell itself, or a sensor that turns on when somebody rings";
                             control-width: 280px; fill: true;
-                            ComboBox { model: root.door-bells; current-index <=> root.door-bell; accessible-label: "Doorbell"; selected => { root.set-door(0, self.current-index); } }
+                            Pick { model: root.door-bells; current-index <=> root.door-bell; accessible-label: "Doorbell"; selected => { root.set-door(0, self.current-index); } }
                         }
                         if root.door-on: SettingCard {
                             icon: "\u{E722}";
                             title: "Camera";
                             description: "What it sees is only shown, never recorded here";
                             control-width: 280px; fill: true;
-                            ComboBox { model: root.door-cameras; current-index <=> root.door-camera; accessible-label: "Camera"; selected => { root.set-door(1, self.current-index); } }
+                            Pick { model: root.door-cameras; current-index <=> root.door-camera; accessible-label: "Camera"; selected => { root.set-door(1, self.current-index); } }
                         }
                         if root.door-on: SettingCard {
                             icon: "\u{E793}";
                             title: "Light";
                             description: "Gets a button beside the video";
                             control-width: 280px; fill: true;
-                            ComboBox { model: root.door-lights; current-index <=> root.door-light; accessible-label: "Light"; selected => { root.set-door(2, self.current-index); } }
+                            Pick { model: root.door-lights; current-index <=> root.door-light; accessible-label: "Light"; selected => { root.set-door(2, self.current-index); } }
                         }
                         if root.door-on: HorizontalLayout { alignment: start; padding-top: 4px; Button { text: "Try It"; enabled: root.door-camera > 0; clicked => { root.try-door(); } } }
                     }
@@ -833,13 +834,13 @@ export component SettingsWindow inherits Window {
                                 HorizontalLayout {
                                     spacing: 8px;
                                     if r.counts: NumberField { title: "Target"; whose: r.name; value: r.target; typed(t) => { root.live-target(r.id, t); } }
-                                    if !r.counts: ComboBox { horizontal-stretch: 1; model: ["At Once", "After 1 Minute", "After 5 Minutes", "After 10 Minutes", "After 20 Minutes", "After 1 Hour"]; current-index: r.index; accessible-label: r.name; selected => { root.live-after(r.id, self.current-index); } }
+                                    if !r.counts: Pick { horizontal-stretch: 1; model: ["At Once", "After 1 Minute", "After 5 Minutes", "After 10 Minutes", "After 20 Minutes", "After 1 Hour"]; current-index: r.index; accessible-label: r.name; selected => { root.live-after(r.id, self.current-index); } }
                                     VerticalLayout { alignment: end; Button { text: "Remove"; accessible-label: "Remove " + r.name; clicked => { root.live-drop(r.id); } } }
                                 }
                             }
                             if r.note != "": Text { text: "  " + r.note; color: Look.bad; font-size: 12px; wrap: word-wrap; }
                         }
-                        if root.live-choices.length > 1: HorizontalLayout { alignment: start; ComboBox { width: 300px; model: root.live-choices; current-index <=> root.live-choice; accessible-label: "Add a Device with a Live Card"; selected => { root.live-add(self.current-index); } } }
+                        if root.live-choices.length > 1: HorizontalLayout { alignment: start; Pick { width: 300px; model: root.live-choices; current-index <=> root.live-choice; accessible-label: "Add a Device with a Live Card"; selected => { root.live-add(self.current-index); } } }
                     }
                     if root.limit-rows.length > 0: VerticalLayout {
                         spacing: 6px;
@@ -878,7 +879,7 @@ export component SettingsWindow inherits Window {
                             title: r.name;
                             description: r.kind;
                             control-width: 200px; fill: true;
-                            ComboBox { model: r.choices; current-index: r.index; accessible-label: r.name; selected => { root.set-watch(r.id, self.current-index); } }
+                            Pick { model: r.choices; current-index: r.index; accessible-label: r.name; selected => { root.set-watch(r.id, self.current-index); } }
                         }
                     }
                 }
@@ -900,7 +901,7 @@ export component SettingsWindow inherits Window {
                         title: "Theme";
                         description: root.theme-index == 0 ? "Light or dark, as set in Windows" : "For Settings and the panel";
                         control-width: 200px; fill: true;
-                        ComboBox { model: ["Follow Windows", "Light", "Dark"]; current-index <=> root.theme-index; selected => { root.save-appearance(); } }
+                        Pick { model: ["Follow Windows", "Light", "Dark"]; current-index <=> root.theme-index; selected => { root.save-appearance(); } }
                     }
                     SettingCard {
                         icon: "\u{E790}";
@@ -914,7 +915,7 @@ export component SettingsWindow inherits Window {
                         title: "Color Scheme";
                         description: root.scheme-index == 0 ? "Neutral greys with your Windows accent color" : "The colors of the " + root.scheme-names[root.scheme-index] + " icon";
                         control-width: 200px; fill: true;
-                        ComboBox { model: root.scheme-names; current-index <=> root.scheme-index; selected => { root.save-appearance(); } }
+                        Pick { model: root.scheme-names; current-index <=> root.scheme-index; selected => { root.save-appearance(); } }
                     }
                     Rectangle { height: 10px; }
                     SectionTitle { text: "Icon"; }
@@ -1035,7 +1036,7 @@ export component SettingsWindow inherits Window {
                         title: "Wait Before It Happens";
                         description: "Before a shutdown, restart, sleep, hibernation or sign-out that Home Assistant asks for, so that you can cancel. A shutdown with a warning has its own time";
                         control-width: 180px;
-                        ComboBox { model: ["Not at All", "15 Seconds", "30 Seconds", "1 Minute", "2 Minutes", "5 Minutes"]; current-index <=> root.pc-delay; accessible-label: "Wait Before It Happens"; selected => { root.save-pc-delay(); } }
+                        Pick { model: ["Not at All", "15 Seconds", "30 Seconds", "1 Minute", "2 Minutes", "5 Minutes"]; current-index <=> root.pc-delay; accessible-label: "Wait Before It Happens"; selected => { root.save-pc-delay(); } }
                     }
                     Rectangle { height: 10px; }
                     SectionTitle { text: "Copy My Setup"; }
@@ -1168,14 +1169,14 @@ export component SettingsWindow inherits Window {
                         title: "Install Updates";
                         description: "Checked at start and every 6 hours";
                         control-width: 220px; fill: true;
-                        ComboBox { model: ["Automatically", "Ask Me First", "Never Check"]; current-index <=> root.update-mode; selected => { root.save-updates(); } }
+                        Pick { model: ["Automatically", "Ask Me First", "Never Check"]; current-index <=> root.update-mode; selected => { root.save-updates(); } }
                     }
                     SettingCard {
                         icon: "\u{E9D9}";
                         title: "Channel";
                         description: "Pre-releases get new features first";
                         control-width: 220px; fill: true;
-                        ComboBox { model: ["Stable Releases", "Pre-Releases Too"]; current-index <=> root.update-channel; selected => { root.save-updates(); } }
+                        Pick { model: ["Stable Releases", "Pre-Releases Too"]; current-index <=> root.update-channel; selected => { root.save-updates(); } }
                     }
                     Hint { text: "Updates come from git.szehner.com. Every download is checked against its SHA-256 and the Windowsill release signature before it is installed."; }
                 }

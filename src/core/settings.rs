@@ -146,6 +146,7 @@ pub struct Connection {
 #[serde(rename_all = "camelCase", default)]
 pub struct Updates {
     /// 0 install by itself, 1 ask, 2 never look
+    #[serde(rename = "install")]
     pub mode: i32,
     pub pre_releases: bool,
     /// Versions that did not start here.
@@ -154,7 +155,7 @@ pub struct Updates {
 
 impl Default for Updates {
     fn default() -> Self {
-        Updates { mode: 1, pre_releases: crate::VERSION.starts_with("0."), bad: vec![] }
+        Updates { mode: 0, pre_releases: crate::VERSION.starts_with("0."), bad: vec![] }
     }
 }
 
@@ -173,6 +174,11 @@ impl Settings {
                 return Settings::default();
             }
         };
+        // (up to 0.18 asking was the usual, and the file does not say who chose it: they install by themselves once)
+        let old = serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')).ok();
+        if old.is_some_and(|v| v["updates"]["mode"] == 2) {
+            s.updates.mode = 2;
+        }
         s.popup.tidy();
         if serde_json::to_string_pretty(&s).is_ok_and(|now| now != text) {
             if let Err(e) = s.save(file) {
@@ -232,6 +238,11 @@ mod tests {
         s.new_button();
         s.save(&file).unwrap();
         assert_eq!(Settings::load(&file), s);
+        // (asking for updates: once it changes to installing them, and then it stays as it is set)
+        for (old, new) in [(r#"{"updates":{"mode":1}}"#, 0), (r#"{"updates":{"mode":2}}"#, 2), (r#"{"updates":{"install":1}}"#, 1)] {
+            std::fs::write(&file, old).unwrap();
+            assert_eq!((Settings::load(&file).updates.mode, Settings::load(&file).updates.mode), (new, new));
+        }
         // (what is not known goes from the file)
         std::fs::write(&file, r#"{"shortcut":"Ctrl+Alt+J","appearance":{"theme":"sepia","colors":"red"},"future":1}"#).unwrap();
         assert_eq!(Settings::load(&file).shortcut, "Ctrl+Alt+J");
