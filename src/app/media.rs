@@ -8,7 +8,7 @@ fn session() -> windows::core::Result<GlobalSystemMediaTransportControlsSession>
     GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.get()?.GetCurrentSession()
 }
 
-/// Asked only while the user shares this.
+/// Asked only while the user shares this, or looks at its tile.
 pub fn look() -> Media {
     let read = || -> windows::core::Result<Media> {
         let s = session()?;

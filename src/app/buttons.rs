@@ -136,6 +136,10 @@ impl App {
             Some(match word {
                 "unlocking" => (word, format!("It unlocks {name}.")),
                 "sleep" => (word, "It puts this PC to sleep.".into()),
+                "hibernating" => (word, "It hibernates this PC.".into()),
+                "restarting" => (word, "It restarts this PC.".into()),
+                "shutting down" => (word, "It shuts this PC down.".into()),
+                "signing out" => (word, "It signs you out of Windows.".into()),
                 _ => (word, format!("It opens {name}.")),
             })
         })
@@ -263,7 +267,9 @@ impl App {
     fn devices_for_steps(&self, b: &Button) -> Vec<(String, String, Vec<Choice>)> {
         let mut out = vec![];
         let mut rooms = self.by_room();
-        rooms.rotate_left(1);
+        // (this PC comes last here)
+        let own = rooms.iter().take_while(|r| r.0 == "This PC" || r.1.iter().any(|(id, _)| is_own(id))).count();
+        rooms.rotate_left(own);
         for (room, devices) in rooms {
             for (id, d) in devices {
                 let c = choices(&d);

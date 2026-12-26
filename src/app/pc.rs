@@ -44,10 +44,10 @@ const MEASURE: Duration = Duration::from_secs(30);
 /// How often the lists of monitors and sound devices are read.
 const LISTS: Duration = Duration::from_secs(5);
 
-/// `programs`: something here needs to know them.
-pub fn shares(s: &Shared, programs: bool) {
+/// `programs`, `media`: something here needs to know them.
+pub fn shares(s: &Shared, programs: bool, media: bool) {
     PROGRAMS.store(s.see_program || programs, SeqCst);
-    MEDIA.store(s.see_media, SeqCst);
+    MEDIA.store(s.see_media || media, SeqCst);
 }
 
 /// Reads the lists again, and tells what is known also if it is the same.

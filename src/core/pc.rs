@@ -2,8 +2,8 @@
 //! lets it (Settings > This PC). The program in front and what plays are told only once that is turned on.
 //! Never told, whatever the settings: window titles, and whether microphone or camera are in use.
 
-use crate::core::picture::{matching, names, Levels, Preset, Way};
-use crate::core::protocol::{Action, Device};
+use crate::core::picture::{matching, named, names, Levels, Preset, Way, GAMMA, STANDARD};
+use crate::core::protocol::{Action, Device, Mode};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -347,46 +347,236 @@ impl Plan {
     }
 }
 
-/// What of this PC can be on the popup. They work without Home Assistant.
-pub const OWN: [&str; 4] = ["pc:volume", "pc:monitors", "pc:lock", "pc:sleep"];
+/// What of this PC can be on the popup. They work without Home Assistant, and whatever is shared with it.
+const OWN: [&str; 14] = [
+    "pc:volume",
+    "pc:output",
+    "pc:output_calls",
+    "pc:input",
+    "pc:input_calls",
+    "pc:media",
+    "pc:monitors",
+    "pc:lock",
+    "pc:sleep",
+    "pc:hibernate",
+    "pc:restart",
+    "pc:shut_down",
+    "pc:sign_out",
+    "pc:cancel",
+];
+/// The same for each monitor: "pc:nvidia:gamma:" and its id.
+const LEVELS: [(&str, &str, &str); 4] =
+    [("brightness", "Brightness", "brightness-6"), ("contrast", "Contrast", "contrast-circle"), ("gamma", "Gamma", "gamma"), ("vibrance", "Vibrance", "palette")];
 
 pub fn is_own(device: &str) -> bool {
     device.starts_with("pc:")
 }
 
+/// All there is on this PC, as groups with a name: the PC itself, and then its monitors.
+pub fn own_devices(facts: Option<&Facts>) -> Vec<(String, Vec<(String, Device)>)> {
+    let all = |ids: Vec<String>| ids.into_iter().filter_map(|id| own_device(&id, facts).map(|d| (id, d))).collect();
+    let mut out = vec![("This PC".to_string(), all(OWN.iter().map(|id| id.to_string()).collect()))];
+    for s in facts.map_or(&[][..], |f| &f.screens) {
+        let mut ids = vec![];
+        for way in ["nvidia", "windows"] {
+            ids.push(format!("pc:{way}:preset:{}", s.id));
+            ids.extend(LEVELS.iter().map(|l| format!("pc:{way}:{}:{}", l.0, s.id)));
+        }
+        ids.push(format!("pc:picture:normal:{}", s.id));
+        out.push((s.name.clone(), all(ids)));
+    }
+    out
+}
+
+/// "pc:nvidia:gamma:id" in its parts.
+fn of_monitor(id: &str) -> Option<(Option<Way>, &str, &str)> {
+    let mut parts = id.strip_prefix("pc:")?.splitn(3, ':');
+    let (way, what, screen) = (parts.next()?, parts.next()?, parts.next()?);
+    Some((Way::read(way), what, screen))
+}
+
 /// One of them, as if it were a device of Home Assistant.
 pub fn own_device(id: &str, facts: Option<&Facts>) -> Option<Device> {
-    let button = |name: &str, icon: &str| Device { kind: "button".into(), name: name.into(), icon: Some(icon.into()), available: true, ..Default::default() };
+    if let Some((way, what, screen)) = of_monitor(id) {
+        // (not looked up yet: it is only away for a moment)
+        let Some(f) = facts else { return Some(Device { kind: "pc".into(), ..Default::default() }) };
+        return picture_device(f, f.screens.iter().find(|s| s.id == screen)?, way, what);
+    }
+    let base = |kind: &str, name: &str, icon: &str| Device { kind: kind.into(), name: name.into(), icon: Some(icon.into()), available: true, ..Default::default() };
+    let button = |name: &str, icon: &str| base("button", name, icon);
+    // (what asks first, see risk.rs)
+    let power = |name: &str, icon: &str, class: &str| Device { class: Some(class.into()), ..button(name, icon) };
+    let sound = |name: &str, icon: &str, of: fn(&Sound) -> (&Vec<String>, &Option<String>)| {
+        let (all, now) = facts.and_then(|f| f.sound.as_ref()).map(of).map(|(all, now)| (all.clone(), now.clone())).unwrap_or_default();
+        Device { available: !all.is_empty(), modes: all.into_iter().map(|n| Mode { id: n.clone(), name: n }).collect(), mode: now, ..base("select", name, icon) }
+    };
     Some(match id {
         "pc:volume" => {
             let (volume, muted) = facts.map_or((None, None), |f| (f.volume, f.muted));
             Device {
-                kind: "volume".into(),
-                name: "Volume".into(),
-                icon: Some(if muted == Some(true) || volume == Some(0) { "volume-off" } else { "volume-high" }.into()),
                 available: volume.is_some(),
                 can: vec!["level".into(), "mute".into()],
                 level: volume,
                 muted,
-                ..Default::default()
+                ..base("volume", "Volume", if muted == Some(true) || volume == Some(0) { "volume-off" } else { "volume-high" })
+            }
+        }
+        "pc:output" => sound("Sound Output", "speaker", |s| (&s.outputs, &s.output)),
+        "pc:output_calls" => sound("Sound Output for Calls", "headset", |s| (&s.outputs, &s.output_calls)),
+        "pc:input" => sound("Microphone", "microphone", |s| (&s.inputs, &s.input)),
+        "pc:input_calls" => sound("Microphone for Calls", "phone", |s| (&s.inputs, &s.input_calls)),
+        "pc:media" => {
+            let m = facts.and_then(|f| f.media.as_ref()).filter(|m| !m.title.is_empty());
+            let some = |t: &str| (!t.is_empty()).then(|| t.to_string());
+            let (state, text) = match m {
+                Some(m) if m.playing => ("playing", "Playing"),
+                Some(_) => ("paused", "Paused"),
+                None => ("off", "Nothing playing"),
+            };
+            Device {
+                state: Some(state.into()),
+                text: Some(text.into()),
+                on: Some(state == "playing"),
+                can: ["play", "pause", "next", "previous"].map(String::from).to_vec(),
+                title: m.map(|m| if m.artist.is_empty() { m.title.clone() } else { format!("{} - {}", m.title, m.artist) }),
+                song: m.and_then(|m| some(&m.title)),
+                by: m.and_then(|m| some(&m.artist)),
+                ..base("media_player", "Media", "music")
             }
         }
         "pc:monitors" => button("Monitors Off", "monitor-off"),
         "pc:lock" => button("Lock", "monitor-lock"),
-        "pc:sleep" => Device { class: Some("sleep".into()), ..button("Sleep", "power-sleep") },
+        "pc:sleep" => power("Sleep", "power-sleep", "sleep"),
+        "pc:hibernate" => power("Hibernate", "snowflake", "hibernating"),
+        "pc:restart" => power("Restart", "restart", "restarting"),
+        "pc:shut_down" => power("Shut Down", "power", "shutting down"),
+        "pc:sign_out" => power("Sign Out", "logout", "signing out"),
+        "pc:cancel" => button("Cancel Shutdown", "close-circle-outline"),
         _ => return None,
     })
 }
 
-pub fn own_action(id: &str, action: &Action) -> Option<PcAction> {
-    Some(match (id, action) {
-        ("pc:volume", Action::Level(l)) => PcAction::Volume((*l).min(100)),
-        ("pc:volume", Action::Mute(on)) => PcAction::Muted(*on),
-        ("pc:monitors", Action::Press("run")) => PcAction::Monitors(false),
-        ("pc:lock", Action::Press("run")) => PcAction::Lock,
-        ("pc:sleep", Action::Press("run")) => PcAction::Sleep,
+/// The picture of one monitor.
+fn picture_device(f: &Facts, s: &Screen, way: Option<Way>, what: &str) -> Option<Device> {
+    let base = |kind: &str, name: &str, icon: &str| Device { kind: kind.into(), name: format!("{} {name}", s.name), icon: Some(icon.into()), available: true, ..Default::default() };
+    let Some(way) = way else {
+        return (what == "normal").then(|| base("button", "Reset Picture", "restore"));
+    };
+    let now = if way == Way::Nvidia { s.nvidia } else { s.windows }?;
+    if what == "preset" {
+        let modes: Vec<Mode> = ids(&f.presets, way).map(|(id, name)| Mode { id: id.to_string(), name: name.to_string() }).collect();
+        let mode = s.preset(&f.presets, way).and_then(|n| modes.iter().find(|m| m.name == n)).map(|m| m.id.clone());
+        return Some(Device { mode, modes, ..base("select", &format!("{} Preset", way.name()), "monitor-shimmer") });
+    }
+    let (key, name, icon) = *LEVELS.iter().find(|l| l.0 == what)?;
+    let percent = |v: u8| (v as f64, 0.0, 100.0, 1.0, Some("%".to_string()));
+    let (target, min, max, step, unit) = match key {
+        "brightness" => percent(now.brightness),
+        "contrast" => percent(now.contrast),
+        "vibrance" if way == Way::Nvidia => percent(now.vibrance),
+        "gamma" => ((now.gamma as f64 * 100.0).round() / 100.0, GAMMA.0 as f64, GAMMA.1 as f64, 0.05, None),
         _ => return None,
-    })
+    };
+    // (30 hundredths are not quite 0.3 in the small format)
+    let two = |v: f64| Some((v * 100.0).round() / 100.0);
+    Some(Device { target: two(target), min: two(min), max: two(max), step: Some(step), unit, ..base("number", &format!("{} {name}", way.name()), icon) })
+}
+
+/// The presets with their numbers; 0: Standard.
+fn ids(all: &[Preset], way: Way) -> impl Iterator<Item = (u32, &str)> {
+    std::iter::once((0, STANDARD)).chain(all.iter().filter(move |p| p.way == way).map(|p| (p.id, p.name.as_str())))
+}
+
+/// What a tile of this PC does.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Own {
+    Act(PcAction),
+    Wish(Wish),
+}
+
+pub fn own_action(id: &str, action: &Action, facts: Option<&Facts>) -> Option<Own> {
+    if let Some((way, what, screen)) = of_monitor(id) {
+        let screen = Some(screen.to_string());
+        return Some(Own::Wish(match (way, what, action) {
+            (None, "normal", Action::Press("run")) => Wish::PictureNormal(screen, None),
+            (Some(way), "preset", Action::Mode(m)) => {
+                let all = &facts?.presets;
+                let name = ids(all, way).find(|p| p.0.to_string() == *m)?.1.to_string();
+                let levels = named(all, way, &name).ok();
+                Wish::Preset(screen, way, name, levels)
+            }
+            (Some(way), what, Action::Target(v)) if LEVELS.iter().any(|l| l.0 == what) => Wish::Picture(screen, way, json!({ what: v })),
+            _ => return None,
+        }));
+    }
+    let sound = |which| match action {
+        Action::Mode(name) => Some(Own::Wish(Wish::Sound(which, name.clone()))),
+        _ => None,
+    };
+    let key = match (id, action) {
+        ("pc:output", _) => return sound(SoundUse::Output),
+        ("pc:output_calls", _) => return sound(SoundUse::OutputCalls),
+        ("pc:input", _) => return sound(SoundUse::Input),
+        ("pc:input_calls", _) => return sound(SoundUse::InputCalls),
+        ("pc:media", Action::Press("play" | "pause")) => MediaKey::PlayPause,
+        ("pc:media", Action::Press("next")) => MediaKey::Next,
+        ("pc:media", Action::Press("previous")) => MediaKey::Previous,
+        ("pc:cancel", Action::Press("run")) => return Some(Own::Wish(Wish::Cancel)),
+        _ => {
+            return Some(Own::Act(match (id, action) {
+                ("pc:volume", Action::Level(l)) => PcAction::Volume((*l).min(100)),
+                ("pc:volume", Action::Mute(on)) => PcAction::Muted(*on),
+                ("pc:monitors", Action::Press("run")) => PcAction::Monitors(false),
+                ("pc:lock", Action::Press("run")) => PcAction::Lock,
+                ("pc:sleep", Action::Press("run")) => PcAction::Sleep,
+                ("pc:hibernate", Action::Press("run")) => PcAction::Hibernate,
+                ("pc:restart", Action::Press("run")) => PcAction::Restart,
+                ("pc:shut_down", Action::Press("run")) => PcAction::ShutDown,
+                ("pc:sign_out", Action::Press("run")) => PcAction::SignOut,
+                _ => return None,
+            }))
+        }
+    };
+    Some(Own::Wish(Wish::Media(key)))
+}
+
+impl Facts {
+    /// As it will be once this is done, so that a slider stays where it was put.
+    pub fn expect(&mut self, what: &Own) {
+        match what {
+            Own::Act(PcAction::Volume(v)) => self.volume = Some(*v),
+            Own::Act(PcAction::Muted(on)) => self.muted = Some(*on),
+            Own::Wish(Wish::Sound(which, name)) => {
+                if let Some(s) = &mut self.sound {
+                    *match which {
+                        SoundUse::Output => &mut s.output,
+                        SoundUse::OutputCalls => &mut s.output_calls,
+                        SoundUse::Input => &mut s.input,
+                        SoundUse::InputCalls => &mut s.input_calls,
+                    } = Some(name.clone());
+                }
+            }
+            Own::Wish(Wish::Media(MediaKey::PlayPause)) => {
+                if let Some(m) = &mut self.media {
+                    m.playing = !m.playing;
+                }
+            }
+            Own::Wish(Wish::Picture(Some(id), way, data)) => {
+                if let Some(s) = self.screens.iter_mut().find(|s| s.id == *id) {
+                    let l = if *way == Way::Nvidia { &mut s.nvidia } else { &mut s.windows };
+                    *l = l.and_then(|l| l.changed(data)).or(*l);
+                }
+            }
+            Own::Wish(Wish::Preset(Some(id), way, name, Some(levels))) => {
+                if let Some(s) = self.screens.iter_mut().find(|s| s.id == *id) {
+                    let nvidia = *way == Way::Nvidia;
+                    *(if nvidia { &mut s.nvidia } else { &mut s.windows }) = Some(*levels);
+                    s.chosen[!nvidia as usize] = Some(name.clone());
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 impl Shared {
@@ -490,15 +680,33 @@ mod tests {
 
     #[test]
     fn this_pc_has_tiles_of_its_own() {
-        for id in OWN {
-            let d = own_device(id, None).unwrap();
+        let screen = |id: &str, nvidia| Screen { id: id.into(), name: id.to_uppercase(), nvidia, windows: Some(Levels::default()), ..Default::default() };
+        let sound = Sound { outputs: vec!["Speakers".into(), "Headset".into()], output: Some("Speakers".into()), ..Default::default() };
+        let presets = vec![Preset { id: 7, name: "Dark Game".into(), way: Way::Nvidia, levels: Levels { gamma: 1.3, ..Default::default() } }];
+        let mut f = Facts { volume: Some(40), muted: Some(false), screens: vec![screen("a:1", Some(Levels::default())), screen("b", None)], sound: Some(sound), presets, ..Default::default() };
+        let all = own_devices(Some(&f));
+        assert_eq!(all.iter().map(|g| (g.0.as_str(), g.1.len())).collect::<Vec<_>>(), [("This PC", 14), ("A:1", 10), ("B", 5)]);
+        for (id, d) in all.iter().flat_map(|g| &g.1) {
             assert_eq!(crate::core::glyph::known(d.icon.as_deref(), "x"), d.icon.as_deref().unwrap());
             assert!(is_own(id));
         }
-        let f = Facts { volume: Some(40), muted: Some(false), ..Default::default() };
+        let mut does = |id: &str, a: Action| {
+            let o = own_action(id, &a, Some(&f)).unwrap();
+            f.expect(&o);
+            (o, own_device(id, Some(&f)).unwrap())
+        };
+        let (o, d) = does("pc:nvidia:gamma:a:1", Action::Target(1.5));
+        assert_eq!((o, d.target), (Own::Wish(Wish::Picture(Some("a:1".into()), Way::Nvidia, json!({"gamma": 1.5}))), Some(1.5)));
+        let (_, d) = does("pc:nvidia:preset:a:1", Action::Mode("7".into()));
+        assert_eq!((d.mode.as_deref(), d.modes.len()), (Some("7"), 2));
+        assert_eq!(does("pc:output", Action::Mode("Headset".into())).1.mode.as_deref(), Some("Headset"));
+        assert_eq!(does("pc:media", Action::Press("play")).0, Own::Wish(Wish::Media(MediaKey::PlayPause)));
+        // a monitor that is gone, and one that was not looked for yet
+        assert_eq!(own_device("pc:windows:gamma:c", Some(&f)), None);
+        assert!(own_device("pc:windows:gamma:c", None).is_some_and(|d| !d.available));
         assert_eq!(crate::core::tiles::level(&own_device("pc:volume", Some(&f)).unwrap()), Some((40, 0)));
-        assert_eq!(own_action("pc:sleep", &Action::Press("run")), Some(PcAction::Sleep));
-        assert_eq!(own_action("light.x", &Action::Press("run")), None);
+        assert_eq!(own_action("pc:sleep", &Action::Press("run"), None), Some(Own::Act(PcAction::Sleep)));
+        assert_eq!(own_action("light.x", &Action::Press("run"), None), None);
     }
 
     fn told(s: &Shared, f: &Facts) -> Value {

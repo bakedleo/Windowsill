@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use windowsill::core::button::{is_button, titled};
 use windowsill::core::home::short_name;
-use windowsill::core::pc::{self, OWN};
+use windowsill::core::pc;
 use windowsill::core::protocol::Device;
 use windowsill::core::shortcut::{self, Shortcut};
 use windowsill::core::tiles::{self, first_size, grid_step, Layout, Page, Size, Tile, COLUMNS, ROWS};
@@ -233,6 +233,17 @@ impl App {
         Some(Tile { device: id.into(), size: first_size(&d), name: d.name, icon, ..Default::default() })
     }
 
+    /// For trying things out: a tile in the size with this number.
+    pub fn pretend_tile(&mut self, page: usize, id: &str, size: usize) {
+        let Some((mut t, d)) = self.tile_for(id).zip(self.device(id)) else { return log::warn!("script: no {id}") };
+        t.size = tiles::sizes(&d, self.settings.popup.columns).get(size).copied().unwrap_or(t.size);
+        while self.settings.popup.pages.len() <= page {
+            self.settings.popup.pages.push(Page::default());
+        }
+        self.settings.popup.settle(t, page, None);
+        self.refresh();
+    }
+
     pub fn on_design(&mut self, w: &SettingsWindow, what: Do) {
         let page = self.design.page;
         let chosen = self.design.chosen.clone();
@@ -425,10 +436,10 @@ impl App {
         i
     }
 
-    /// Devices by room, this PC first.
+    /// Devices by room, this PC and its monitors first.
     pub(super) fn by_room(&self) -> Vec<(String, Vec<(String, Device)>)> {
         let mut seen = std::collections::HashSet::new();
-        let mut out = vec![("This PC".to_string(), OWN.iter().filter_map(|id| Some((id.to_string(), self.device(id)?))).collect())];
+        let mut out = pc::own_devices(self.facts.as_deref());
         for r in &self.home.rooms {
             out.push((r.name.clone(), r.devices.iter().filter(|id| seen.insert(id.to_string())).filter_map(|id| Some((id.clone(), self.home.device(id)?))).collect()));
         }
@@ -448,20 +459,18 @@ impl App {
         let mut all = self.by_room();
         all.insert(0, self.own_buttons());
         for (room, devices) in all {
-            let own = room == "This PC";
             let mut list: Vec<DesignRow> = vec![];
             for (id, d) in devices.iter().filter(|(_, d)| matches(&filter, &format!("{room} {} {}", d.name, kind_name(d)))) {
                 let place = popup.page_of(id).map(|p| match popup.pages[p].name.as_str() {
                     "" => format!("Page {}", p + 1),
                     name => name.to_string(),
                 });
-                let icon = if own { d.icon.clone().unwrap_or_default() } else { cards::device_icon(d).to_string() };
                 list.push(DesignRow {
                     header: false,
                     id: s(id),
                     name: s(short_name(&d.name, &room)),
                     kind: s(kind_name(d)),
-                    icon: self.icon_image(&icon),
+                    icon: self.icon_image(cards::device_icon(d)),
                     place: s(&place.unwrap_or_default()),
                 });
             }

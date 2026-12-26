@@ -19,7 +19,7 @@ use crate::app::ui::{PAGE_CONNECTION, PAGE_POPUP, PAGE_THIS_PC, PAGE_UPDATES};
 use crate::app::ui_queue::{push, Chosen, Cmd};
 use crate::app::updater::{self, UpdateMsg};
 use crate::app::voice::Voice;
-use crate::app::{camwin, notes, pc, sys, theme};
+use crate::app::{camwin, notes, pc, picture, sys, theme};
 use crate::SettingsWindow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -32,7 +32,7 @@ use windowsill::core::home::{from_level, group_volumes, short_name, song_at, ste
 use windowsill::core::limit::Side;
 use windowsill::core::notice::{self, History, Notice, Used};
 use windowsill::core::picture::named;
-use windowsill::core::pc::{self as pc_core, Facts, PcAction, Plan, Wish};
+use windowsill::core::pc::{self as pc_core, Facts, Own, PcAction, Plan, Wish};
 use windowsill::core::protocol::{self, Action, Device, FromHome, Room};
 use windowsill::core::settings::Settings;
 use windowsill::core::shortcut::Shortcut;
@@ -1004,10 +1004,9 @@ impl App {
 
     /// Brings icon, panel and Settings up to date.
     pub fn refresh(&mut self) {
-        // (this PC is looked at for Home Assistant, and for its volume on the popup)
-        let volume = "pc:volume";
-        let own = self.settings.popup.tile(volume).is_some() && (panel::is_open() || self.settings_open());
-        pc::shares(&self.settings.pc, self.needs_programs());
+        // (this PC is looked at for Home Assistant, and for its tiles on the popup)
+        let own = self.settings.popup.tiles().any(|t| pc_core::is_own(&t.device)) && (panel::is_open() || self.settings_open());
+        pc::shares(&self.settings.pc, self.needs_programs(), own && self.settings.popup.tile("pc:media").is_some());
         pc::watch(self.is_online() || own || self.holds_back() || self.has_autos() || self.settings_open());
         self.set_ears();
         let (light, status) = self.status();
@@ -1093,20 +1092,39 @@ impl App {
         self.seq
     }
 
-    /// Something for this PC itself.
-    fn act_here(&mut self, a: PcAction) {
-        if let Some(f) = &mut self.facts {
-            match a {
-                PcAction::Volume(v) => f.volume = Some(v),
-                PcAction::Muted(on) => f.muted = Some(on),
-                _ => {}
-            }
+    /// How the tiles of this PC are; with Settings open all there could be.
+    fn own_tiles(&self) -> Vec<Option<Device>> {
+        if self.settings_open() {
+            return pc_core::own_devices(self.facts.as_deref()).into_iter().flat_map(|g| g.1).map(|d| Some(d.1)).collect();
         }
+        self.settings.popup.tiles().filter(|t| pc_core::is_own(&t.device)).map(|t| self.device(&t.device)).collect()
+    }
+
+    /// Something for this PC itself.
+    fn act_here(&mut self, what: Own) {
+        self.expect(&what);
+        let a = match what {
+            Own::Act(a) => a,
+            Own::Wish(Wish::Cancel) => return self.end_countdown(false),
+            Own::Wish(Wish::Picture(Some(id), way, data)) => return picture::later(id, way, data),
+            Own::Wish(w) => return pc::wish(w, None),
+        };
         let wait = if a == PcAction::Monitors(false) { DARK_MS } else { 0 };
         if !matches!(a, PcAction::Volume(_) | PcAction::Muted(_)) {
+            self.save();
             panel::dismiss();
         }
         slint::Timer::single_shot(std::time::Duration::from_millis(wait), move || pc::act(a, false, tray::window(), None));
+    }
+
+    /// What Windows knows comes a moment later: until then it is shown as it was asked for.
+    fn expect(&mut self, what: &Own) {
+        if let Some(f) = &mut self.facts {
+            f.expect(what);
+        }
+        if matches!(what, Own::Wish(Wish::Picture(..) | Wish::Preset(..))) {
+            self.pictured_at = sys::mono_ms();
+        }
     }
 
     /// A shortcut, as text.
@@ -1137,7 +1155,7 @@ impl App {
 
     pub(super) fn act(&mut self, device: &str, action: Action) {
         if pc_core::is_own(device) {
-            if let Some(a) = pc_core::own_action(device, &action) {
+            if let Some(a) = pc_core::own_action(device, &action, self.facts.as_deref()) {
                 self.act_here(a);
             }
         } else if is_button(device) {
@@ -1177,7 +1195,7 @@ impl App {
         Some(match d.kind.as_str() {
             "light" => (Action::Brightness(level), true),
             "media_player" | "volume" => (Action::Level(level), true),
-            "number" | "input_number" => (Action::Target(from_level(&d, level)?), false),
+            "number" | "input_number" => (Action::Target(from_level(&d, level)?), pc_core::is_own(device)),
             // (a motor should not start and stop on the way)
             _ => (Action::Level(level), false),
         })
@@ -1214,9 +1232,9 @@ impl App {
         }
         // (the number of a request that is not sent: only shown for now)
         let seq = self.next_seq();
-        match (&action, &mut self.facts) {
-            (Action::Level(l), Some(f)) if pc_core::is_own(&device) => f.volume = Some(*l),
-            _ => self.home.wish(&device, &action, seq, now),
+        match pc_core::own_action(&device, &action, self.facts.as_deref()) {
+            Some(own) => self.expect(&own),
+            None => self.home.wish(&device, &action, seq, now),
         }
         if follow {
             if self.slide.is_none() {
@@ -1229,13 +1247,17 @@ impl App {
 
     /// Plus or minus. Several presses in a row become one request.
     fn step(&mut self, device: String, up: bool) {
-        let Some(d) = self.home.device(&device).filter(|_| self.is_online()) else {
+        let own = pc_core::is_own(&device);
+        let Some(d) = self.device(&device).filter(|_| own || self.is_online()) else {
             return;
         };
         let Some(t) = d.target else {
             return;
         };
         let action = Action::Target(stepped(&d, t, up));
+        if own {
+            return self.act(&device, action);
+        }
         let (seq, now) = (self.next_seq(), sys::mono_ms());
         self.home.wish(&device, &action, seq, now);
         self.steps.insert(device, (action, now + STEP_MS));
@@ -1243,7 +1265,7 @@ impl App {
 
     /// The list of a device's modes, under its button.
     fn choose(&mut self, device: String) {
-        let Some(d) = self.home.device(&device) else {
+        let Some(d) = self.device(&device) else {
             return;
         };
         let items = d.modes.iter().enumerate().map(|(i, m)| MenuItem { id: i as u32 + 1, text: m.name.clone(), checked: d.mode.as_ref() == Some(&m.id) }).collect();
@@ -1392,7 +1414,7 @@ impl App {
             Cmd::PcFacts(f) => {
                 let screens = self.facts.as_ref().map(|f| f.screens.clone());
                 let sound = |f: &Facts| (f.volume, f.muted);
-                let new = self.facts.as_deref().map(sound) != Some(sound(&f));
+                let before = self.own_tiles();
                 // (not while the slider is moved here: it would jump back)
                 if sys::mono_ms() < self.slid_at + 2000 {
                     let (volume, muted) = self.facts.as_deref().map(sound).unwrap_or_default();
@@ -1410,7 +1432,7 @@ impl App {
                 self.tell_pc();
                 self.fill_picture();
                 self.set_ears();
-                if new && (self.settings.popup.tile("pc:volume").is_some()) {
+                if self.own_tiles() != before {
                     self.refresh();
                 }
             }

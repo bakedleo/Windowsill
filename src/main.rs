@@ -297,6 +297,12 @@ fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::A
                 "offline" => state.borrow_mut().pretend_offline(),
                 // the page of a device on the popup
                 "open" => push(Cmd::Panel(app::panel::Act::Open { device: arg.clone() })),
+                // puts a device on a page of its own popup: page|id|size
+                "tile" => {
+                    if let [page, id, size] = arg.split('|').collect::<Vec<_>>()[..] {
+                        state.borrow_mut().pretend_tile(page.parse().unwrap_or(0), id, size.parse().unwrap_or(0));
+                    }
+                }
                 "flip" => push(Cmd::Panel(app::panel::Act::Flip(number as usize))),
                 "camera" => push(Cmd::Panel(app::panel::Act::Camera(arg.clone()))),
                 "icons" => app::tray::picture(&arg),

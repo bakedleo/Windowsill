@@ -217,6 +217,7 @@ impl App {
         self.save();
         self.tell_pc();
         self.fill_picture();
+        self.refresh();
     }
 
     fn fill_presets(&self, w: &SettingsWindow) {
