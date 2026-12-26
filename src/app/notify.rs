@@ -148,7 +148,7 @@ impl App {
                 }
                 None => ("bell-outline".into(), notes::ORANGE),
             },
-            Used::Updates => ("update".into(), notes::BLUE),
+            Used::Updates | Used::ServiceUpdate => ("update".into(), notes::BLUE),
             Used::ThisPc => ("information-outline".into(), notes::BLUE),
             Used::Notices => ("bell-outline".into(), notes::BLUE),
             _ => ("information-outline".into(), notes::ORANGE),
@@ -156,7 +156,13 @@ impl App {
         let key = if launch.starts_with("device:") { launch.to_string() } else { format!("own:{title}") };
         let mut c = Card::new(&key, &icon, color, title, text);
         c.past = past;
-        c.click = Some(Then::Used(used));
+        if used == Used::ServiceUpdate {
+            // (it stays until something is done with it)
+            c.buttons = vec![("Update".into(), Then::Used(used))];
+            (c.click, c.seconds) = (Some(Then::Used(Used::ThisPc)), None);
+        } else {
+            c.click = Some(Then::Used(used));
+        }
         notes::show(c);
     }
 

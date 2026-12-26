@@ -271,7 +271,7 @@ is back.
 - With nobody signed in a shutdown happens at once. While somebody is, it waits as long as you have set, and Windows shows
   its own notice of a shutdown or restart. There is none for sleep.
 - The installer offers it, and Windows asks for an administrator's approval. It asks again only when you turn it off, or
-  for the rare update of the service itself, which *Settings > Updates* then offers.
+  for the rare update of the service itself. A notification and the top of the Settings window then say so.
 - It needs version 0.18 or later of the integration.
 - It runs under Windows' limited account *Local Service*, with the right to shut down and no other. It starts no
   programs, and takes orders only from Home Assistant and from the Windows account that turned it on.
@@ -341,7 +341,7 @@ The integration: [tests/ha](tests/ha) starts a real, empty Home Assistant and dr
 (`pip install -r tests/ha/requirements.txt`, then `pytest` in that folder; Linux). `python demo.py` there
 starts one to try the app with.
 
-`windowsill-service.exe try <folder> <pipe>` runs the background service as an ordinary program that shuts nothing down.
+`WindowsillService.exe try <folder> <pipe>` runs the background service as an ordinary program that shuts nothing down.
 An app with `WINDOWSILL_HOME` and the same pipe in `WINDOWSILL_SERVICE_PIPE` talks to it. Raise `VERSION` in
 [src/core/service.rs](src/core/service.rs) when the service changes, and only then: everybody has to approve the new one.
 

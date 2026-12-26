@@ -16,7 +16,7 @@ path = "src/main.rs"
 
 # (what stays while nobody is signed in: see src/core/service.rs)
 [[bin]]
-name = "windowsill-service"
+name = "WindowsillService"
 path = "src/service/main.rs"
 
 [dependencies]

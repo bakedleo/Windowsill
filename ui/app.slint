@@ -401,6 +401,7 @@ export component SettingsWindow inherits Window {
     in-out property <bool> service-on;
     in property <bool> service-can;
     in property <bool> service-update;
+    in property <string> service-update-text;
     in property <string> service-text;
     in property <string> service-note;
     callback set-service(bool);
@@ -539,7 +540,27 @@ export component SettingsWindow inherits Window {
         }
 
         // ---------------------------------------------------------------- pages
+        VerticalLayout {
+        // on every page, until it is done
+        if root.service-update: Rectangle {
+            background: Look.page;
+            vertical-stretch: 0;
+            VerticalLayout {
+                padding: 28px;
+                padding-top: 20px;
+                padding-bottom: 0px;
+                SettingCard {
+                    icon: "\u{E912}";
+                    title: "Update the Background Service";
+                    description: root.service-update-text;
+                    control-width: 120px;
+                    border-color: Look.accent;
+                    Button { text: "Update"; primary: true; enabled: root.service-can; accessible-label: "Update the Background Service"; clicked => { root.set-service(true); } }
+                }
+            }
+        }
         Rectangle {
+            vertical-stretch: 1;
             background: Look.page;
 
             if root.page == 0: sv0 := ScrollView {
@@ -982,7 +1003,7 @@ export component SettingsWindow inherits Window {
                         control-width: 120px;
                         Switch { checked <=> root.service-on; enabled: root.service-can; accessible-label: "Background Service"; toggled => { root.set-service(self.checked); } }
                     }
-                    if root.service-note != "": Text { text: root.service-note; wrap: word-wrap; color: Look.bad; }
+                    if root.service-note != "" && !root.service-update: Text { text: root.service-note; wrap: word-wrap; color: Look.bad; }
                     Rectangle { height: 10px; }
                     SectionTitle { text: "Home Assistant Can See"; }
                     Hint { text: "This PC is a device in Home Assistant. What you turn off here is not sent, and goes away there."; }
@@ -1140,13 +1161,6 @@ export component SettingsWindow inherits Window {
                             Text { text: "What's New"; color: Look.text; font-weight: 600; }
                             Text { text: root.update-notes; color: Look.text-dim; wrap: word-wrap; }
                         }
-                    }
-                    if root.service-update: SettingCard {
-                        icon: "\u{E912}";
-                        title: "The Background Service has an update too";
-                        description: root.service-note != "" ? root.service-note : "Windows asks for your approval. Until then the one you have goes on working";
-                        control-width: 120px;
-                        Button { text: "Update"; enabled: root.service-can; accessible-label: "Update the Background Service"; clicked => { root.set-service(true); } }
                     }
                     Rectangle { height: 6px; }
                     SettingCard {
@@ -1328,6 +1342,7 @@ export component SettingsWindow inherits Window {
                     Hint { text: "Icons: Material Design Icons by Pictogrammers (Apache License 2.0). \"Okay Nabu\": microWakeWord by Kevin Ahrendt (Apache License 2.0)."; }
                 }
             }
+        }
         }
     }
 }

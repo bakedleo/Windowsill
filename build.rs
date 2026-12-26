@@ -120,13 +120,13 @@ END
                 man = esc(&manifest),
             )
         };
-        for (bin, desc, exe) in [("windowsill", "Windowsill", "Windowsill.exe"), ("windowsill-service", "Windowsill Background Service", "windowsill-service.exe")] {
+        for (bin, desc, exe) in [("windowsill", "Windowsill", "Windowsill.exe"), ("WindowsillService", "Windowsill Background Service", "WindowsillService.exe")] {
             let path = out.join(format!("{bin}.rc"));
             std::fs::write(&path, rc(desc, exe)).unwrap();
             let _ = embed_resource::compile_for(&path, [bin], embed_resource::NONE);
         }
         // (it is started as an administrator from a folder that others can write to: libraries only from Windows)
-        println!("cargo:rustc-link-arg-bin=windowsill-service=/DEPENDENTLOADFLAG:0x800");
+        println!("cargo:rustc-link-arg-bin=WindowsillService=/DEPENDENTLOADFLAG:0x800");
     }
 }
 

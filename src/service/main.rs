@@ -1,4 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// (the file is called as the service is)
+#![allow(non_snake_case)]
 //! The background service of Windowsill. While the app is not running, above all while nobody is signed in, it
 //! tells Home Assistant how the PC is doing and shuts it down when asked. What it is told, and what it may do, is in
 //! src/core/service.rs. It never runs another program.

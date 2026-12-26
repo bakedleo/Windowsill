@@ -48,8 +48,8 @@ New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item target\release\windowsill.exe (Join-Path $stage "Windowsill.exe")
 Set-CodeSignature (Join-Path $stage "Windowsill.exe")
 # The background service. It is installed with administrator rights, and only if this signature is right
-$service = Join-Path $stage "windowsill-service.exe"
-Copy-Item target\release\windowsill-service.exe $service
+$service = Join-Path $stage "WindowsillService.exe"
+Copy-Item target\release\WindowsillService.exe $service
 Set-CodeSignature $service
 & (Join-Path $PSScriptRoot "release-key.ps1") -Sign $service -Version $version
 if (-not (Test-Path "$service.minisig")) { throw "signing the service failed" }
@@ -96,7 +96,7 @@ Write-Host "installer ready: sha256 $shash"
 # As the app will see them: what was signed, and the service as it comes out of the zip
 $out = Join-Path $dist "check"
 Expand-Archive $zip $out
-foreach ($f in @($zip, $setup, (Join-Path $out "windowsill-service.exe"))) {
+foreach ($f in @($zip, $setup, (Join-Path $out "WindowsillService.exe"))) {
     node (Join-Path $PSScriptRoot "minisign.mjs") verify $f $version (Join-Path $repo "assets\release.pub.b64")
     if ($LASTEXITCODE) { throw "the signature of $f is wrong" }
 }

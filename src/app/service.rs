@@ -2,9 +2,10 @@
 //! this PC, and showing how it is doing.
 
 use crate::app::scm::{self, Installed};
+use crate::app::notes;
 use crate::app::state::App;
 use crate::app::sys;
-use crate::app::ui::hwnd_of;
+use crate::app::ui::{hwnd_of, PAGE_THIS_PC};
 use crate::app::ui_queue::{post, Cmd};
 use anyhow::{ensure, Context, Result};
 use slint::ComponentHandle;
@@ -38,6 +39,8 @@ pub struct Background {
     /// Why turning it on or off did not work.
     note: String,
     look_at: u64,
+    /// What an earlier version left beside the app was looked for.
+    tidied: bool,
     ask_at: u64,
 }
 
@@ -55,10 +58,35 @@ fn bundled() -> std::path::PathBuf {
     sys::exe_dir().join(EXE)
 }
 
-/// The user has heard of the service. (The installer writes it too, where it has asked.)
+/// An earlier version may have brought the service in a file of another name, always with its signature beside it.
+/// (Not at once: an update that does not start well is taken back, and then needs them.)
+fn tidy() {
+    let ours = format!("{EXE}.minisig").to_lowercase();
+    for signature in std::fs::read_dir(sys::exe_dir()).into_iter().flatten().flatten().map(|e| e.path()) {
+        let name = signature.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+        if name.starts_with("windowsill") && name.ends_with(".exe.minisig") && name != ours {
+            let exe = signature.with_extension("");
+            // (the signature last: without it the other would not be found again)
+            let gone = match std::fs::remove_file(&exe) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => std::fs::remove_file(&signature),
+            };
+            log::info!("{} of an earlier version: {gone:?}", exe.display());
+        }
+    }
+}
+
+/// The user has heard of the service, and of the version that is in it. (The installer writes it too, where it has
+/// asked, but no version.)
 fn marker() -> std::path::PathBuf {
     sys::data_dir().join("service-told")
 }
+
+fn note_told() -> std::io::Result<()> {
+    std::fs::write(marker(), VERSION.to_string())
+}
+
+const UPDATE: &str = "Update the Background Service";
 
 impl App {
     pub(super) fn service_tick(&mut self, now: u64) {
@@ -78,7 +106,11 @@ impl App {
             if b.installed.is_none() {
                 (b.told, b.answer) = (None, None);
             }
+            if now >= self.started + 60_000 && !std::mem::replace(&mut self.background.tidied, true) {
+                tidy();
+            }
             self.tell_of_it(now);
+            self.tell_of_update(now);
         }
         self.tell_service(now);
     }
@@ -89,10 +121,35 @@ impl App {
             return;
         }
         // (when that cannot be noted, it would come again and again)
-        if std::fs::write(marker(), "").is_err() || self.background.installed.is_some() {
+        if note_told().is_err() || self.background.installed.is_some() {
             return;
         }
-        self.report("New: a background service", "It keeps this PC in Home Assistant while nobody is signed in. You can turn it on under Settings > This PC.", "this-pc");
+        self.report("New: Background Service", "It keeps this PC in Home Assistant while nobody is signed in. You can turn it on under Settings > This PC.", "this-pc");
+    }
+
+    /// The one that is installed is older than the one that came with the app.
+    fn service_is_old(&self) -> bool {
+        let b = &self.background;
+        bundled().exists() && b.installed.as_ref().is_some_and(|i| i.owner == b.me && i.version < VERSION)
+    }
+
+    /// Once for each version of the service. Settings says it until it is done.
+    fn tell_of_update(&mut self, now: u64) {
+        if now < self.started + 10_000 || !self.service_is_old() {
+            return;
+        }
+        let told = std::fs::read_to_string(marker()).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
+        if told < VERSION && note_told().is_ok() {
+            self.report(UPDATE, "This version of Windowsill brings a new one. Windows asks for your approval.", "service-update");
+        }
+    }
+
+    /// From the notification. (With Settings open, Windows' question comes to the front, and what becomes of it is seen.)
+    pub(super) fn update_service(&mut self) {
+        self.open_settings(Some(PAGE_THIS_PC));
+        if self.service_is_old() {
+            self.turn_service(true);
+        }
     }
 
     fn tell_service(&mut self, now: u64) {
@@ -155,7 +212,10 @@ impl App {
                     _ => format!("Turning it {} did not work. {}.", if on { "on" } else { "off" }, explain(code)),
                 };
                 log::info!("the background service was to be turned {}: {code}", if on { "on" } else { "off" });
-                let _ = std::fs::write(marker(), "");
+                let _ = note_told();
+                if code == DONE {
+                    notes::close_key(&format!("own:{UPDATE}"));
+                }
                 self.service_tick(sys::mono_ms());
             }
         }
@@ -209,7 +269,12 @@ impl App {
         w.set_service_can(!b.turning && !other && (b.installed.is_some() || bundled().exists()));
         w.set_service_text(text.as_str().into());
         w.set_service_note(b.note.as_str().into());
-        w.set_service_update(!other && bundled().exists() && b.installed.as_ref().is_some_and(|i| i.version < VERSION));
+        w.set_service_update(self.service_is_old());
+        w.set_service_update_text(match (b.turning, b.note.as_str()) {
+            (true, _) => "Waiting for Windows".into(),
+            (_, "") => "This version of Windowsill brings a new one. Windows asks for your approval. Until then the old one goes on working".into(),
+            (_, note) => note.into(),
+        });
     }
 }
 

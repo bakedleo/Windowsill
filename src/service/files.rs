@@ -67,7 +67,7 @@ struct FileLog(Mutex<std::fs::File>);
 impl log::Log for FileLog {
     fn enabled(&self, m: &log::Metadata) -> bool {
         // (not what the libraries say: it may hold what goes over the line)
-        m.target().starts_with("windowsill")
+        m.target().to_ascii_lowercase().starts_with("windowsill")
     }
     fn log(&self, r: &log::Record) {
         if self.enabled(r.metadata()) {

@@ -82,6 +82,8 @@ pub enum Used {
     Updates,
     /// A click on one about what this PC shares.
     ThisPc,
+    /// The background service is to be updated.
+    ServiceUpdate,
     /// It only had to go away.
     Stop,
     /// Just a click.
@@ -101,6 +103,7 @@ impl Used {
             "device" => Used::Device(rest.into()),
             "updates" => Used::Updates,
             "this-pc" => Used::ThisPc,
+            "service-update" => Used::ServiceUpdate,
             "again" => Used::Again(rest.into()),
             "notices" => Used::Notices,
             "stop" => Used::Stop,

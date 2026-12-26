@@ -62,8 +62,8 @@ Name: "desktopicon"; Description: "Create a Desktop Shortcut"; GroupDescription:
 Name: "service"; Description: "Windowsill Background Service (keeps this PC in Home Assistant while nobody is signed in; Windows asks for your approval)"; GroupDescription: "Options:"
 
 [Files]
-Source: "{#SrcDir}\windowsill-service.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SrcDir}\windowsill-service.exe.minisig"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SrcDir}\WindowsillService.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SrcDir}\WindowsillService.exe.minisig"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcDir}\Windowsill.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
@@ -108,7 +108,7 @@ begin
   SaveStringToFile(ExpandConstant('{localappdata}\Windowsill\service-told'), '', False);
   if not WizardIsTaskSelected('service') then
     exit;
-  if not Exec(ExpandConstant('{app}\windowsill-service.exe'), 'turn-on --window ' + IntToStr(WizardForm.Handle), '', SW_SHOWNORMAL, ewWaitUntilTerminated, Code) then
+  if not Exec(ExpandConstant('{app}\WindowsillService.exe'), 'turn-on --window ' + IntToStr(WizardForm.Handle), '', SW_SHOWNORMAL, ewWaitUntilTerminated, Code) then
     Code := 1;
   // (1223: declined)
   if (Code <> 0) and (Code <> 1223) then
@@ -120,8 +120,8 @@ var
   Code: Integer;
   Exe: String;
 begin
-  Exe := ExpandConstant('{commonpf64}\Windowsill Service\windowsill-service.exe');
-  if not FileExists(Exe) then
+  // (where it says it is: one that was not updated has the name of its version)
+  if not RegQueryStringValue(HKLM64, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\WindowsillService', 'DisplayIcon', Exe) or not FileExists(Exe) then
     exit;
   // (it leaves the one of another account alone)
   if not Exec(Exe, 'turn-off', '', SW_SHOWNORMAL, ewWaitUntilTerminated, Code) then

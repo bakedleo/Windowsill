@@ -390,6 +390,7 @@ impl App {
             Used::Stop => {}
             Used::Updates => self.open_settings(Some(PAGE_UPDATES)),
             Used::ThisPc => self.open_settings(Some(PAGE_THIS_PC)),
+            Used::ServiceUpdate => self.update_service(),
             Used::Nothing => self.open_settings(None),
         }
     }

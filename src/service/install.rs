@@ -202,7 +202,7 @@ fn put(exe: &[u8], owner: &str) -> Result<()> {
     unsafe { stop()? };
     // (made in Program Files, it gets the rights from there: everybody reads, administrators write)
     std::fs::create_dir_all(&folder)?;
-    let new = folder.join("windowsill-service.new");
+    let new = folder.join(EXE).with_extension("new");
     std::fs::write(&new, exe)?;
     once_free(|| std::fs::rename(&new, &place))?;
     unsafe {
@@ -257,7 +257,16 @@ fn put(exe: &[u8], owner: &str) -> Result<()> {
             r => r?,
         }
     }
-    entry(&place, owner, exe.len() as u32 / 1024)
+    entry(&place, owner, exe.len() as u32 / 1024)?;
+    // (an earlier version may have had another name)
+    for old in std::fs::read_dir(&folder)?.flatten().map(|e| e.path()).filter(|p| p.is_file() && *p != place) {
+        if once_free(|| std::fs::remove_file(&old)).is_err() {
+            unsafe {
+                let _ = MoveFileExW(&text(&old), PCWSTR::null(), MOVEFILE_DELAY_UNTIL_REBOOT);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Among the installed apps.
@@ -317,11 +326,12 @@ fn take_away() -> Result<()> {
     let folder = folder()?;
     // This program may be the very one that goes. While it runs Windows only lets it be moved: out of the way, and
     // gone with the next start of the PC.
-    if std::env::current_exe()?.parent() == Some(&folder) {
+    let me = std::env::current_exe()?;
+    if me.parent() == Some(&folder) {
         let mut buf = [0u16; 260];
         let n = unsafe { GetSystemWindowsDirectoryW(Some(&mut buf)) } as usize;
-        let away = PathBuf::from(String::from_utf16_lossy(&buf[..n])).join("Temp").join(format!("windowsill-service-{}.exe", std::process::id()));
-        once_free(|| std::fs::rename(folder.join(EXE), &away))?;
+        let away = PathBuf::from(String::from_utf16_lossy(&buf[..n])).join("Temp").join(format!("{NAME}-{}.exe", std::process::id()));
+        once_free(|| std::fs::rename(&me, &away))?;
         unsafe {
             let _ = MoveFileExW(&text(&away), PCWSTR::null(), MOVEFILE_DELAY_UNTIL_REBOOT);
         }
