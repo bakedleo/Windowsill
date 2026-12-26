@@ -21,7 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_OK
 use windowsill::core::service::*;
 use windowsill::core::update;
 
-const TITLE: &str = "Windowsill background service";
+const TITLE: &str = "Windowsill Background Service";
 const ABOUT: &str =
     "Tells Home Assistant how this PC is doing, and shuts it down when Home Assistant asks, also while nobody is signed in. Set up in Windowsill under Settings > This PC.";
 
@@ -101,7 +101,7 @@ fn ask_for(order: &str, window: isize) -> i32 {
 pub fn remove() -> i32 {
     let code = ask_for("uninstall", 0);
     if code != DONE && code != REFUSED {
-        let words = HSTRING::from(format!("The background service could not be removed. {}.", explain(code)));
+        let words = HSTRING::from(format!("The Windowsill Background Service could not be removed. {}.", explain(code)));
         unsafe { MessageBoxW(None, &words, &HSTRING::from(TITLE), MB_OK | MB_ICONWARNING) };
     }
     code

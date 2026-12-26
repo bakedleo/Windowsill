@@ -268,7 +268,7 @@ actions:
 
 ## While nobody is signed in
 
-Windowsill itself runs only while you are signed in. *Settings > This PC > Background service* adds a small Windows service
+Windowsill itself runs only while you are signed in. *Settings > This PC > Background Service* adds a small Windows service
 that is always there. While Windowsill is not running it keeps the PC in Home Assistant: load, disks, battery and last boot
 stay up to date, and Home Assistant can shut it down, restart it or send it to sleep, as far as you allow that to
 Windowsill. Everything else about the PC (who is signed in, volume, monitors, notifications) is *unavailable* until Windowsill

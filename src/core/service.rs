@@ -11,7 +11,7 @@ use std::fmt;
 
 /// Raised when the service itself changes, and only then: replacing it needs an administrator, so the app offers
 /// that only when the number of the one that is installed is lower. (A security fix in what it is made of counts too.)
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const NAME: &str = "WindowsillService";
 pub const EXE: &str = "windowsill-service.exe";
 /// In Program Files.

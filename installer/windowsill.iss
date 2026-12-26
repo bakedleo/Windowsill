@@ -50,7 +50,7 @@ LicenseFile={#SrcDir}\LICENSE
 Name: "startup"; Description: "Start Windowsill when Windows starts"; GroupDescription: "Options:"
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Options:"; Flags: unchecked
 ; src/service: needs an administrator, so Windows asks. Declined, the app is there without it.
-Name: "service"; Description: "Keep this PC in Home Assistant while nobody is signed in (a background service; Windows asks for your approval)"; GroupDescription: "Options:"
+Name: "service"; Description: "Keep this PC in Home Assistant while nobody is signed in (Windowsill Background Service; Windows asks for your approval)"; GroupDescription: "Options:"
 
 [Files]
 Source: "{#SrcDir}\windowsill-service.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -103,7 +103,7 @@ begin
     Code := 1;
   // (1223: declined)
   if (Code <> 0) and (Code <> 1223) then
-    MsgBox('The background service could not be installed. Windowsill works without it. You can try again in its Settings, under This PC.', mbInformation, MB_OK);
+    MsgBox('The Windowsill Background Service could not be installed. Windowsill works without it. You can try again in its Settings, under This PC.', mbInformation, MB_OK);
 end;
 
 procedure TurnOffService;
@@ -118,7 +118,7 @@ begin
   if not Exec(Exe, 'turn-off', '', SW_SHOWNORMAL, ewWaitUntilTerminated, Code) then
     Code := 1;
   if Code <> 0 then
-    MsgBox('The background service of Windowsill is still there. You can remove it in Windows'' settings, under Installed apps.', mbInformation, MB_OK);
+    MsgBox('The Windowsill Background Service is still there. You can remove it in Windows'' settings, under Installed apps.', mbInformation, MB_OK);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
