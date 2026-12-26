@@ -37,7 +37,7 @@ pub struct Editor {
 #[derive(Debug, Clone)]
 pub enum AutoAct {
     /// 0: empty, then for a game, for a sound device, for the evening.
-    New(usize),
+    New,
     Edit(usize),
     On(usize, bool),
     Undo,
@@ -78,7 +78,7 @@ impl AutoAct {
         let at = section(n(1) as i32);
         let last = || part.get(4).unwrap_or(&"").to_string();
         match part[0] {
-            "new" => AutoAct::New(n(1)),
+            "new" => AutoAct::New,
             "edit" => AutoAct::Edit(n(1)),
             "on" => AutoAct::On(n(1), n(2) == 1),
             "undo" => AutoAct::Undo,
@@ -106,7 +106,7 @@ impl AutoAct {
 pub fn wire(w: &SettingsWindow) {
     let e = |a: AutoAct| q(UiAct::Auto(a));
     let n = |i: i32| i.max(0) as usize;
-    w.on_a_new(move |i| e(AutoAct::New(n(i))));
+    w.on_a_new(move || e(AutoAct::New));
     w.on_a_edit(move |i| e(AutoAct::Edit(n(i))));
     w.on_a_turn(move |i, on| e(AutoAct::On(n(i), on)));
     w.on_a_undo(move || e(AutoAct::Undo));
@@ -156,13 +156,10 @@ impl App {
             .iter()
             .map(|r| {
                 let first = r.when.first().map_or("robot-outline", |p| icon(Section::When, p));
-                let (state, bad) = match self.auto.results.get(&r.id) {
-                    Some((text, true)) if self.auto_at_work(r.id) => (format!("At work now, but not all of it worked. {text}"), true),
-                    _ if self.auto_at_work(r.id) => ("At work now".to_string(), false),
-                    Some((text, bad)) => (if *bad { format!("The last time: {text}") } else { text.clone() }, *bad),
-                    None => (String::new(), false),
-                };
-                AutoRow { icon: self.icon_image(first), name: s(r.title()), text: s(&r.sentence(&world)), on: r.on, now: self.auto_at_work(r.id), state: s(&state), bad }
+                let now = self.auto_at_work(r.id);
+                let state = if now { "Running" } else if r.on { "On" } else { "Off" };
+                let wrong = self.auto.results.get(&r.id).map(|t| format!("Not all of it worked. {t}")).unwrap_or_default();
+                AutoRow { icon: self.icon_image(first), name: s(r.title()), text: s(&r.sentence(&world)), on: r.on, now, state: s(state), last: s(&last(self.auto.last.get(&r.id))), wrong: s(&wrong) }
             })
             .collect();
         renew(w.get_a_rows(), rows, |r| w.set_a_rows(r));
@@ -192,7 +189,7 @@ impl App {
             (Some((_, true)), _) => "Putting everything back".into(),
             (Some((Some(i), _)), _) => format!("Step {} of {}", (i + 1).min(r.then.len()), r.then.len()),
             (Some(_), _) => "Done".into(),
-            (None, Some((text, true))) => format!("Not all of it worked. {text}"),
+            (None, Some(text)) => format!("Not all of it worked. {text}"),
             _ => String::new(),
         }));
         w.set_a_adding(e.adding.map_or(-1, |a| Section::ALL.iter().position(|x| *x == a).unwrap_or(0) as i32));
@@ -275,10 +272,10 @@ impl App {
             self.auto.editor.leaving = false;
         }
         match a {
-            AutoAct::New(which) if self.settings.rules.len() < MOST_RULES => {
-                let r = Rule { on: true, ..template(which, &world) };
-                self.open_rule(r.clone(), if which == 0 { r } else { Rule::default() });
-                self.auto.editor.adding = (which == 0).then_some(Section::When);
+            AutoAct::New if self.settings.rules.len() < MOST_RULES => {
+                let r = Rule { on: true, ..Default::default() };
+                self.open_rule(r.clone(), r);
+                self.auto.editor.adding = Some(Section::When);
             }
             AutoAct::Edit(i) => {
                 if let Some(r) = self.settings.rules.get(i).cloned() {
@@ -389,6 +386,8 @@ impl App {
             }
             None => {
                 r.id = self.settings.add_rule(r.clone());
+                // (the number may have been that of one that is gone)
+                self.auto.last.remove(&r.id);
             }
         }
         self.auto.results.remove(&r.id);
@@ -565,16 +564,12 @@ fn keep(old: AutoPart, new: AutoPart) -> AutoPart {
     AutoPart { fields: old.fields, ..new }
 }
 
-/// The first parts of one, to go on from.
-fn template(which: usize, w: &World) -> Rule {
-    let new = |sec, kind: &str, is: &str| Part::new(find(sec, kind, is), sec, w);
-    match which {
-        1 => {
-            let way = if w.screens.iter().any(|s| s.nvidia.is_some()) { "nvidia" } else { "windows" };
-            Rule { when: vec![new(Section::When, "program", "running")], then: vec![new(Section::Then, way, "")], ..Default::default() }
-        }
-        2 => Rule { when: vec![new(Section::When, "sound", "in")], then: vec![new(Section::Then, "output", "all")], ..Default::default() },
-        3 => Rule { when: vec![new(Section::When, "time", "")], then: vec![new(Section::Then, "device", "")], ..Default::default() },
-        _ => Rule::default(),
-    }
+/// "Last triggered: Dec 25 at 7:32 PM"
+fn last(at: Option<&i64>) -> String {
+    let when = at.and_then(|t| chrono::DateTime::from_timestamp(*t, 0)).map(|t| {
+        let t = t.with_timezone(&chrono::Local);
+        let year = if chrono::Datelike::year(&t) == chrono::Datelike::year(&chrono::Local::now()) { "" } else { ", %Y" };
+        t.format(&format!("%b %-d{year} at {}", if sys::twelve_hours() { "%-I:%M %p" } else { "%H:%M" })).to_string()
+    });
+    format!("Last triggered: {}", when.as_deref().unwrap_or("never"))
 }

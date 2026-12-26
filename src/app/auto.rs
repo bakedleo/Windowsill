@@ -77,8 +77,10 @@ pub struct Autos {
     follow: Follow,
     active: Vec<Active>,
     jobs: Vec<Job>,
-    /// What came of each the last time: when, and what went wrong.
-    pub results: HashMap<u32, (String, bool)>,
+    /// What went wrong the last time.
+    pub results: HashMap<u32, String>,
+    /// When each was triggered the last time, in seconds of UTC.
+    pub last: HashMap<u32, i64>,
     token: i64,
     started: bool,
     /// It was looked at whether the user has just signed in.
@@ -103,6 +105,10 @@ struct Pretend {
 
 fn file() -> std::path::PathBuf {
     sys::data_dir().join("automations.json")
+}
+
+fn last_file() -> std::path::PathBuf {
+    sys::data_dir().join("automations-last.json")
 }
 
 /// "All sound" is two things to Windows, and both can be put back.
@@ -232,6 +238,8 @@ impl App {
             self.save_active();
         }
         self.auto.results.remove(&r.id);
+        self.auto.last.insert(r.id, chrono::Utc::now().timestamp());
+        self.save_last();
         let keeps = lasts && r.end == End::Back;
         self.auto_job(&r, r.then.clone(), keeps, false);
         self.refresh();
@@ -321,11 +329,23 @@ impl App {
         }
     }
 
+    /// (without those that are gone)
+    fn save_last(&mut self) {
+        let there: Vec<u32> = self.settings.rules.iter().map(|r| r.id).collect();
+        let all: HashMap<u32, i64> = self.auto.last.iter().filter(|(id, _)| there.contains(id)).map(|(a, b)| (*a, *b)).collect();
+        if !sys::is_demo() {
+            if let Err(e) = std::fs::write(last_file(), serde_json::to_string(&all).unwrap_or_default()) {
+                log::warn!("when automations were triggered cannot be kept: {e}");
+            }
+        }
+    }
+
     /// Those that were at work when the app ended.
     fn resume_autos(&mut self) {
         if sys::is_demo() {
             return;
         }
+        self.auto.last = std::fs::read_to_string(last_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let all: Vec<Active> = std::fs::read_to_string(file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         for a in all {
             let r = a.rule.clone();
@@ -446,9 +466,6 @@ impl App {
         let mut failed = j.failed;
         failed.dedup();
         if failed.is_empty() {
-            if !j.back {
-                self.auto.results.insert(j.id, (format!("Last ran {}", chrono::Local::now().format(if sys::twelve_hours() { "%b %-d at %-I:%M %p" } else { "%b %-d at %H:%M" })), false));
-            }
             return;
         }
         let text = format!("{}.", failed.join(". "));
@@ -457,7 +474,7 @@ impl App {
             // (under the bell only: this may be in the middle of a game)
             self.remember(&j.title, &text, "");
         }
-        self.auto.results.insert(j.id, (text, true));
+        self.auto.results.insert(j.id, text);
     }
 
     /// Does steps up to one that takes a while. True: that was the last one.

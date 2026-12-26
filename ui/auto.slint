@@ -2,7 +2,7 @@ import { Button, ComboBox, LineEdit, ScrollView, Switch } from "std-widgets.slin
 import { Look, Icon, Hint, PageTitle, SectionTitle, Tool } from "look.slint";
 import { Slide, PictureLevels } from "slide.slint";
 
-export struct AutoRow { icon: image, name: string, text: string, on: bool, now: bool, state: string, bad: bool }
+export struct AutoRow { icon: image, name: string, text: string, on: bool, now: bool, state: string, last: string, wrong: string }
 // What can be added, in groups.
 export struct AutoKind { index: int, label: string, icon: image }
 export struct AutoGroup { title: string, kinds: [AutoKind] }
@@ -254,7 +254,7 @@ export component AutoPage inherits Rectangle {
     in property <[AutoPart]> ifs;
     in property <[AutoPart]> then;
     in property <[AutoPart]> after;
-    callback new(int);
+    callback new();
     callback edit(int);
     callback turn(int, bool);
     callback undo();
@@ -297,8 +297,8 @@ export component AutoPage inherits Rectangle {
                         spacing: 6px;
                         PageTitle { text: "Automations"; }
                         Rectangle { height: 4px; }
-                        Hint { text: "This PC does something by itself. It works without Home Assistant too, apart from your home devices."; }
-                        Rectangle { height: 8px; }
+                        HorizontalLayout { alignment: start; Button { text: "New Automation"; primary: true; enabled: !root.full; clicked => { root.new(); } } }
+                        Rectangle { height: 6px; }
                         if root.gone != "": Rectangle {
                             border-radius: 6px;
                             background: Look.nav-hover;
@@ -327,23 +327,19 @@ export component AutoPage inherits Rectangle {
                                     spacing: 2px;
                                     Text { text: r.name; color: Look.text; font-size: 14px; font-weight: 600; wrap: word-wrap; }
                                     Hint { text: r.text; }
-                                    if r.state != "": Hint { text: r.state; color: r.bad ? Look.bad : (r.now ? Look.ok : Look.text-dim); font-weight: r.now ? 600 : 400; }
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        spacing: 6px;
+                                        Hint { text: r.state; color: r.now ? Look.ok : Look.text-dim; font-weight: 600; }
+                                        Hint { text: r.last; }
+                                    }
+                                    if r.wrong != "": Hint { text: r.wrong; color: Look.bad; }
                                 }
                                 VerticalLayout { alignment: center; Button { text: "Edit"; accessible-label: "Edit " + r.name; clicked => { root.edit(i); } } }
                                 VerticalLayout { alignment: center; Switch { property <bool> now: r.on; changed now => { self.checked = self.now; } checked: r.on; accessible-label: r.name; toggled => { root.turn(i, self.checked); } } }
                             }
                         }
                         if root.rows.length == 0: Hint { text: "There are none yet."; }
-                        Rectangle { height: 10px; }
-                        SectionTitle { text: "New Automation"; }
-                        FlexboxLayout {
-                            spacing: 6px;
-                            Tile { glyph: "\u{E710}"; text: "Start from Scratch"; enabled: !root.full; clicked => { root.new(0); } }
-                            Tile { glyph: "\u{E7FC}"; text: "Picture for a Game"; enabled: !root.full; clicked => { root.new(1); } }
-                            Tile { glyph: "\u{E7F6}"; text: "Sound for a Device"; enabled: !root.full; clicked => { root.new(2); } }
-                            Tile { glyph: "\u{E708}"; text: "Something Every Evening"; enabled: !root.full; clicked => { root.new(3); } }
-                        }
-                        Hint { text: "The last three only fill in the first parts. You can change everything after that."; }
                     }
                     if root.editing: VerticalLayout {
                         spacing: 6px;

@@ -380,7 +380,7 @@ export component SettingsWindow inherits Window {
     in property <[AutoPart]> a-ifs;
     in property <[AutoPart]> a-then;
     in property <[AutoPart]> a-after;
-    callback a-new(int);
+    callback a-new();
     callback a-edit(int);
     callback a-turn(int, bool);
     callback a-undo();
@@ -1287,7 +1287,7 @@ export component SettingsWindow inherits Window {
                 ifs: root.a-ifs;
                 then: root.a-then;
                 after: root.a-after;
-                new(a) => { root.a-new(a); }
+                new => { root.a-new(); }
                 edit(a) => { root.a-edit(a); }
                 turn(a, b) => { root.a-turn(a, b); }
                 undo() => { root.a-undo(); }
