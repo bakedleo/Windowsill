@@ -92,6 +92,14 @@ Set-Content -Path "$setup.sha256" -Value "$shash  windowsill-setup-x64.exe" -NoN
 & (Join-Path $PSScriptRoot "release-key.ps1") -Sign $setup -Version $version
 if (-not (Test-Path "$setup.minisig")) { throw "signing the installer failed" }
 Write-Host "installer ready: sha256 $shash"
+
+# As the app will see them: what was signed, and the service as it comes out of the zip
+$out = Join-Path $dist "check"
+Expand-Archive $zip $out
+foreach ($f in @($zip, $setup, (Join-Path $out "windowsill-service.exe"))) {
+    node (Join-Path $PSScriptRoot "minisign.mjs") verify $f $version (Join-Path $repo "assets\release.pub.b64")
+    if ($LASTEXITCODE) { throw "the signature of $f is wrong" }
+}
 if ($DryRun) { return }
 
 $token = (Get-Content (Join-Path $HOME ".ssh\forgejo_claude.token") -Raw).Trim()
