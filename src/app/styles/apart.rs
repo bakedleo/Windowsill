@@ -1,4 +1,4 @@
-//! The styles whose icon is a button of its own beside the slider: Rider, Switch, Fader, Dots and Ticket.
+//! The styles whose icon is a button of its own beside the slider: Rider, Switch, Fader, Dots, Ticket and Metro.
 
 use super::{main_of, Area, Main, Skin, What, WHITE};
 use crate::app::paint::ALL;
@@ -23,8 +23,11 @@ pub(super) struct Stub {
 
 pub(super) const NOTCH: f32 = 7.0;
 
+/// The line at the top of a tile in the style of a metro map.
+pub(super) const ROOF: f32 = 7.0;
+
 pub(super) fn is_apart(style: Style) -> bool {
-    matches!(style, Style::Rider | Style::Switch | Style::Fader | Style::Dots | Style::Ticket)
+    matches!(style, Style::Rider | Style::Switch | Style::Fader | Style::Dots | Style::Ticket | Style::Metro)
 }
 
 /// Whether a click on it changes between two states.
@@ -42,11 +45,19 @@ pub(super) fn turns(act: &Option<Act>) -> bool {
 impl Skin {
     /// The colors of what an icon is on, and of the icon.
     pub(super) fn sign(&self, lit: bool) -> (u32, u32) {
-        if lit {
+        if self.style == Style::Metro {
+            // (the color is that of the ring)
+            (if lit { self.color } else { mix(self.track, self.ink, 0.3) }, self.ink)
+        } else if lit {
             self.lit
         } else {
             (self.key, if self.style == Style::Fader { self.key_ink } else { self.color })
         }
+    }
+
+    /// What the train on a slider needs to know (see `Bar::knob`).
+    pub(super) fn train(&self) -> (String, u32, u32) {
+        (String::new(), self.back.unwrap_or(self.key) & WHITE, if self.dark { 0x23435e } else { 0xffe9a8 })
     }
 
     /// The slider of these styles: how it is drawn, how thick it is, and how round.
@@ -64,6 +75,15 @@ impl Skin {
                 0.0,
             ),
             Style::Switch => (Face::Handle, 26.0, 0.0),
+            Style::Metro => (
+                Face::Rails,
+                match size {
+                    Size::Tall => 30.0,
+                    Size::Large | Size::Row if !volume => 42.0,
+                    _ => 24.0,
+                },
+                0.0,
+            ),
             Style::Fader => (Face::Fader, if up { 46.0 } else { 30.0 }, 0.0),
             Style::Dots => (
                 Face::Dots,
@@ -144,6 +164,9 @@ impl Maker {
             }),
             (Style::Dots, Size::Wide) if slides => alike(30.0),
             (Style::Dots, Size::Tall | Size::Large) => alike(36.0),
+            (Style::Metro, Size::Small) if tight => alike(22.0),
+            (Style::Metro, Size::Wide) if slides => alike(34.0),
+            (Style::Metro, Size::Large) if slides || w.is(&["sensor", "weather"]) => alike(36.0),
             (Style::Ticket, Size::Small) if bare => alike(48.0),
             (_, Size::Small) => alike(if bare {
                 48.0
@@ -174,6 +197,19 @@ impl Maker {
                 let at = (r.0 + 3.5 + x, r.1 + 3.5 + y, side, side);
                 self.put(at.0, at.1, at.2, at.3, Draw::Pane { color: if lit || !k.dark { WHITE } else { 0xe3eaed }, radius: side / 2.0, round: ALL, lifted: true }, None);
                 return self.icon(at.0, at.1, side, side, icon, side * 0.72, if lit { mix(back, 0, 0.12) } else { 0x3a464c });
+            }
+            Style::Metro => {
+                // (a large station)
+                let edge = if least >= 36.0 {
+                    5.0
+                } else if least >= 30.0 {
+                    4.0
+                } else {
+                    3.0
+                };
+                self.pane(r, back, least / 2.0, ALL, act);
+                self.pane((r.0 + edge, r.1 + edge, r.2 - 2.0 * edge, r.3 - 2.0 * edge), k.back.unwrap_or(k.key) & WHITE, least / 2.0 - edge, ALL, None);
+                size = least * 0.51;
             }
             Style::Fader => {
                 if lit {
@@ -255,6 +291,12 @@ impl Maker {
         }
         let line = if s.top { (x + 10.0, y + s.at - 1.0, w - 20.0, 2.0) } else { (x + s.at - 1.0, y + 10.0, 2.0, s.until.unwrap_or(h - 9.0) - 11.0) };
         self.put(line.0, line.1, line.2, line.3, Draw::Dashes { color: k.line, down: !s.top }, None);
+    }
+
+    /// The line at the top of a tile. Returns what is left below it.
+    pub(super) fn roof(&mut self, k: &Skin, (x, y, w, h): Area) -> Area {
+        self.pane((x, y, w, ROOF), k.stub, k.round, [true, true, false, false], None);
+        (x, y + ROOF, w, h - ROOF)
     }
 
     /// What plays, up to the edges of the paper.

@@ -474,12 +474,16 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
             0x173c85
         }
     };
+    // (the top bar has colors of its own in one style)
+    let below = p;
+    let above = frame::above(p, state.style);
+    let p = &above;
+    m.sign_all(p, state.style);
     let status_color = match state.light {
         Light::Ok => p.ok,
         Light::Busy => p.warn,
         Light::Bad => p.err,
     };
-
     let back = ("arrow-left", p.text, Act::Back);
     // (where the name beside it begins)
     let after = if frame::seen(state.style) { 58.0 } else { 50.0 };
@@ -593,7 +597,7 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
             m.put(start, 10.0, room, 36.0, Draw::Text { text: title.into(), font: written, color, align: Align::Left }, None);
             m.tools(p, state.style, end, tools);
             head = if matches!(state.view, View::Grid { .. }) && state.bar == Some(Bar::Top) {
-                m.ask_bar(p, state, HEAD, typed);
+                m.ask_bar(below, state, HEAD, typed);
                 HEAD + BAR
             } else {
                 HEAD
@@ -601,6 +605,7 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
         }
     }
 
+    let p = below;
     m.zone = Zone::Body;
     let mut tips = vec![];
     let mut y = 0.0;
@@ -727,7 +732,7 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
     };
     let high = fixed.unwrap_or(head + body + foot) as f32 / s;
     lights.splice(0..0, frame::light(p, state.style, width, high));
-    Plan { els: m.els, w, head, body, foot, fixed, over, fly: RECT::default(), tips, lights, weave: frame::weave(p, state.style) }
+    Plan { els: m.els, w, head, body, foot, fixed, over, fly: RECT::default(), tips, lights, weave: frame::weave(p, state.style), head_ink: Some(above.text) }
 }
 
 struct Panel {

@@ -194,7 +194,7 @@ pub struct Bar {
     /// Its color where it begins, and where it ends.
     pub fill: (u32, u32),
     pub ink: u32,
-    /// The icon that rides on it, its ground and its color.
+    /// The icon that rides on it, its ground and its color. For a train: what is behind it, and its windows.
     pub knob: Option<(String, u32, u32)>,
     pub radius: f32,
     pub round: Corners,
@@ -230,6 +230,8 @@ pub enum Face {
     Dots,
     /// A barcode.
     Code,
+    /// A line with stations and a train.
+    Rails,
 }
 
 impl Bar {
@@ -239,6 +241,7 @@ impl Bar {
         match self.face {
             Face::Line => 9.0 * s,
             Face::Handle => s * if self.across { 10.0 } else { 13.0 },
+            Face::Rails => 14.0 * s,
             Face::Fader => s * if self.across { 11.0 } else { 10.0 },
             Face::Knob => (if self.across { h } else { w }) as f32 / 2.0,
             Face::Plain if self.middle.is_some() => 5.5 * s,
@@ -320,6 +323,8 @@ pub struct Plan {
     pub lights: Vec<look::Light>,
     /// What the background is made of.
     pub weave: Option<faces::Weave>,
+    /// What is seen on the top bar, where it has a color of its own.
+    pub head_ink: Option<u32>,
 }
 
 pub fn rect(x: i32, y: i32, w: i32, h: i32) -> RECT {
@@ -783,6 +788,7 @@ impl Sheet {
             Face::Knob => faces::knob(g, s, b, (x, y, w, h), (track, fill.0), (k, near.is_some())),
             Face::Fader => faces::fader(g, s, b, (x, y, w, h), (track, fill.0), (k, near.is_some())),
             Face::Dots => faces::dots(g, s, b, (x, y, w, h), (track, fill.0), (k, near.is_some())),
+            Face::Rails => faces::rails(g, s, b, (x, y, w, h), (track, fill.0), (k, near.is_some())),
             Face::Code => faces::code(g, s, b, (x, y, w, h), (track, fill.0), (k, near.is_some())),
             Face::Line | Face::Handle => {
                 let (line, knob) = if b.face == Face::Line { ((4.0 * s).round().max(2.0), 9.0 * s) } else { ((8.0 * s).round(), b.end(s)) };
@@ -1100,7 +1106,15 @@ impl Sheet {
             }
             if let Some(e) = self.focus.as_ref().and_then(|f| self.find(f)).filter(|e| e.zone == zone) {
                 let r = self.spot(e);
-                g.round_outline(r.left, r.top, r.right - r.left, r.bottom - r.top, 6.0 * s, p.text, (1.6 * s).max(2.0));
+                g.round_outline(
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    6.0 * s,
+                    self.plan.head_ink.filter(|_| zone == Zone::Head).unwrap_or(p.text),
+                    (1.6 * s).max(2.0),
+                );
             }
         }
         unsafe {

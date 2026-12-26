@@ -114,6 +114,16 @@ impl G {
         }
     }
 
+    /// What `draw` paints around 0, 0 is seen around `cx`, `cy`, turned by this many degrees.
+    pub fn turned(&self, (cx, cy): (f32, f32), degrees: f32, draw: impl FnOnce(&G)) {
+        unsafe {
+            let _ = GdipTranslateWorldTransform(self.g, cx, cy, MatrixOrderPrepend);
+            let _ = GdipRotateWorldTransform(self.g, degrees, MatrixOrderPrepend);
+            draw(self);
+            let _ = GdipResetWorldTransform(self.g);
+        }
+    }
+
     /// The grip of a fader: metal that is darker at two of its ends.
     pub fn metal(&self, x: i32, y: i32, w: i32, h: i32, r: f32, across: bool) {
         unsafe {

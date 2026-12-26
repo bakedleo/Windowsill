@@ -196,6 +196,79 @@ pub fn code(g: &G, s: f32, b: &Bar, r: Spot, (track, fill): (u32, u32), (k, near
     }
 }
 
+/// A line of the metro with its stations, and a train where it stands. A high one goes up on its way.
+pub fn rails(g: &G, s: f32, b: &Bar, r: Spot, (track, fill): (u32, u32), (k, near): (f32, bool)) {
+    let Some((_, ground, window)) = &b.knob else { return };
+    let (long, thick) = sides(b, r);
+    let (end, wide) = (b.end(s), (7.0 * s).round().max(2.0));
+    let lift = if b.across && thick >= 37.0 * s { (thick / 2.0 - 10.0 * s).min(11.0 * s).round() } else { 0.0 };
+    // (its edges are on whole pixels)
+    let mid = (thick / 2.0).floor() + (wide % 2.0) / 2.0;
+    let (from, to) = (long * 0.4, long * 0.4 + 2.0 * lift);
+    let height = |a: f32| {
+        if a <= from {
+            mid + lift
+        } else if a >= to {
+            mid - lift
+        } else {
+            mid + lift - (a - from)
+        }
+    };
+    let at = |a: f32| if b.across { (r.0 as f32 + a, r.1 as f32 + height(a)) } else { (r.0 as f32 + height(a), (r.1 + r.3) as f32 - a) };
+    let place = |k: f32| end + (long - 2.0 * end) * k;
+    let way: Vec<(f32, f32)> = if lift > 0.0 { vec![at(end), at(from), at(to), at(long - end)] } else { vec![at(end), at(long - end)] };
+    g.curve(&way, if near { fill } else { track }, wide);
+    let now = place(k);
+    if !near && k > 0.0 {
+        let done = now.round() as i32;
+        g.only(Some(if b.across { (r.0, r.1, done, r.3) } else { (r.0, r.1 + r.3 - done, r.2, done) }));
+        g.curve(&way, fill, wide);
+        g.only(None);
+    }
+    // the stations, but not where they would look out from behind the train
+    let n = if b.steps > 0 {
+        b.steps
+    } else if (long - 2.0 * end) / 4.0 < 18.0 * s {
+        2
+    } else {
+        4
+    };
+    let rest = mix(track & 0xffffff, b.ink, 0.4);
+    let station = |v: f32, edge: u32, inside: u32| {
+        if (place(v) - now).abs() > 19.0 * s {
+            let (x, y) = at(place(v));
+            g.circle(x, y, 5.3 * s, edge);
+            g.circle(x, y, 3.1 * s, inside);
+        }
+    };
+    for v in (0..=n).map(|i| i as f32 / n as f32) {
+        station(v, if near || v <= k { b.ink } else { rest }, *ground);
+    }
+    if let Some(m) = b.middle {
+        station(m as f32 / 100.0, b.ink, b.ink);
+    }
+    let climbs = now > from && now < to;
+    let turn = match b.across {
+        true if climbs => -45.0,
+        true => 0.0,
+        false => -90.0,
+    };
+    let (x, y) = at(now);
+    g.turned(if climbs { (x, y) } else { (x.round(), y.round()) }, turn, |g| train(g, s, b.ink, *ground, *window));
+}
+
+/// Around 0, 0.
+fn train(g: &G, s: f32, color: u32, around: u32, window: u32) {
+    let px = |v: f32| (v * s).round() as i32;
+    let body = |more: i32, c: u32| g.round_rect(-px(12.0) - more, -px(7.0) - more, 2 * (px(12.0) + more), 2 * (px(7.0) + more), 5.0 * s + more as f32, c, 255);
+    body(px(2.0), around);
+    body(0, color);
+    let (half, gap) = (px(2.0).max(1), px(2.0).max(1));
+    for i in -1..=1 {
+        g.round_rect(i * (2 * half + gap) - half, -px(3.0), 2 * half, 2 * px(3.0), s, window, 255);
+    }
+}
+
 /// Short lines one after the other.
 pub fn dashes(g: &G, s: f32, (x, y, w, h): Spot, color: u32, down: bool) {
     let (long, dash, gap) = (if down { h } else { w }, (5.0 * s).round() as i32, (4.0 * s).round().max(1.0) as i32);

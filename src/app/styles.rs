@@ -544,7 +544,7 @@ struct Skin {
     line: u32,
     /// Where the icon is a button: the colors of one that is on.
     lit: (u32, u32),
-    /// The part of a ticket with the icon.
+    /// The part of a ticket with the icon, or the line at the top of a tile.
     stub: u32,
 }
 
@@ -786,6 +786,25 @@ fn skin(p: &Palette, w: &What, style: Style) -> Skin {
                 ..base
             }
         }
+        Style::Metro => {
+            let back = pick(mix(p.bg, 0, 0.2), WHITE);
+            let part = |k: u32| mix(back, p.text, k as f32 / 100.0);
+            Skin {
+                back: Some(back),
+                round: 4.0,
+                key_round: 3.0,
+                dim: dim(back),
+                icon: ink,
+                key: part(pick(17, 9)),
+                track: part(pick(24, 24)),
+                stub: match w.usable || w.t.card.is_some() {
+                    true if on || w.t.card.is_some() => color,
+                    true => pick(part(92), part(100)),
+                    false => part(35),
+                },
+                ..base
+            }
+        }
         Style::Dots => Skin { round: 10.0, key_round: 7.0, track: pick(mix(p.card, p.text, 0.32), mix(p.card, p.text, 0.36)), ..base },
         Style::Ticket => {
             let lit = on || w.t.card.is_some();
@@ -826,7 +845,9 @@ impl Skin {
 
     /// How round what an icon is on is, if it is this large.
     fn disc_round(&self, side: f32) -> f32 {
-        if matches!(self.style, Style::Cells | Style::Fader | Style::Dots | Style::Ticket) {
+        if self.style == Style::Metro {
+            self.key_round
+        } else if matches!(self.style, Style::Cells | Style::Fader | Style::Dots | Style::Ticket) {
             side * 0.28
         } else {
             side / 2.0
@@ -1039,7 +1060,14 @@ fn plan(style: Style, w: &What, main: Main, side: Side) -> (&'static str, Space)
         (Ticket, _) if level => ("ic tx ac: 48 / vl vl vl: auto / pr pr pr: 1fr / se se se: auto | auto 1fr auto", ((0.0, 11.0, 10.0, 9.0), (5.0, 7.0))),
         (Ticket, _) if step || w.list() => ("ic tx ac: 48 / pr pr pr: 1fr / se se se: auto | auto 1fr auto", ((0.0, 11.0, 10.0, 9.0), (7.0, 7.0))),
         (Ticket, _) => ("ic tx ac: 48 / vl vl vl: 1fr / se se se: auto | auto 1fr auto", ((0.0, 11.0, 10.0, 9.0), (7.0, 7.0))),
-        (Switch | Fader | Dots, Row) if level => ("ic tx pr vl ac: 1fr | auto auto 1fr auto auto", ((9.0, 13.0, 9.0, 13.0), (0.0, 10.0))),
+        // ---- a map of the metro: all of this is below the line at the top
+        (Metro, Small) => ("ic: auto / tx: auto", ((1.0, 3.0, 3.0, 3.0), (1.0, 0.0))),
+        (Metro, Wide) if level => ("ic tx ac: 1fr / pr pr pr: 24 | auto 1fr auto", ((4.0, 10.0, 4.0, 10.0), (1.0, 9.0))),
+        (Metro, Wide) if main != Main::Step => ("ic tx ac: 1fr | auto 1fr auto", ((4.0, 10.0, 4.0, 10.0), (0.0, 9.0))),
+        (Metro, Large) if level => ("ic tx vl ac: 38 / pr pr pr pr: 1fr / se se se se: auto | auto 1fr auto auto", ((7.0, 11.0, 11.0, 11.0), (4.0, 8.0))),
+        (Metro, Large) if known => ("ic vl: auto / tx tx: auto / pr pr: 1fr | auto 1fr", ((6.0, 11.0, 9.0, 11.0), (3.0, 9.0))),
+        (Metro, Banner | High) if w.media() => ("ar tx ac: auto / ar pg pg: auto / ar pr pr: 1fr / ar se se: auto | 134 1fr auto", ((9.0, 12.0, 9.0, 10.0), (4.0, 14.0))),
+        (Switch | Fader | Dots | Metro, Row) if level => ("ic tx pr vl ac: 1fr | auto auto 1fr auto auto", ((9.0, 13.0, 9.0, 13.0), (0.0, 10.0))),
 
         // ---- small
         (Number, Small) if w.media() => ("tx: 1fr", ((6.0, 6.0, 6.0, 8.0), (2.0, 0.0))),
@@ -1225,8 +1253,8 @@ impl Skin {
             // (what it is set to is what its keys are for)
             Display | SideKeys if w.is(&["climate", "humidifier"]) && w.usable && matches!(w.t.size, Wide | Row) => second.0 = set_to.as_str(),
             Display if w.t.size == Large && !known && !w.is(&["climate", "humidifier"]) => second.0 = "",
-            Cells if w.t.size == Large && w.slide.is_some() && !value && w.kind != "fan" => second.0 = w.state.as_str(),
-            Cells if w.t.size == Large && value && !known => second.0 = "",
+            Cells | Metro if w.t.size == Large && w.slide.is_some() && !value && w.kind != "fan" => second.0 = w.state.as_str(),
+            Cells | Metro if w.t.size == Large && value && !known => second.0 = "",
             Line if w.t.size == Large && w.usable && w.step.is_none() && !w.list() && !known => second.0 = "",
             Fader if w.t.size == Large && w.slide.is_some() => second.0 = "",
             // (there is no other place for how far it is)
@@ -1302,8 +1330,9 @@ impl Skin {
             (Fill, Row) if w.slide.is_some() => pick(25.0, 21.0),
             (Split, _) | (Keys, Large) => None,
             // (the words have it where there is something beside them)
-            (Cells, Large) if w.slide.is_some() && (w.more.is_some() || worded || !matches!(w.value.1.as_str(), "" | "%")) => None,
+            (Cells | Metro, Large) if w.slide.is_some() && (w.more.is_some() || worded || !matches!(w.value.1.as_str(), "" | "%")) => None,
             (Cells, Large) if w.slide.is_some() => Some(22.0),
+            (Metro, Large) if w.slide.is_some() => Some(19.0),
             (Display, Large) if known => pick(26.0, 17.0),
             (Display, Banner) if known => pick(28.0, 17.0),
             (Display, Large) => pick(31.0, 22.0),
@@ -1380,6 +1409,7 @@ impl Maker {
             if k.style != Style::Ticket {
                 self.ground(p, &k, &w, tile, None);
             }
+            let tile = if k.style == Style::Metro { self.roof(&k, tile) } else { tile };
             return self.styled_card(&k, t, c, tile);
         }
         if w.kind == "camera" && w.usable && (t.size != Size::Small || w.art.is_some()) {
@@ -1391,6 +1421,8 @@ impl Maker {
         } else {
             self.ground(p, &k, &w, tile, w.tap.clone());
         }
+        // (what is on it is below the line at its top)
+        let tile = if k.style == Style::Metro { self.roof(&k, tile) } else { tile };
         let (main, side) = (main_of(&w, k.style), side_of(&w, main_of(&w, k.style)));
         // the keys have a part of it for themselves
         let whole = tile;
@@ -1647,7 +1679,7 @@ impl Maker {
                 self.pane((x + hair, y + hair, bw - 2.0 * hair, h - 2.0 * hair), k.line, k.round - hair, ALL, None);
             }
             (_, back) => {
-                let lifted = matches!(k.style, Style::Fill | Style::Rail);
+                let lifted = matches!(k.style, Style::Fill | Style::Rail | Style::Metro);
                 self.put(x, y, bw, h, Draw::Pane { color: back.unwrap_or(clear(p.text, 0.0)), radius: k.round, round: ALL, lifted }, tap);
             }
         }
@@ -1781,17 +1813,19 @@ impl Maker {
                 self.put(r.0 + c.0 - 1.5, r.1 + c.1 - 1.5, c.2 + 3.0, c.3 + 3.0, Draw::Spot, Some(Act::Slide { device: w.id.into(), level, done: true }));
             }
         }
-        let knob = (face == Face::Knob).then(|| {
-            let volume = w.media() && !matches!(w.t.size, Size::Small | Size::Wide | Size::Tall);
-            let muted = w.t.device.as_ref().is_some_and(|d| d.muted == Some(true));
-            let icon = match volume {
-                true if muted => "volume-off".to_string(),
-                true => "volume-high".to_string(),
-                _ if w.t.show_icon => w.icon.clone(),
-                _ => String::new(),
-            };
-            let (back, ink) = if w.on || volume { k.lit } else { (mix(k.track, if k.dark { WHITE } else { 0 }, if k.dark { 0.16 } else { 0.0 }), k.color) };
-            (icon, if k.dark || w.on || volume { back } else { WHITE }, ink)
+        let knob = (face == Face::Rails).then(|| k.train()).or_else(|| {
+            (face == Face::Knob).then(|| {
+                let volume = w.media() && !matches!(w.t.size, Size::Small | Size::Wide | Size::Tall);
+                let muted = w.t.device.as_ref().is_some_and(|d| d.muted == Some(true));
+                let icon = match volume {
+                    true if muted => "volume-off".to_string(),
+                    true => "volume-high".to_string(),
+                    _ if w.t.show_icon => w.icon.clone(),
+                    _ => String::new(),
+                };
+                let (back, ink) = if w.on || volume { k.lit } else { (mix(k.track, if k.dark { WHITE } else { 0 }, if k.dark { 0.16 } else { 0.0 }), k.color) };
+                (icon, if k.dark || w.on || volume { back } else { WHITE }, ink)
+            })
         });
         self.bar_in(k, (hold, reach), r, up, face, (radius, round), (s.level, s.low, s.middle, s.steps), knob, Some(act));
     }
@@ -2138,7 +2172,7 @@ impl Maker {
         let radius = match k.style {
             Style::Keys => 13.0,
             Style::Number | Style::Cells | Style::Line => 8.0,
-            Style::Switch | Style::Fader | Style::Dots | Style::Ticket => k.key_round,
+            Style::Switch | Style::Fader | Style::Dots | Style::Ticket | Style::Metro => k.key_round,
             _ => side / 2.0,
         };
         // (their icons have the color of the device)
@@ -2392,6 +2426,7 @@ impl Maker {
         let (radius, round) = match k.style {
             Style::Split | Style::SideKeys => (k.round, corners(tile, r)),
             Style::Ruler | Style::Line => (4.0, ALL),
+            Style::Metro => (3.0, ALL),
             _ => (if w.t.size == Size::Banner { 12.0 } else { 9.0 }, ALL),
         };
         match &w.art {
@@ -2443,12 +2478,13 @@ impl Maker {
         let (large, small) = (matches!(w.t.size, Size::Large | Size::Banner), w.t.size == Size::Small);
         let split = k.style == Style::Split;
         self.pane(tile, DARK, k.round, ALL, w.tap.clone());
+        let (below, round) = if k.style == Style::Metro { (self.roof(k, tile), [false, false, true, true]) } else { (tile, ALL) };
         match &w.art {
-            Some(art) => self.put(x, y, bw, h, Draw::Picture { art: art.clone(), round: ALL, radius: k.round, shade: w.name.is_some() && !split }, w.tap.clone()),
+            Some(art) => self.put(below.0, below.1, below.2, below.3, Draw::Picture { art: art.clone(), round, radius: k.round, shade: w.name.is_some() && !split }, w.tap.clone()),
             None => self.icon(x, y, bw, h - 24.0, &w.icon, if large { 40.0 } else { 26.0 }, 0x9aa7ad),
         }
         if let Some((_, age)) = now.ages.iter().find(|a| a.0 == w.id && large) {
-            self.badge(x + 10.0, y + 10.0, age);
+            self.badge(x + 10.0, below.1 + 10.0, age);
         }
         let Some((name, short)) = &w.name else { return };
         let (size, left) = if large { (13.5, 12.0) } else { (11.5, if small { 4.0 } else { 9.0 }) };

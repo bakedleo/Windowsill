@@ -306,7 +306,7 @@ impl Maker {
         let none = "Not Available";
         let value = if c.at.is_some() { c.value.as_str() } else { none };
         match k.style {
-            Style::Ruler | Style::Ambient | Style::Rail | Style::Cells | Style::Rider | Style::Switch | Style::Fader | Style::Dots | Style::Ticket => {
+            Style::Ruler | Style::Ambient | Style::Rail | Style::Cells | Style::Rider | Style::Switch | Style::Fader | Style::Dots | Style::Ticket | Style::Metro => {
                 let first = if named { 76.0 } else { 0.0 };
                 self.aligned((r.0, r.1, first, r.3), name, 12.5, 400, k.ink, Align::Left);
                 self.written(
@@ -326,6 +326,7 @@ impl Maker {
                     Style::Rider => (Face::Knob, if named { 28.0_f32.min(r.3) } else { 36.0 }),
                     Style::Switch => (Face::Handle, 24.0),
                     Style::Fader => (Face::Fader, 30.0),
+                    Style::Metro => (Face::Rails, if named { 24.0 } else { 42.0 }),
                     Style::Dots => (Face::Dots, ((r.3 / 9.0).floor() * 9.0).min(36.0)),
                     Style::Ticket => (Face::Code, if named { 24.0_f32.min(r.3 - 3.0) } else { 40.0 }),
                     _ => (Face::Grip, 26.0),
@@ -391,7 +392,11 @@ impl Maker {
         let more = if up { 0.0 } else { ((24.0 - r.3) / 2.0).max(0.0) };
         let hold = (r.0, r.1 - more, r.2, r.3 + 2.0 * more);
         let shown = if c.muted { 0 } else { at };
-        let knob = (face == Face::Knob).then(|| (sign_of(c).to_string(), k.lit.0, k.lit.1));
+        let knob = match face {
+            Face::Knob => Some((sign_of(c).to_string(), k.lit.0, k.lit.1)),
+            Face::Rails => Some(k.train()),
+            _ => None,
+        };
         self.bar_in(k, (hold, hold), r, up, face, shape, (shown, low, None, 0), knob, Some(Act::Slide { device: c.id.into(), level: at, done: true }));
     }
 
@@ -585,7 +590,7 @@ impl Maker {
                 if k.style == Style::Ticket && i > 0 {
                     self.put(r.0 - gap / 2.0 - 1.0, r.1 + 8.0, 2.0, high - 16.0, Draw::Dashes { color: k.line, down: true }, None);
                 }
-                let apart = matches!(k.style, Style::Rider | Style::Switch | Style::Fader | Style::Dots);
+                let apart = matches!(k.style, Style::Rider | Style::Switch | Style::Fader | Style::Dots | Style::Metro);
                 let color = if matches!(k.style, Style::Number | Style::Display) { k.key_ink } else { k.color };
                 let round = k.disc.or(Some(k.key)).filter(|_| apart || matches!(k.style, Style::Fill | Style::Rail | Style::Cells));
                 let lines = if t.show_name || !t.show_icon { self.lines(part.1, if t.show_icon { 11.0 } else { 12.0 }, 600, cell - 6.0) } else { vec![] };
@@ -612,7 +617,7 @@ impl Maker {
                     if apart {
                         let more = if k.style == Style::Fader { side * 0.14 } else { 0.0 };
                         let spot = (spot.0 - more, spot.1 + more / 2.0, side + 2.0 * more, side - more);
-                        self.sign_in(k, spot, icon, false, false, None);
+                        self.sign_in(k, spot, icon, k.style == Style::Metro, false, None);
                     } else {
                         if let Some(back) = round {
                             self.pane(spot, back, k.disc_round(side), ALL, None);

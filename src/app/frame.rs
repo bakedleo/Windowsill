@@ -36,6 +36,41 @@ pub fn palette(p: &Palette, style: Style) -> Palette {
     Palette { bg, line: mix(bg, q.text, pick(0.16, 0.10)), ..q }
 }
 
+/// The colors of the top bar.
+pub fn above(p: &Palette, style: Style) -> Palette {
+    if style != Style::Metro {
+        return *p;
+    }
+    // (as light as the rest is dark, and the other way round)
+    let (bg, text) = if p.dark { (0xe9eef0, 0x1b2327) } else { (0x1b2327, 0xf1f5f7) };
+    let to = |k: f32| mix(bg, text, k);
+    let seen = |c: u32| if p.dark { mix(c, 0, 0.35) } else { mix(c, WHITE, 0.35) };
+    Palette {
+        dark: !p.dark,
+        bg,
+        text,
+        text_dim: to(0.75),
+        hover: to(0.13),
+        pressed: to(0.2),
+        card: to(0.08),
+        card_hover: to(0.16),
+        line: to(0.2),
+        ok: seen(p.ok),
+        warn: seen(p.warn),
+        err: seen(p.err),
+        ..*p
+    }
+}
+
+/// What is behind a tile's name on a map of the metro.
+fn paper(p: &Palette) -> u32 {
+    if p.dark {
+        mix(p.bg, 0, 0.2)
+    } else {
+        WHITE
+    }
+}
+
 /// What the background is made of.
 pub fn weave(p: &Palette, style: Style) -> Option<Weave> {
     match style {
@@ -60,7 +95,7 @@ pub fn edge(p: &Palette, style: Style) -> u32 {
 pub fn corners(style: Style) -> (DWM_WINDOW_CORNER_PREFERENCE, f32) {
     match style {
         Style::Line => (DWMWCP_DONOTROUND, 0.0),
-        Style::Ruler | Style::Cells | Style::Fader | Style::Dots => (DWMWCP_ROUNDSMALL, 4.0),
+        Style::Ruler | Style::Cells | Style::Fader | Style::Dots | Style::Metro => (DWMWCP_ROUNDSMALL, 4.0),
         _ => (DWMWCP_ROUND, 8.0),
     }
 }
@@ -93,6 +128,7 @@ fn field(p: &Palette, style: Style) -> Field {
         Style::Ruler | Style::Line => Field { back: None, button: (clear(p.text, 0.0), p.accent), ..base },
         Style::Keys => Field { back: Some(pick(mix(p.bg, 0, 0.4), mix(p.bg, 0, 0.05))), ..base },
         Style::Fader => Field { back: Some(pick(mix(p.bg, 0, 0.55), mix(p.bg, 0, 0.13))), button: (glowing(p), 0x14191b), ..base },
+        Style::Metro => Field { back: Some(paper(p)), button: (if p.dark { a } else { p.accent }, p.text), ..base },
         Style::Display => Field { back: Some(SCREEN), text: ink(p), ..base },
         _ => base,
     }
@@ -192,6 +228,13 @@ impl Maker {
         }
     }
 
+    /// What is behind all of the top bar, on every page.
+    pub fn sign_all(&mut self, p: &Palette, style: Style) {
+        if style == Style::Metro {
+            self.pane((0.0, 0.0, self.w, 50.0), p.bg, 0.0, ALL, None);
+        }
+    }
+
     /// What is behind the name of the page: the screen of a device that has one, or a line below.
     pub fn sign(&mut self, p: &Palette, style: Style, right: f32) {
         match style {
@@ -245,6 +288,9 @@ impl Maker {
         let hair = self.hair();
         if style == Style::Rider {
             self.pane((left - 1.0, y + 5.0, pages as f32 * 20.0 + 2.0, 14.0), mix(p.card, p.text, 0.13), 7.0, ALL, None);
+        }
+        if style == Style::Metro {
+            self.pane((left + 10.0, y + 10.0, (pages - 1) as f32 * 20.0, 4.0), rest, 0.0, ALL, None);
         }
         for i in 0..pages {
             let (x, on) = (left + i as f32 * 20.0, i == page);
@@ -308,6 +354,19 @@ impl Maker {
                     let d = if on { 10.0 } else { 5.0 };
                     self.put(x + 10.0 - d / 2.0, mid - d / 2.0, d, d, Draw::Dot { color: pick(a, mix(p.bg, p.text, 0.42)) }, None);
                 }
+                // (the train is at one of the stations)
+                Style::Metro if on => {
+                    let body = |more: f32| (x - 1.0 - more, mid - 6.0 - more, 22.0 + 2.0 * more, 12.0 + 2.0 * more);
+                    self.pane(body(2.0), p.bg, 6.0, ALL, None);
+                    self.pane(body(0.0), p.text, 4.0, ALL, None);
+                    for i in 0..3 {
+                        self.pane((x + 2.0 + i as f32 * 6.0, mid - 2.5, 4.0, 5.0), if p.dark { 0x23435e } else { 0xffe9a8 }, 1.0, ALL, None);
+                    }
+                }
+                Style::Metro => {
+                    self.put(x + 5.0, mid - 5.0, 10.0, 10.0, Draw::Dot { color: mix(p.bg, p.text, 0.5) }, None);
+                    self.put(x + 7.0, mid - 3.0, 6.0, 6.0, Draw::Dot { color: p.bg }, None);
+                }
                 Style::Ticket => {
                     let w = if on { 9.0 } else { 3.0 };
                     self.pane((x + 10.0 - w / 2.0, mid - 6.0, w, 12.0), pick(a, mix(p.bg, p.text, 0.38)), 0.0, ALL, None);
@@ -350,6 +409,7 @@ impl Maker {
             Style::Switch => (10.0, 10.0),
             Style::Fader => (6.0, 6.0),
             Style::Dots | Style::Ticket => (8.0, 8.0),
+            Style::Metro => (4.0, BOX / 2.0),
         };
         // the box
         let at = (14.0, y, wide, BOX);
@@ -422,6 +482,13 @@ impl Maker {
                 let cut = Draw::Cut { color: back, radius: button_round, round: [false, true, true, false], cut: [true, false, false, true], notch: 5.5 };
                 self.put(left, y, bw, BOX, cut, act);
                 self.put(left - 1.0, y + 9.0, 2.0, BOX - 18.0, Draw::Dashes { color: clear(0, if p.dark { 0.5 } else { 0.28 }), down: true }, None);
+            }
+            Style::Metro => {
+                // (a station, as the icons are)
+                self.pane((left, y, BOX, BOX), if can || lit.is_some() { back } else { mix(p.bg, p.text, 0.3) }, button_round, ALL, act);
+                if lit.is_none() {
+                    self.pane((left + 5.0, y + 5.0, BOX - 10.0, BOX - 10.0), paper(p), button_round - 5.0, ALL, None);
+                }
             }
             _ => self.pane((left, y, bw, high), back, button_round, corner, act),
         }
