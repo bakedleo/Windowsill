@@ -51,7 +51,7 @@ component Presets inherits HorizontalLayout {
     padding-top: 4px;
     padding-bottom: 4px;
     spacing: 12px;
-    Text { width: 140px; text: root.of + " preset"; vertical-alignment: center; color: Look.text; }
+    Text { width: 140px; text: root.of + " Preset"; vertical-alignment: center; color: Look.text; }
     if !root.naming: PresetChoice { of: root.of; now: root.now.preset; names: root.names; chosen(i) => { root.chosen(i); } }
     if !root.naming: Button { text: "Save as Preset"; accessible-label: "Save as " + root.of + " preset"; clicked => { root.typed = root.now.chosen; root.naming = true; } }
     if root.naming: LineEdit {
@@ -753,7 +753,7 @@ export component SettingsWindow inherits Window {
                     }
                     Rectangle { height: 10px; }
                     SectionTitle { text: "Where They Are Shown"; }
-                    Hint { text: "Notifications share their corner with the windows of Porchlight and Tapline and never cover them, if all of them use the same monitor and corner. Drag one away to keep it open; \"Back to stack\" puts it back."; }
+                    Hint { text: "Notifications share their corner with the windows of Porchlight and Tapline and never cover them, if all of them use the same monitor and corner. Drag one away to keep it open; \"Back to Stack\" puts it back."; }
                     Rectangle { height: 4px; }
                     SettingCard {
                         icon: "\u{E7F4}";

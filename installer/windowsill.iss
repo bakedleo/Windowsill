@@ -46,11 +46,20 @@ CloseApplications=force
 RestartApplications=no
 LicenseFile={#SrcDir}\LICENSE
 
+[Messages]
+; (names and short labels in Title Case, as in the app)
+LicenseAccepted=I &Accept the Agreement
+LicenseNotAccepted=I &Do Not Accept the Agreement
+ReadyMemoDir=Destination Location:
+ReadyMemoTasks=Additional Tasks:
+CloseApplications=&Automatically Close the Applications
+DontCloseApplications=&Do Not Close the Applications
+
 [Tasks]
-Name: "startup"; Description: "Start Windowsill when Windows starts"; GroupDescription: "Options:"
-Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Options:"; Flags: unchecked
+Name: "startup"; Description: "Start with Windows"; GroupDescription: "Options:"
+Name: "desktopicon"; Description: "Create a Desktop Shortcut"; GroupDescription: "Options:"; Flags: unchecked
 ; src/service: needs an administrator, so Windows asks. Declined, the app is there without it.
-Name: "service"; Description: "Keep this PC in Home Assistant while nobody is signed in (Windowsill Background Service; Windows asks for your approval)"; GroupDescription: "Options:"
+Name: "service"; Description: "Windowsill Background Service (keeps this PC in Home Assistant while nobody is signed in; Windows asks for your approval)"; GroupDescription: "Options:"
 
 [Files]
 Source: "{#SrcDir}\windowsill-service.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -74,7 +83,7 @@ Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Windowsill.App"; Flags: don
 Root: HKCU; Subkey: "Software\Classes\CLSID\{{7C0E6F0B-53A4-4D0E-9A5E-2F6B1A7D94C3}"; Flags: dontcreatekey uninsdeletekey
 
 [Run]
-Filename: "{app}\Windowsill.exe"; Description: "Start Windowsill now"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Windowsill.exe"; Description: "Start Windowsill Now"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/IM Windowsill.exe /F"; Flags: runhidden; RunOnceId: "StopWindowsill"
