@@ -52,6 +52,7 @@ mod app {
     pub mod slotmark;
     pub mod sound;
     pub mod state;
+    pub mod styles;
     pub mod sys;
     pub mod text;
     pub mod theme;
@@ -298,10 +299,10 @@ fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::A
                 "offline" => state.borrow_mut().pretend_offline(),
                 // the page of a device on the popup
                 "open" => push(Cmd::Panel(app::panel::Act::Open { device: arg.clone() })),
-                // puts a device on a page of its own popup: page|id|size, and what of it is hidden: |icon or |name
+                // puts a device on a page of its own popup: page|id|size, then what of it is hidden: |icon or |name, and its |style
                 "tile" => {
-                    if let [page, id, size, ref hidden @ ..] = arg.split('|').collect::<Vec<_>>()[..] {
-                        state.borrow_mut().pretend_tile(page.parse().unwrap_or(0), id, size.parse().unwrap_or(0), hidden);
+                    if let [page, id, size, ref with @ ..] = arg.split('|').collect::<Vec<_>>()[..] {
+                        state.borrow_mut().pretend_tile(page.parse().unwrap_or(0), id, size.parse().unwrap_or(0), with);
                     }
                 }
                 "flip" => push(Cmd::Panel(app::panel::Act::Flip(number as usize))),

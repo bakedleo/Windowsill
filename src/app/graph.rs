@@ -118,3 +118,19 @@ pub fn paint(g: &G, dc: HDC, r: RECT, s: f32, p: &Palette, color: u32, graph: &G
     };
     text::draw(dc, line(r.top + px(10.0), px(20.0)), &right, font(12.0, 600, s), p.text, Align::Right);
 }
+
+/// Only the line, over all of `r`.
+pub fn curve(g: &G, r: RECT, s: f32, color: u32, graph: &Graph, area: bool) {
+    let Graph::Day { day, now, unit, .. } = graph else { return };
+    let Some(range) = day.range(*now) else { return };
+    let ends = scale(range, unit.as_deref().unwrap_or(""));
+    let (w, h) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32 - 3.0 * s);
+    let base = r.bottom as f32;
+    for l in day.lines(*now, ends) {
+        let at: Vec<(f32, f32)> = l.iter().map(|(x, y)| (r.left as f32 + x * w, r.top as f32 + 1.5 * s + y * h)).collect();
+        if area {
+            g.area(&at, base, color, 52);
+        }
+        g.curve(&at, color, 2.0 * s);
+    }
+}

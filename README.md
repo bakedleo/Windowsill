@@ -23,7 +23,16 @@ the ones you use on a popup beside the clock, and arrange them as you like, on a
 
 You design the popup under *Settings > Popup*: drag a device to any spot, drag it off to remove it. Pages can have
 names, tiles a name, an icon and a size of your choice, and the grid as many columns and rows as fit the screen. The
-name or the icon of a tile can be hidden. *Size* makes the whole popup smaller or larger, for this PC. *Tidy Up* closes the gaps, and *Add Page* makes a page of a whole room.
+name or the icon of a tile can be hidden. *Size* makes the whole popup smaller or larger, for this PC. *Tidy Up* closes
+the gaps, and *Add Page* makes a page of a whole room.
+
+Tiles come in eight styles: Classic, Fill, Big Number, Rail, Split, Ambient, Ruler and Keys. *Style* under *Popup* is
+the one all tiles have, and *Style* of a single tile or card gives it one of its own.
+
+<p><img src="docs/styles.png" alt="The same tiles in all eight styles" width="900"></p>
+
+A large sensor shows the graph of its last day, large weather the days to come, and a large list of scenes a button for
+each.
 
 The PC itself has three cards. *Picture* has the presets, brightness, contrast, gamma and vibrance of one monitor or
 of all together, from NVIDIA or from Windows. *Sound* has the volume, the output and the microphone. *Power* has lock,

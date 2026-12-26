@@ -1295,7 +1295,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     p.moving = Some((pt, (r.left, r.top), false));
                 }
                 let Some(Act::Slide { device, .. }) = p.pressed.clone() else { return None };
-                (p.grip, p.tapped) = p.hit(x, y).map_or((None, false), |e| (p.grip(e, x, y), matches!(e.draw, Draw::Level { .. })));
+                (p.grip, p.tapped) = p.hit(x, y).map_or((None, false), |e| (p.grip(e, x, y), matches!(e.draw, Draw::Level { .. } | Draw::Bar(_))));
                 p.held = p.grip.filter(|_| !p.tapped).map(|g| g.level(x, y));
                 p.held.map(|level| Act::Slide { device, level: level.round() as u8, done: false })
             });

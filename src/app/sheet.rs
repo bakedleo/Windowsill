@@ -4,7 +4,7 @@
 use crate::app::gdi::fill;
 use crate::app::graph::{self, Graph};
 use crate::app::look;
-use crate::app::paint::G;
+use crate::app::paint::{Corners, ALL, G};
 use crate::app::panel::Act;
 use crate::app::pictures::Art;
 use crate::app::sys::mono_ms;
@@ -79,8 +79,37 @@ pub enum Draw {
         fill: u32,
         radius: f32,
     },
+    /// A plain surface: a tile, a part of one, or a button on it. A little lighter or darker under the mouse.
+    Pane {
+        color: u32,
+        radius: f32,
+        round: Corners,
+        /// With a soft shadow.
+        lifted: bool,
+    },
+    /// Only its edge.
+    Outline {
+        color: u32,
+        radius: f32,
+        width: f32,
+    },
+    /// Light from below on a tile.
+    Shine {
+        color: u32,
+        radius: f32,
+        strength: f32,
+    },
+    Bar(Bar),
+    /// The last day of a sensor, without any words.
+    Curve {
+        graph: Arc<Graph>,
+        color: u32,
+        /// Filled below the line.
+        area: bool,
+    },
     Picture {
         art: Arc<Art>,
+        round: Corners,
         radius: f32,
         /// Darker at the bottom, for words on it.
         shade: bool,
@@ -99,6 +128,41 @@ pub enum Draw {
     Halo {
         color: u32,
     },
+}
+
+/// A slider on a tile. It can be held anywhere on its element, which may be all of the tile.
+#[derive(Debug, Clone)]
+pub struct Bar {
+    pub face: Face,
+    pub across: bool,
+    pub level: u8,
+    pub low: u8,
+    /// (see `Draw::Level`)
+    pub middle: Option<u8>,
+    /// The speeds of a fan, if there are only a few.
+    pub steps: u32,
+    pub track: u32,
+    /// Its color where it begins, and where it ends.
+    pub fill: (u32, u32),
+    pub ink: u32,
+    pub radius: f32,
+    pub round: Corners,
+    /// Where it is drawn, seen from the element.
+    pub at: RECT,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Face {
+    /// Filled up to where it is.
+    Plain,
+    /// With a grip at the end.
+    Grip,
+    /// A thin line with a knob.
+    Line,
+    /// Marks like those of a ruler.
+    Ticks,
+    /// Along the lower edge of a tile with round corners.
+    Edge,
 }
 
 pub struct El {
@@ -124,7 +188,7 @@ const GLIDE_MS: u64 = 240;
 /// The device of a slider, and where it stands.
 fn slider(e: &El) -> Option<(&str, u8)> {
     match (&e.act, &e.draw) {
-        (Some(Act::Slide { device, .. }), Draw::Level { level, .. } | Draw::Slider { level, .. }) => Some((device, *level)),
+        (Some(Act::Slide { device, .. }), Draw::Level { level, .. } | Draw::Slider { level, .. } | Draw::Bar(Bar { level, .. })) => Some((device, *level)),
         _ => None,
     }
 }
@@ -219,6 +283,36 @@ impl Maker {
     }
 }
 
+/// On a slider that is open in the middle: a mark there, and a handle where it is.
+fn handle(g: &G, s: f32, (left, top, w, h): (i32, i32, i32, i32), across: bool, open: u8, level: f32, ink: u32) {
+    let (long, thick) = (if across { w } else { h } as f32, if across { h } else { w } as f32);
+    let pad = 5.5 * s;
+    let place = |at: f32| {
+        let k = pad + (long - 2.0 * pad) * at / 100.0;
+        if across {
+            k
+        } else {
+            long - k
+        }
+    };
+    let bar = |at: f32, from: f32, len: f32, wide: f32, alpha: u8| {
+        let (a, wide) = ((place(at) - wide / 2.0).round() as i32, (wide.round() as i32).max(1));
+        let (x, y, bw, bh) = if across { (a, from as i32, wide, len as i32) } else { (from as i32, a, len as i32, wide) };
+        g.round_rect(left + x, top + y, bw, bh, wide as f32 / 2.0, ink, alpha);
+    };
+    let tick = (thick * 0.12).max(5.0 * s).min(thick * 0.3);
+    bar(open as f32, 0.0, tick, 2.0 * s, 150);
+    bar(open as f32, thick - tick, tick, 2.0 * s, 150);
+    if across && thick > 60.0 * s {
+        // (between its two ends there are words)
+        bar(level, 4.0 * s, 14.0 * s, 5.0 * s, 200);
+        bar(level, thick - 18.0 * s, 14.0 * s, 5.0 * s, 200);
+    } else {
+        let inset = (thick * 0.2).max(7.0 * s).min(thick * 0.25);
+        bar(level, inset, thick - 2.0 * inset, 5.0 * s, 140);
+    }
+}
+
 /// How long a page takes to come in.
 pub const FLIP_MS: u64 = 190;
 
@@ -292,7 +386,7 @@ impl Sheet {
     fn stands(&self, e: &El) -> f32 {
         let Some((device, level)) = slider(e) else {
             return match e.draw {
-                Draw::Level { level, .. } | Draw::Slider { level, .. } => level as f32,
+                Draw::Level { level, .. } | Draw::Slider { level, .. } | Draw::Bar(Bar { level, .. }) => level as f32,
                 _ => 0.0,
             };
         };
@@ -312,7 +406,7 @@ impl Sheet {
 
     /// How near blinds are to where they are open, 0 to 1. None: a slider that only fills.
     fn nearness(&self, e: &El) -> Option<f32> {
-        let Draw::Level { middle: Some(open), .. } = e.draw else { return None };
+        let (Draw::Level { middle: Some(open), .. } | Draw::Bar(Bar { middle: Some(open), .. })) = e.draw else { return None };
         let (at, open) = (self.stands(e), open as f32);
         let side = if at > open { 100.0 - open } else { open };
         Some(if side > 0.0 { (1.0 - (at - open).abs() / side).clamp(0.0, 1.0) } else { 1.0 })
@@ -395,6 +489,10 @@ impl Sheet {
     pub fn grip(&self, e: &El, x: i32, y: i32) -> Option<Grip> {
         let (w, h) = ((e.r.right - e.r.left) as f32, (e.r.bottom - e.r.top) as f32);
         match e.draw {
+            Draw::Bar(Bar { across, low, at, .. }) => {
+                let far = if across { ((at.right - at.left) as f32, 0.0) } else { (0.0, (at.top - at.bottom) as f32) };
+                Some(Grip { from: (x, y), level: self.stands(e), far, low: low as f32 })
+            }
             // (it goes on from where it is)
             Draw::Level { across, low, .. } => Some(Grip { from: (x, y), level: self.stands(e), far: if across { (w, 0.0) } else { (0.0, -h) }, low: low as f32 }),
             Draw::Slider { low, .. } => {
@@ -450,6 +548,106 @@ impl Sheet {
         g.round_outline(x, y, w, h, 8.0 * s, p.line, s.max(1.0).floor());
         drop(g);
         text::draw(dc, rect(x, y, w, h), name, f, p.text, Align::Center);
+    }
+
+    /// A slider on a tile. `r`: where its element is.
+    fn bar(&self, g: &G, e: &El, b: &Bar, r: RECT, hot: bool) {
+        let s = self.s;
+        let (x, y) = (r.left + b.at.left, r.top + b.at.top);
+        let (w, h) = (b.at.right - b.at.left, b.at.bottom - b.at.top);
+        let (level, near) = (self.stands(e), self.nearness(e));
+        let k = (level / 100.0).clamp(0.0, 1.0);
+        let track = if hot { mix(b.track, b.ink, 0.1) } else { b.track };
+        let fill = near.map_or(b.fill, |n| (mix(track & 0xffffff, b.fill.0, n), mix(track & 0xffffff, b.fill.1, n)));
+        let (long, thick) = if b.across { (w, h) } else { (h, w) };
+        // from `a` to `b` along it, and across it from `c`, `d` wide
+        let part = |a: f32, len: f32, c: f32, d: f32| -> (i32, i32, i32, i32) {
+            let (len, d) = ((len.round() as i32).max(1), (d.round() as i32).max(1));
+            let (a, c) = (a.round() as i32, c.round() as i32);
+            if b.across {
+                (x + a, y + c, len, d)
+            } else {
+                (x + c, y + h - a - len, d, len)
+            }
+        };
+        let put = |(x, y, w, h): (i32, i32, i32, i32), r: f32, c: u32, alpha: u8| g.round_rect(x, y, w, h, r, c, alpha);
+        let steps = (1..b.steps).map(|i| i as f32 / b.steps as f32);
+        match b.face {
+            Face::Plain | Face::Grip => {
+                match (near, b.middle) {
+                    (Some(_), Some(open)) => {
+                        g.round_some(x, y, w, h, b.radius * s, b.round, fill.0, 255);
+                        handle(g, s, (x, y, w, h), b.across, open, level, b.ink);
+                    }
+                    _ => g.round_level(x, y, w, h, b.radius * s, b.round, track, fill, k, b.across),
+                }
+                for m in steps {
+                    put(part(long as f32 * m, 1.0, 0.0, thick as f32), 0.0, b.ink, 48);
+                }
+                if b.face == Face::Grip && near.is_none() {
+                    let wide = 4.0 * s;
+                    let at = (long as f32 * k - 9.0 * s * k + 1.5 * s).clamp(1.0, long as f32 - wide);
+                    let spot = part(at, wide, thick as f32 * 0.26, thick as f32 * 0.48);
+                    put((spot.0, spot.1 + 1, spot.2, spot.3), wide / 2.0, 0x000000, 60);
+                    put(spot, wide / 2.0, 0xffffff, 255);
+                }
+            }
+            Face::Line => {
+                let (line, knob) = ((4.0 * s).round().max(2.0), 9.0 * s);
+                let mid = (thick as f32 - line) / 2.0;
+                put(part(0.0, long as f32, mid, line), line / 2.0, track, 255);
+                let at = knob + (long as f32 - 2.0 * knob) * k;
+                match b.middle {
+                    Some(open) => {
+                        put(part(0.0, long as f32, mid, line), line / 2.0, fill.0, 255);
+                        put(part(knob + (long as f32 - 2.0 * knob) * open as f32 / 100.0 - s, 2.0 * s, mid - 4.0 * s, line + 8.0 * s), s, b.ink, 170);
+                    }
+                    None => put(part(0.0, at, mid, line), line / 2.0, fill.1, 255),
+                }
+                for m in steps {
+                    put(part(long as f32 * m, 3.0 * s, mid + line + 5.0 * s, 3.0 * s), 1.5 * s, b.ink, 150);
+                }
+                let (cx, cy) = if b.across { (x as f32 + at, y as f32 + h as f32 / 2.0) } else { (x as f32 + w as f32 / 2.0, (y + h) as f32 - at) };
+                let knob = if hot { knob + s * 0.5 } else { knob };
+                g.light(cx, cy + s, knob + 3.0 * s, 0x000000, 0.75);
+                g.circle(cx, cy, knob, 0xffffff);
+            }
+            Face::Ticks => {
+                let (step, wide) = (6.0 * s, (2.0 * s).round().max(1.0));
+                let n = (((long as f32 - wide) / step).floor() as i32).max(1);
+                // (they end where the slider ends)
+                let step = (long as f32 - wide) / n as f32;
+                let at = (k * n as f32).round() as i32;
+                for i in 0..=n {
+                    let on = near.is_some() || k > 0.0 && i <= at;
+                    let mark = near.is_some() && i == at;
+                    let open = b.middle.is_some_and(|m| i == (m as f32 / 100.0 * n as f32).round() as i32);
+                    let inset = if near.is_some() && !mark && !open { thick as f32 * 0.18 } else { 0.0 };
+                    let c = if mark { b.ink } else if on { fill.1 } else { track };
+                    put(part(i as f32 * step, if mark { wide * 2.0 } else { wide }, inset, thick as f32 - 2.0 * inset), 0.0, c, 255);
+                }
+            }
+            Face::Edge => {
+                let whole = |from: i32, to: i32, c: u32| {
+                    g.only(Some((x + from, y, to - from, h)));
+                    g.round_rect(r.left, r.top, r.right - r.left, r.bottom - r.top, b.radius * s, c, 255);
+                };
+                whole(0, w, if near.is_some() { fill.0 } else { track });
+                let end = (w as f32 * k).round() as i32;
+                match b.middle {
+                    Some(open) => {
+                        let open = (w as f32 * open as f32 / 100.0) as i32;
+                        whole(open - s.round() as i32, open + s.round() as i32, b.ink);
+                        // (not in a corner, where there is nothing of it)
+                        let (half, corner) = ((6.0 * s) as i32, (20.0 * s) as i32);
+                        let end = end.clamp(corner, (w - corner).max(corner));
+                        whole(end - half, end + half, b.ink);
+                    }
+                    None => whole(0, end, fill.1),
+                }
+                g.only(None);
+            }
+        }
     }
 
     pub fn paint(&self, dc: HDC) {
@@ -580,11 +778,25 @@ impl Sheet {
                             g.circle(kx, y as f32 + th as f32 / 2.0, k, c);
                         }
                     }
+                    Draw::Pane { color, radius, round, lifted } => {
+                        let rs = radius * s;
+                        if *lifted {
+                            g.round_soft(r.left, r.top + s.round() as i32, w, h, rs, 0x000000, 5.0 * s, if p.dark { 0.3 } else { 0.16 });
+                        }
+                        g.round_some(r.left, r.top, w, h, rs, *round, *color, 255);
+                        if hot {
+                            g.round_some(r.left, r.top, w, h, rs, *round, if p.dark { 0xffffff } else { 0x000000 }, if is(&self.pressed, e) { 34 } else { 16 });
+                        }
+                    }
+                    Draw::Outline { color, radius, width } => g.round_outline(r.left, r.top, w, h, radius * s, *color, (width * s).max(1.0)),
+                    Draw::Shine { color, radius, strength } => g.round_light(r.left, r.top, w, h, radius * s, *color, *strength),
+                    Draw::Bar(b) => self.bar(&g, e, b, r, hot),
+                    Draw::Curve { graph, color, area } => graph::curve(&g, r, s, *color, graph, *area),
                     Draw::Graph { graph, color } => graph::paint(&g, dc, r, s, p, *color, graph, self.over),
-                    Draw::Picture { art, radius, shade } => {
-                        g.image(&art.cut(w as u32, h as u32, (radius * s).round() as u32, *shade), w, h, r.left, r.top);
+                    Draw::Picture { art, round, radius, shade } => {
+                        g.image(&art.cut(w as u32, h as u32, (radius * s).round() as u32, *round, *shade), w, h, r.left, r.top);
                         if hot && e.act.is_some() {
-                            g.round_rect(r.left, r.top, w, h, radius * s, 0xffffff, if is(&self.pressed, e) { 34 } else { 16 });
+                            g.round_some(r.left, r.top, w, h, radius * s, *round, 0xffffff, if is(&self.pressed, e) { 34 } else { 16 });
                         }
                     }
                     Draw::Slider { low, track, fill, .. } => {
@@ -604,36 +816,9 @@ impl Sheet {
                         match (near, middle) {
                             (Some(near), Some(open)) => {
                                 g.round_rect(r.left, r.top, w, h, radius * s, mix(*back, *fill, near), 255);
-                                // a mark where it is open, and a handle where it is
-                                let ink = mix(p.text, 0xffffff, near);
-                                let (long, thick) = (if *across { w } else { h } as f32, if *across { h } else { w } as f32);
-                                let pad = 5.5 * s;
-                                let place = |at: f32| {
-                                    let k = pad + (long - 2.0 * pad) * at / 100.0;
-                                    if *across {
-                                        k
-                                    } else {
-                                        long - k
-                                    }
-                                };
-                                let bar = |at: f32, from: f32, len: f32, wide: f32, alpha: u8| {
-                                    let (a, wide) = ((place(at) - wide / 2.0).round() as i32, (wide.round() as i32).max(1));
-                                    let (x, y, bw, bh) = if *across { (a, from as i32, wide, len as i32) } else { (from as i32, a, len as i32, wide) };
-                                    g.round_rect(r.left + x, r.top + y, bw, bh, wide as f32 / 2.0, ink, alpha);
-                                };
-                                let tick = (thick * 0.12).max(5.0 * s);
-                                bar(*open as f32, 0.0, tick, 2.0 * s, 150);
-                                bar(*open as f32, thick - tick, tick, 2.0 * s, 150);
-                                if *across && thick > 60.0 * s {
-                                    // (between its two ends there are words)
-                                    bar(level, 4.0 * s, 14.0 * s, 5.0 * s, 200);
-                                    bar(level, thick - 18.0 * s, 14.0 * s, 5.0 * s, 200);
-                                } else {
-                                    let inset = (thick * 0.2).max(7.0 * s);
-                                    bar(level, inset, thick - 2.0 * inset, 5.0 * s, 140);
-                                }
+                                handle(&g, s, (r.left, r.top, w, h), *across, *open, level, mix(p.text, 0xffffff, near));
                             }
-                            _ => g.round_level(r.left, r.top, w, h, radius * s, *back, *fill, level / 100.0, *across),
+                            _ => g.round_level(r.left, r.top, w, h, radius * s, ALL, *back, (*fill, *fill), level / 100.0, *across),
                         }
                         if level < 100.0 || near.is_some() {
                             g.round_outline(r.left, r.top, w, h, radius * s, if hot { p.text_faint } else { p.line }, s.max(1.0).floor());

@@ -868,8 +868,8 @@ impl App {
             ran: self.ran.as_ref().map(|r| r.0.clone()),
             art,
             ages,
-            graph: self.graph(),
-            forecast: self.forecast(),
+            graph: self.page_device().and_then(|id| self.graph(&id)),
+            forecast: self.page_device().and_then(|id| self.forecast(&id)),
             timers: self.timer_rows(),
             lines: self.live_lines(),
             mates: self.shown_devices().into_iter().filter_map(|id| Some((self.mates(&id)?, id))).map(|(m, id)| (id, m)).collect(),
@@ -977,10 +977,14 @@ impl App {
             monitor: if let Card::Picture(p) = c { p.monitor_name(facts) } else { String::new() },
             card: c.clone(),
         });
+        let large = matches!(t.size, Size::Large | Size::Banner);
         TileView {
             key: t.device.clone(),
+            graph: large.then(|| self.graph(&id)).flatten(),
+            forecast: large.then(|| self.forecast(&id)).flatten(),
             id,
             size: t.size,
+            style: t.style.unwrap_or(self.settings.popup.style),
             cells: t.cells(self.settings.popup.columns),
             at: (t.col, t.row),
             name,
@@ -1064,11 +1068,13 @@ impl App {
         if panel::is_open() {
             self.want_covers();
             self.want_stills();
-            self.want_day();
-            self.want_forecast();
+            self.want_days();
+            self.want_forecasts();
             panel::update(self.panel_state());
         }
         if self.settings_open() {
+            self.want_days();
+            self.want_forecasts();
             self.refresh_settings();
         }
     }
@@ -1124,8 +1130,8 @@ impl App {
         self.screen = Screen::Grid;
         (self.note, self.list) = (None, None);
         self.want_covers();
-        self.want_day();
-        self.want_forecast();
+        self.want_days();
+        self.want_forecasts();
         panel::show(self.panel_state(), None, false);
         self.refresh();
     }

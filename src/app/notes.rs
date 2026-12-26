@@ -293,7 +293,7 @@ fn plan(c: &Card, p: &Palette, s: f32, w: f32, out: bool, room: f32) -> Plan {
             let f = font(13.0, 400, s);
             m.put(SIDE, y, inner, h, Draw::Text { text: "Waiting for the picture".into(), font: f, color: 0xc3ccd0, align: Align::Center }, None);
         }
-        m.put(SIDE, y, inner, h, Draw::Picture { art: art.clone(), radius: 10.0, shade: false }, None);
+        m.put(SIDE, y, inner, h, Draw::Picture { art: art.clone(), round: crate::app::paint::ALL, radius: 10.0, shade: false }, None);
         if c.live.is_some_and(|l| l.1) {
             m.badge(SIDE + 8.0, y + 8.0, "Live");
         }

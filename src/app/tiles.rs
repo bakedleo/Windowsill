@@ -1,8 +1,10 @@
 //! The tiles of the popup, and the page of one device.
 
 use crate::app::cards::{self, Face};
+use crate::app::graph::Graph;
 use crate::app::lists::List;
 use crate::app::look::{hues, in_its_color, look, Light, Look, ICON, INK};
+use crate::app::paint::ALL;
 use crate::app::panel::{Act, Draw, Maker};
 use crate::app::pctiles::CardView;
 use crate::app::pictures::Art;
@@ -16,7 +18,7 @@ use windowsill::core::glyph;
 use windowsill::core::home::{number, reading, with_unit, word};
 use windowsill::core::pc::is_own;
 use windowsill::core::protocol::{Action, Device};
-use windowsill::core::tiles::{self, Size};
+use windowsill::core::tiles::{self, Size, Style};
 
 pub const LEFT: f32 = 14.0;
 pub const GAP: f32 = 10.0;
@@ -64,6 +66,11 @@ pub struct TileView {
     /// None: not known yet, or no longer shared.
     pub device: Option<Device>,
     pub card: Option<CardView>,
+    pub style: Style,
+    /// On a large sensor.
+    pub graph: Option<Arc<Graph>>,
+    /// On large weather.
+    pub forecast: Option<Arc<weather::Forecast>>,
 }
 
 /// What every tile needs to know.
@@ -94,14 +101,14 @@ impl Now<'_> {
     }
 
     /// "Living room", or "Living room + 1" while another one plays along.
-    fn together(&self, id: &str, name: &str) -> String {
+    pub fn together(&self, id: &str, name: &str) -> String {
         match self.mates(id).iter().filter(|m| m.on).count() {
             0 => name.into(),
             n => format!("{name} + {n}"),
         }
     }
 
-    fn reaches(&self, id: &str) -> bool {
+    pub fn reaches(&self, id: &str) -> bool {
         self.online || is_own(id)
     }
 }
@@ -149,9 +156,9 @@ pub fn has_page(d: &Device) -> bool {
 }
 
 /// The button of a tile for what a click does not do: its icon or color, and what it does.
-type More = (&'static str, Option<u32>, Act);
+pub type More = (&'static str, Option<u32>, Act);
 
-fn more(id: &str, d: &Device, now: &Now) -> Option<More> {
+pub fn more(id: &str, d: &Device, now: &Now) -> Option<More> {
     let list = |icon| Some((icon, None, Act::List(List::Device(id.into()))));
     match d.kind.as_str() {
         "light" if d.can_color || d.can_temp => Some(("", Some(cards::color_now(d)), Act::List(List::Device(id.into())))),
@@ -166,7 +173,7 @@ fn more(id: &str, d: &Device, now: &Now) -> Option<More> {
 }
 
 /// The state in few words.
-fn brief(d: &Device) -> String {
+pub fn brief(d: &Device) -> String {
     let on = d.on == Some(true);
     match d.kind.as_str() {
         _ if !d.available => "Not available".into(),
@@ -200,7 +207,7 @@ fn brief(d: &Device) -> String {
 }
 
 /// The song, and who plays it.
-fn song(d: &Device) -> (Option<String>, Option<String>) {
+pub fn song(d: &Device) -> (Option<String>, Option<String>) {
     match (&d.song, &d.title) {
         (Some(s), _) => (Some(s.clone()), d.by.clone()),
         (None, t) => (t.clone(), None),
@@ -253,7 +260,7 @@ pub fn is_active(d: &Device) -> bool {
 
 /// The faint light behind the tiles that are on. `top`: where the page begins.
 pub fn lights(p: &Palette, online: bool, all: &[TileView], top: f32) -> Vec<Light> {
-    let lit = all.iter().filter_map(|t| {
+    let lit = all.iter().filter(|t| t.style == Style::Classic).filter_map(|t| {
         let d = t.device.as_ref().filter(|_| online || is_own(&t.id))?;
         let (w, h) = t.cells;
         let at = |cell: usize, n: usize| cell as f32 * (CELL + GAP) + side(n) / 2.0;
@@ -321,6 +328,11 @@ impl Maker {
     pub fn one(&mut self, p: &Palette, now: &Now, t: &TileView, (x, y): (f32, f32)) {
         let (w, h) = (side(t.cells.0), side(t.cells.1));
         let id = t.id.as_str();
+        // (the sizes that came with the styles are drawn there too)
+        let kind = t.device.as_ref().map_or("", |d| d.kind.as_str());
+        if t.style != Style::Classic || matches!(t.size, Size::Large | Size::Banner) && matches!(kind, "sensor" | "weather" | "select" | "input_select") {
+            return self.styled(p, now, t, (x, y, w, h));
+        }
         let plain = |l: &Look| Draw::Tile { color: l.back, radius: ROUND, raised: true, glow: l.glow };
         if let Some(c) = &t.card {
             let l = look(p, (p.accent, mix(p.accent, 0x000000, 0.2)), false, true);
@@ -367,7 +379,7 @@ impl Maker {
                 let wide = t.size != Size::Wide;
                 self.put(x, y, w, h, Draw::Tile { color: DARK, radius: ROUND, raised: true, glow: None }, tap.clone());
                 match art {
-                    Some(art) => self.put(x, y, w, h, Draw::Picture { art, radius: ROUND, shade: t.show_name }, tap),
+                    Some(art) => self.put(x, y, w, h, Draw::Picture { art, round: ALL, radius: ROUND, shade: t.show_name }, tap),
                     None => self.icon(x, y, w, h - 24.0, &icon, if wide { 40.0 } else { 26.0 }, 0x9aa7ad),
                 }
                 if let Some((_, age)) = now.ages.iter().find(|a| a.0 == id && usable && wide) {
@@ -458,7 +470,7 @@ impl Maker {
             }
             Size::Large if d.kind == "media_player" && art.is_some() => {
                 self.put(x, y, w, h, plain(&l), None);
-                self.put(x, y, w, h, Draw::Picture { art: art.unwrap(), radius: ROUND, shade: true }, tap.clone());
+                self.put(x, y, w, h, Draw::Picture { art: art.unwrap(), round: ALL, radius: ROUND, shade: true }, tap.clone());
                 let lines = self.plays(d, usable, &now.together(id, &t.name), t.show_name);
                 let below = if lines[1].is_empty() { &lines[2] } else { &lines[1] };
                 self.text(x + 12.0, y + h - 48.0, w - 24.0, 19.0, &lines[0], 14.0, 600, 0xffffff);
@@ -518,7 +530,7 @@ impl Maker {
                 let edge = if large { EDGE } else { 10.0 };
                 let mut tx = x + 14.0;
                 if let Some(a) = art.filter(|_| t.show_icon) {
-                    self.put(x + 10.0, y + (h - 44.0) / 2.0, 44.0, 44.0, Draw::Picture { art: a, radius: 10.0, shade: false }, None);
+                    self.put(x + 10.0, y + (h - 44.0) / 2.0, 44.0, 44.0, Draw::Picture { art: a, round: ALL, radius: 10.0, shade: false }, None);
                     tx = x + 62.0;
                 } else if t.show_icon {
                     self.disc(x + edge, top, 40.0, on.disc, &icon, 40.0 * ICON, on.icon, None);
@@ -692,7 +704,7 @@ impl Maker {
     /// What plays, as a square; without a picture the icon in its place.
     fn cover(&mut self, l: &Look, art: Option<Arc<Art>>, icon: &str, (x, y): (f32, f32), side: f32, radius: f32) {
         match art {
-            Some(art) => self.put(x, y, side, side, Draw::Picture { art, radius, shade: false }, None),
+            Some(art) => self.put(x, y, side, side, Draw::Picture { art, round: ALL, radius, shade: false }, None),
             None => {
                 self.put(x, y, side, side, Draw::Tile { color: l.disc, radius, raised: false, glow: None }, None);
                 self.icon(x, y, side, side, icon, side * 0.42, l.icon);
@@ -913,7 +925,7 @@ impl Maker {
         // as large as it fits between them
         let room = w - 2.0 * side - 6.0;
         let fits = |size: f32| measure(value, font(size, 600, self.s)) as f32 / self.s <= room - 2.0;
-        let size = [1.0, 0.92, 0.84, 0.76, 0.68].into_iter().map(|k| size * k).find(|s| fits(*s)).unwrap_or(size * 0.6);
+        let size = [1.0, 0.92, 0.84, 0.76, 0.68, 0.6, 0.54].into_iter().map(|k| size * k).find(|s| fits(*s)).unwrap_or(size * 0.54);
         self.centered(x + side + 3.0, y - 4.0, room, side + 8.0, value, size, 600, l.text);
     }
 

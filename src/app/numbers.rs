@@ -12,6 +12,7 @@ use windowsill::core::home::{number, reading, short_name, value};
 use windowsill::core::limit::{typed, Limit};
 use windowsill::core::pc::is_own;
 use windowsill::core::protocol::{self, Device};
+use windowsill::core::tiles::counts;
 
 /// The integration has answered questions about the last day since this version.
 const SINCE: (u64, u64) = (0, 8);
@@ -30,21 +31,19 @@ fn seconds() -> i64 {
     chrono::Utc::now().timestamp()
 }
 
-/// Whether it is a number at all, even while there is none.
-fn counts(d: &Device) -> bool {
-    d.kind == "sensor" && (value(d).is_some() || d.unit.is_some())
-}
-
 impl App {
     fn answers_history(&self) -> bool {
         self.integration.as_ref().is_some_and(|v| (v.major, v.minor) >= SINCE)
     }
 
-    /// Asks for the last day of the sensor whose page is open, if it is not here yet.
-    pub(super) fn want_day(&mut self) {
-        let Some(id) = self.page_device().filter(|_| self.is_online() && self.answers_history()) else {
-            return;
-        };
+    /// Asks for the last day of the sensors whose graph is shown, if it is not here yet.
+    pub(super) fn want_days(&mut self) {
+        if self.is_online() && self.answers_history() {
+            self.page_device().into_iter().chain(self.large_tiles()).for_each(|id| self.want_day(id));
+        }
+    }
+
+    fn want_day(&mut self, id: String) {
         let now = sys::mono_ms();
         let fresh = self.days.get(&id).is_some_and(|d| now < d.0 + FRESH_MS);
         if fresh || is_own(&id) || !self.device(&id).is_some_and(|d| counts(&d)) {
@@ -74,15 +73,14 @@ impl App {
         self.days.insert(id, (sys::mono_ms(), known));
     }
 
-    /// For the page that is open.
-    pub(super) fn graph(&self) -> Option<Arc<Graph>> {
-        let id = self.page_device().filter(|id| !is_own(id))?;
-        let d = self.device(&id).filter(counts)?;
+    /// The last day of a sensor.
+    pub(super) fn graph(&self, id: &str) -> Option<Arc<Graph>> {
+        let d = self.device(id).filter(|d| !is_own(id) && counts(d))?;
         // (a minute is less than a pixel; without this the page would never be the same twice)
         let now = seconds() / 60 * 60 + 60;
-        Some(Arc::new(match self.days.get(&id).map(|k| &k.1) {
+        Some(Arc::new(match self.days.get(id).map(|k| &k.1) {
             Some(Known::Day(day)) => {
-                let limit = self.settings.limits.get(&id).copied().unwrap_or_default();
+                let limit = self.settings.limits.get(id).copied().unwrap_or_default();
                 Graph::Day { day: day.clone(), now, unit: d.unit.clone(), limit, noon: sys::twelve_hours() }
             }
             Some(Known::Nothing) => Graph::Words("Home Assistant has no history of this sensor."),

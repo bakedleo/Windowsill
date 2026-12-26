@@ -358,7 +358,7 @@ impl Maker {
 
     fn device_icon(&mut self, p: &Palette, room: &Room, id: &str, d: &Device, usable: bool, y: f32) {
         if let Some((_, art)) = room.art.iter().find(|(of, _)| of == id && usable) {
-            self.put(20.0, y + 9.0, 34.0, 34.0, Draw::Picture { art: art.clone(), radius: 5.0, shade: false }, None);
+            self.put(20.0, y + 9.0, 34.0, 34.0, Draw::Picture { art: art.clone(), round: crate::app::paint::ALL, radius: 5.0, shade: false }, None);
             return;
         }
         let on = d.on == Some(true);

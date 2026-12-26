@@ -20,6 +20,10 @@ fn argb(c: u32, alpha: u8) -> u32 {
     (alpha << 24) | (c & 0xffffff)
 }
 
+/// Which corners are round: at the top left, and on clockwise.
+pub type Corners = [bool; 4];
+pub const ALL: Corners = [true; 4];
+
 pub struct G {
     g: *mut GpGraphics,
 }
@@ -38,20 +42,64 @@ impl G {
     }
 
     unsafe fn path(x: f32, y: f32, w: f32, h: f32, r: f32) -> *mut GpPath {
+        Self::path_with(x, y, w, h, r, ALL)
+    }
+
+    /// Only these corners are round.
+    unsafe fn path_with(x: f32, y: f32, w: f32, h: f32, r: f32, round: Corners) -> *mut GpPath {
         let mut p = std::ptr::null_mut();
         let _ = GdipCreatePath(FillModeAlternate, &mut p);
         let r = r.min(w / 2.0).min(h / 2.0);
-        if r <= 0.5 {
+        if r <= 0.5 || round == [false; 4] {
             let _ = GdipAddPathRectangle(p, x, y, w, h);
         } else {
             let d = r * 2.0;
-            let _ = GdipAddPathArc(p, x, y, d, d, 180.0, 90.0);
-            let _ = GdipAddPathArc(p, x + w - d, y, d, d, 270.0, 90.0);
-            let _ = GdipAddPathArc(p, x + w - d, y + h - d, d, d, 0.0, 90.0);
-            let _ = GdipAddPathArc(p, x, y + h - d, d, d, 90.0, 90.0);
+            let corners = [((x, y), (x, y), 180.0), ((x + w - d, y), (x + w, y), 270.0), ((x + w - d, y + h - d), (x + w, y + h), 0.0), ((x, y + h - d), (x, y + h), 90.0)];
+            for ((arc, at, from), round) in corners.into_iter().zip(round) {
+                if round {
+                    let _ = GdipAddPathArc(p, arc.0, arc.1, d, d, from, 90.0);
+                } else {
+                    let _ = GdipAddPathLine(p, at.0, at.1, at.0, at.1);
+                }
+            }
             let _ = GdipClosePathFigure(p);
         }
         p
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn round_some(&self, x: i32, y: i32, w: i32, h: i32, r: f32, round: Corners, color: u32, alpha: u8) {
+        unsafe {
+            let p = Self::path_with(x as f32, y as f32, w as f32, h as f32, r, round);
+            let mut b = std::ptr::null_mut();
+            let _ = GdipCreateSolidFill(argb(color, alpha), &mut b);
+            let _ = GdipFillPath(self.g, b as *mut GpBrush, p);
+            let _ = GdipDeleteBrush(b as *mut GpBrush);
+            let _ = GdipDeletePath(p);
+        }
+    }
+
+    /// Light on a rectangle with round corners, from below its lower edge: `strength` there, gone toward the top.
+    #[allow(clippy::too_many_arguments)]
+    pub fn round_light(&self, x: i32, y: i32, w: i32, h: i32, r: f32, color: u32, strength: f32) {
+        unsafe {
+            let (cx, cy, rx, ry) = (x as f32 + w as f32 / 2.0, y as f32 + h as f32 * 1.1, w as f32 * 0.94, h as f32 * 0.9);
+            let mut light = std::ptr::null_mut();
+            let _ = GdipCreatePath(FillModeAlternate, &mut light);
+            let _ = GdipAddPathEllipse(light, cx - rx, cy - ry, 2.0 * rx, 2.0 * ry);
+            let mut brush = std::ptr::null_mut();
+            let _ = GdipCreatePathGradientFromPath(light, &mut brush);
+            if !brush.is_null() {
+                let _ = GdipSetPathGradientCenterColor(brush, argb(color, (strength.clamp(0.0, 1.0) * 255.0).round() as u8));
+                let (edge, mut n) = ([argb(color, 0)], 1);
+                let _ = GdipSetPathGradientSurroundColorsWithCount(brush, edge.as_ptr(), &mut n);
+                let p = Self::path(x as f32, y as f32, w as f32, h as f32, r);
+                let _ = GdipFillPath(self.g, brush as *mut GpBrush, p);
+                let _ = GdipDeletePath(p);
+                let _ = GdipDeleteBrush(brush as *mut GpBrush);
+            }
+            let _ = GdipDeletePath(light);
+        }
     }
 
     pub fn round_rect(&self, x: i32, y: i32, w: i32, h: i32, r: f32, color: u32, alpha: u8) {
@@ -143,17 +191,15 @@ impl G {
         }
     }
 
-    /// A rectangle with round corners, filled with `fill` from the bottom up to `level` (0 to 1) and with
-    /// `back` above that.
+    /// A rectangle with round corners, filled from the bottom up to `level` (0 to 1) and with `back` above that.
+    /// `fill`: its color at the bottom, and where it ends.
     #[allow(clippy::too_many_arguments)]
-    pub fn round_level(&self, x: i32, y: i32, w: i32, h: i32, r: f32, back: u32, fill: u32, level: f32, across: bool) {
-        self.round_rect(x, y, w, h, r, back, 255);
+    pub fn round_level(&self, x: i32, y: i32, w: i32, h: i32, r: f32, round: Corners, back: u32, fill: (u32, u32), level: f32, across: bool) {
+        self.round_some(x, y, w, h, r, round, back, 255);
         if level <= 0.0 {
             return;
         }
-        if level >= 1.0 {
-            return self.round_rect(x, y, w, h, r, fill, 255);
-        }
+        let level = level.min(1.0);
         unsafe {
             // a gradient that changes at one place: so the round corners stay smooth
             let (a, b) = match across {
@@ -162,16 +208,18 @@ impl G {
                 false => (PointF { X: x as f32, Y: y as f32 - 1.0 }, PointF { X: x as f32, Y: (y + h) as f32 + 1.0 }),
             };
             let mut brush = std::ptr::null_mut();
-            let _ = GdipCreateLineBrush(&a, &b, argb(back, 255), argb(fill, 255), WrapModeTileFlipXY, &mut brush);
+            let _ = GdipCreateLineBrush(&a, &b, argb(back, 255), argb(fill.0, 255), WrapModeTileFlipXY, &mut brush);
             if brush.is_null() {
                 return;
             }
             let long = if across { w } else { h } as f32;
             let edge = ((long * (1.0 - level)).round() + 1.0) / (long + 2.0);
-            let colors = [argb(back, 255), argb(back, 255), argb(fill, 255), argb(fill, 255)];
+            // (what is not filled is there already)
+            let edge = if level >= 1.0 { 0.0005 } else { edge };
+            let colors = [argb(fill.1, 0), argb(fill.1, 0), argb(fill.1, 255), argb(fill.0, 255)];
             let places = [0.0, edge, (edge + 0.0005).min(1.0), 1.0];
             let _ = GdipSetLinePresetBlend(brush, colors.as_ptr(), places.as_ptr(), 4);
-            let p = Self::path(x as f32, y as f32, w as f32, h as f32, r);
+            let p = Self::path_with(x as f32, y as f32, w as f32, h as f32, r, round);
             let _ = GdipFillPath(self.g, brush as *mut GpBrush, p);
             let _ = GdipDeleteBrush(brush as *mut GpBrush);
             let _ = GdipDeletePath(p);

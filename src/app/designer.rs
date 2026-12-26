@@ -18,7 +18,7 @@ use windowsill::core::pc;
 use windowsill::core::picture::Way;
 use windowsill::core::protocol::Device;
 use windowsill::core::shortcut::{self, Shortcut};
-use windowsill::core::tiles::{self, first_size, grid_step, Layout, Page, Size, Tile, COLUMNS, ROWS};
+use windowsill::core::tiles::{self, first_size, grid_step, Layout, Page, Size, Style, Tile, COLUMNS, ROWS, STYLES};
 use windowsill::core::watch::{self, When};
 use windowsill::core::{glyph, risk};
 
@@ -253,9 +253,11 @@ impl App {
     }
 
     /// For trying things out: a tile in the size with this number.
-    pub fn pretend_tile(&mut self, page: usize, id: &str, size: usize, hidden: &[&str]) {
+    /// `with`: "icon" and "name" hide these, the name of a style draws it in that.
+    pub fn pretend_tile(&mut self, page: usize, id: &str, size: usize, with: &[&str]) {
         let Some(mut t) = self.tile_for(id) else { return log::warn!("script: no {id}") };
-        t.show(!hidden.contains(&"icon"), !hidden.contains(&"name"));
+        t.show(!with.contains(&"icon"), !with.contains(&"name"));
+        t.style = STYLES.iter().find(|x| with.contains(&x.1)).map(|x| x.0);
         t.size = self.sizes(&t).get(size).copied().unwrap_or(t.size);
         while self.settings.popup.pages.len() <= page {
             self.settings.popup.pages.push(Page::default());
@@ -295,6 +297,9 @@ impl App {
             "tidy" => self.design("", |l| l.close_gaps(page)),
             "icon" => self.change_tile("", |t| t.show(i == 1, t.show_name)),
             "name" => self.change_tile("", |t| t.show(t.show_icon, i == 1)),
+            // (the first is the one of the popup)
+            "style" => self.change_tile("", |t| t.style = i.checked_sub(1).and_then(|i| STYLES.get(i)).map(|x| x.0)),
+            "popup-style" => self.design("", |l| l.style = STYLES.get(i).map_or(l.style, |x| x.0)),
             "part" => self.change_card(|c| {
                 let offered = c.all().iter().filter(|p| c.offers(p.0)).nth(i);
                 if let Some(p) = offered {
@@ -616,6 +621,9 @@ impl App {
         w.set_d_columns(popup.columns as i32);
         w.set_d_lines(popup.rows as i32);
         w.set_d_scale(self.settings.popup_size() as i32);
+        let place = |style: Style| STYLES.iter().position(|x| x.0 == style).unwrap_or(0);
+        w.set_d_popup_style(place(popup.style) as i32);
+        renew(w.get_d_styles(), STYLES.iter().map(|x| s(x.1)).collect(), |m| w.set_d_styles(m));
         w.set_d_ask(self.assistant().0);
         w.set_d_bar(self.settings.assistant.bar as i32);
         w.set_d_page(page as i32);
@@ -657,6 +665,9 @@ impl App {
             w.set_d_show_icon(t.show_icon);
             w.set_d_show_name(t.show_name);
             w.set_d_is_card(t.card.is_some());
+            let first = format!("Default ({})", STYLES[place(popup.style)].1);
+            renew(w.get_d_tile_styles(), [first.as_str()].into_iter().chain(STYLES.iter().map(|x| x.1)).map(s).collect(), |m| w.set_d_tile_styles(m));
+            w.set_d_tile_style(t.style.map_or(0, |x| place(x) as i32 + 1));
             let mut monitors = vec![];
             if let Some(Card::Picture(p)) = &t.card {
                 let screens = self.facts.as_ref().map_or(&[][..], |f| &f.screens);

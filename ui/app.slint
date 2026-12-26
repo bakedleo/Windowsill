@@ -294,6 +294,10 @@ export component SettingsWindow inherits Window {
     in property <[string]> d-monitors;
     in property <int> d-monitor;
     in property <int> d-way;
+    in property <[string]> d-styles;
+    in property <int> d-popup-style;
+    in property <[string]> d-tile-styles;
+    in property <int> d-tile-style;
     in property <[PartRow]> d-parts;
     callback d-option(string, int);
     callback d-room-page(string);
@@ -724,6 +728,10 @@ export component SettingsWindow inherits Window {
                 monitors: root.d-monitors;
                 monitor: root.d-monitor;
                 way: root.d-way;
+                styles: root.d-styles;
+                popup-style: root.d-popup-style;
+                tile-styles: root.d-tile-styles;
+                tile-style: root.d-tile-style;
                 parts: root.d-parts;
                 option(a, b) => { root.d-option(a, b); }
                 room-page(a) => { root.d-room-page(a); }

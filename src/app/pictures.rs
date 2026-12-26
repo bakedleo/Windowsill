@@ -1,5 +1,6 @@
 //! Pictures from Home Assistant: covers of what plays, and what cameras see.
 
+use crate::app::paint::Corners;
 use base64::Engine;
 use image::imageops::FilterType;
 use image::RgbaImage;
@@ -14,8 +15,9 @@ const READY: usize = 4;
 /// One that was not needed for so many pictures is no longer shown anywhere.
 const UNUSED: u32 = 30;
 
-/// Width, height, radius of the corners, and whether its lower part is darkened for words on it.
-type Cut = (u32, u32, u32, bool);
+/// Width, height, radius of the corners and which of them are round, and whether its lower part is darkened for
+/// words on it.
+type Cut = (u32, u32, u32, Corners, bool);
 
 /// A part of the picture (x, y, width and height, from 0 to 1), and how many pixels a window has for it.
 pub type Look = ([f64; 4], (u32, u32));
@@ -139,8 +141,8 @@ impl Art {
     }
 
     /// The picture as premultiplied ARGB, filling `w` x `h` pixels: what is too much is cut off.
-    pub fn cut(&self, w: u32, h: u32, radius: u32, shade: bool) -> Arc<Vec<u32>> {
-        let cut = (w.max(1), h.max(1), radius, shade);
+    pub fn cut(&self, w: u32, h: u32, radius: u32, round: Corners, shade: bool) -> Arc<Vec<u32>> {
+        let cut = (w.max(1), h.max(1), radius, round, shade);
         let mut now = self.lock();
         if let Some(r) = now.ready.iter_mut().find(|r| r.0 == cut) {
             r.2 = 0;
@@ -158,7 +160,7 @@ impl Art {
     }
 }
 
-fn draw(whole: &RgbaImage, (w, h, radius, shade): Cut) -> Vec<u32> {
+fn draw(whole: &RgbaImage, (w, h, radius, round, shade): Cut) -> Vec<u32> {
     let (iw, ih) = (whole.width() as f32, whole.height() as f32);
     let k = (iw / w as f32).min(ih / h as f32);
     let (cw, ch) = ((w as f32 * k).max(1.0), (h as f32 * k).max(1.0));
@@ -170,7 +172,13 @@ fn draw(whole: &RgbaImage, (w, h, radius, shade): Cut) -> Vec<u32> {
         .map(|(x, y, p)| {
             // how far outside of the round corner this pixel is
             let far = |v: u32, all: u32| (radius - (v as f32 + 0.5)).max(v as f32 + 0.5 - (all as f32 - radius)).max(0.0);
-            let edge = (radius + 0.5 - far(x, w).hypot(far(y, h))).clamp(0.0, 1.0);
+            let corner = match (x < w / 2, y < h / 2) {
+                (true, true) => 0,
+                (false, true) => 1,
+                (false, false) => 2,
+                (true, false) => 3,
+            };
+            let edge = if round[corner] { (radius + 0.5 - far(x, w).hypot(far(y, h))).clamp(0.0, 1.0) } else { 1.0 };
             let a = (p[3] as f32 * edge).round() as u32;
             let down = (y as f32 / h as f32 - 0.35).max(0.0) / 0.65;
             let light = if shade { 1.0 - 0.82 * down.min(1.0).powf(0.8) } else { 1.0 };

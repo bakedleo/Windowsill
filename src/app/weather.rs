@@ -8,6 +8,7 @@ use chrono::{DateTime, Local, NaiveDate};
 use std::sync::Arc;
 use windowsill::core::home::with_unit;
 use windowsill::core::protocol::{self, Device, Hour, Weekday};
+use windowsill::core::tiles::Size;
 
 /// The integration has known the weather since this version.
 const SINCE: (u64, u64) = (0, 15);
@@ -49,9 +50,17 @@ pub fn icon(sky: &str) -> &'static str {
 }
 
 /// Whole degrees: nobody plans with tenths.
-fn degrees(t: Option<f64>) -> String {
+pub fn degrees(t: Option<f64>) -> String {
     // (not "-0")
     t.map_or("–".into(), |t| format!("{}°", t.round() as i64))
+}
+
+impl Forecast {
+    /// From today on.
+    pub fn coming(&self) -> Vec<(NaiveDate, &Weekday)> {
+        let today = Local::now().date_naive();
+        self.days.iter().filter_map(|d| Some((d.day.parse().ok()?, d))).filter(|d| d.0 >= today).collect()
+    }
 }
 
 /// "34°"
@@ -60,12 +69,14 @@ pub fn now(d: &Device) -> Option<String> {
 }
 
 impl App {
-    /// Asks for the forecast of the weather service whose page is open, if it is not here yet.
-    pub(super) fn want_forecast(&mut self) {
-        let knows = self.integration.as_ref().is_some_and(|v| (v.major, v.minor) >= SINCE);
-        let Some(id) = self.page_device().filter(|_| self.is_online() && knows) else {
-            return;
-        };
+    /// Asks for the forecasts that are shown, if they are not here yet.
+    pub(super) fn want_forecasts(&mut self) {
+        if self.is_online() && self.integration.as_ref().is_some_and(|v| (v.major, v.minor) >= SINCE) {
+            self.page_device().into_iter().chain(self.large_tiles()).for_each(|id| self.want_forecast(id));
+        }
+    }
+
+    fn want_forecast(&mut self, id: String) {
         let now = sys::mono_ms();
         if self.forecasts.get(&id).is_some_and(|f| now < f.0 + FRESH_MS) || !self.device(&id).is_some_and(|d| d.kind == "weather") {
             return;
@@ -81,9 +92,13 @@ impl App {
         self.refresh();
     }
 
-    /// For the page that is open.
-    pub(super) fn forecast(&self) -> Option<Arc<Forecast>> {
-        self.page_device().and_then(|id| self.forecasts.get(&id)).map(|f| f.1.clone())
+    pub(super) fn forecast(&self, id: &str) -> Option<Arc<Forecast>> {
+        self.forecasts.get(id).map(|f| f.1.clone())
+    }
+
+    /// The devices on the popup that show more than their state.
+    pub(super) fn large_tiles(&self) -> Vec<String> {
+        self.settings.popup.tiles().filter(|t| matches!(t.size, Size::Large | Size::Banner)).map(|t| t.device.clone()).collect()
     }
 }
 
@@ -130,7 +145,7 @@ impl Maker {
             y += HOUR + 8.0;
         }
         let today = Local::now().date_naive();
-        let days: Vec<(NaiveDate, &Weekday)> = f.days.iter().filter_map(|d| Some((d.day.parse().ok()?, d))).filter(|d| d.0 >= today).collect();
+        let days = f.coming();
         if !days.is_empty() {
             card(self, y, DAY * days.len() as f32 + 12.0);
             for (i, (day, d)) in days.iter().enumerate() {

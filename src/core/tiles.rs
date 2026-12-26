@@ -44,6 +44,35 @@ impl Size {
     }
 }
 
+/// How a tile is drawn. A new one needs its name in `STYLES` and its drawing in src/app/styles.rs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Style {
+    Fill,
+    Number,
+    Rail,
+    Split,
+    Ambient,
+    Ruler,
+    Keys,
+    /// The first one there was. (Also for a style of a later version.)
+    #[default]
+    #[serde(other)]
+    Classic,
+}
+
+/// All of them with their names, in the order they are offered in.
+pub const STYLES: [(Style, &str); 8] = [
+    (Style::Classic, "Classic"),
+    (Style::Fill, "Fill"),
+    (Style::Number, "Big Number"),
+    (Style::Rail, "Rail"),
+    (Style::Split, "Split"),
+    (Style::Ambient, "Ambient"),
+    (Style::Ruler, "Ruler"),
+    (Style::Keys, "Keys"),
+];
+
 /// Before the number of a card, in place of the id of a device.
 pub const CARD: &str = "card:";
 
@@ -56,6 +85,9 @@ pub struct Tile {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub card: Option<Card>,
     pub size: Size,
+    /// None: the one of the popup.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<Style>,
     pub col: usize,
     pub row: usize,
     /// As last seen, to show the tile before Home Assistant has answered.
@@ -77,6 +109,7 @@ impl Default for Tile {
             device: text(),
             card: None,
             size: Size::default(),
+            style: None,
             col: 0,
             row: 0,
             name: text(),
@@ -119,6 +152,8 @@ pub struct Page {
 pub struct Layout {
     pub columns: usize,
     pub rows: usize,
+    /// Of all tiles that have none of their own.
+    pub style: Style,
     /// Always at least one.
     pub pages: Vec<Page>,
 }
@@ -126,7 +161,7 @@ pub struct Layout {
 impl Default for Layout {
     /// About the shape of an iPhone.
     fn default() -> Self {
-        Layout { columns: 4, rows: 8, pages: vec![Page::default()] }
+        Layout { columns: 4, rows: 8, style: Style::default(), pages: vec![Page::default()] }
     }
 }
 
@@ -373,7 +408,9 @@ pub fn sizes(d: &Device, columns: usize) -> Vec<Size> {
         "media_player" | "climate" | "cover" | "valve" | "vacuum" | "humidifier" | "number" | "input_number" => true,
         "light" => tall || d.can_color || d.can_temp,
         "fan" => tall,
-        "camera" => true,
+        "camera" | "weather" => true,
+        "select" | "input_select" => !d.modes.is_empty(),
+        "sensor" => counts(d),
         _ => false,
     };
     if large {
@@ -383,10 +420,15 @@ pub fn sizes(d: &Device, columns: usize) -> Vec<Size> {
     if full && (tall || matches!(d.kind.as_str(), "media_player" | "climate" | "select" | "input_select")) {
         out.push(Size::Row);
     }
-    if full && matches!(d.kind.as_str(), "media_player" | "camera") {
+    if full && matches!(d.kind.as_str(), "media_player" | "camera" | "weather") {
         out.push(Size::Banner);
     }
     out
+}
+
+/// Whether a sensor is a number at all, even while there is none. (Home Assistant remembers its last day.)
+pub fn counts(d: &Device) -> bool {
+    d.kind == "sensor" && (crate::core::home::value(d).is_some() || d.unit.is_some())
 }
 
 /// The size a device starts with.
@@ -572,9 +614,29 @@ mod tests {
         assert_eq!(sizes(&d("light"), 4), [Small, Wide]);
         let dim = Device { can_dim: true, on: Some(true), brightness: Some(40), ..d("light") };
         assert_eq!((sizes(&dim, 4), level(&dim)), (vec![Small, Wide, Tall, Large, Row], Some((40, 1))));
+        // with a graph, with the forecast, with a list
+        let number = Device { unit: Some("°F".into()), ..d("sensor") };
+        assert_eq!((sizes(&number, 4), sizes(&d("sensor"), 4)), (vec![Small, Wide, Large], vec![Small, Wide]));
+        assert_eq!((sizes(&d("weather"), 4), sizes(&d("weather"), 3)), (vec![Small, Wide, Large, Banner], vec![Small, Wide, Large]));
+        let list = Device { modes: vec![Default::default()], ..d("select") };
+        assert_eq!(sizes(&list, 4), [Small, Wide, Large, Row]);
         for k in ["scene", "light", "climate", "media_player", "lock", "sensor"] {
             assert!(sizes(&d(k), 3).contains(&first_size(&d(k))));
         }
+    }
+
+    #[test]
+    fn a_tile_has_the_style_of_the_popup_or_its_own() {
+        // (as written before there were styles)
+        let l: Layout = serde_json::from_str(r#"{"columns":4,"rows":8,"pages":[{"name":"","tiles":[{"device":"a","size":"small"}]}]}"#).unwrap();
+        assert_eq!((l.style, l.tile("a").unwrap().style), (Style::Classic, None));
+        assert!(!serde_json::to_string(l.tile("a").unwrap()).unwrap().contains("style"));
+        let t = Tile { style: Some(Style::Split), ..tile("a", Small, 0, 0) };
+        assert_eq!(serde_json::from_str::<Tile>(&serde_json::to_string(&t).unwrap()).unwrap(), t);
+        assert_eq!(serde_json::from_str::<Style>(r#""marble""#).unwrap(), Style::Classic);
+        // each once, the usual one first
+        assert_eq!(STYLES[0].0, Style::default());
+        assert!((1..STYLES.len()).all(|i| !STYLES[..i].iter().any(|s| s.0 == STYLES[i].0)));
     }
 
     #[test]

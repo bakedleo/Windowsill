@@ -124,6 +124,15 @@ fn house() -> Vec<(&'static str, &'static str, Vec<(&'static str, Device)>)> {
                         ..d("cover", "Patio shutter")
                     },
                 ),
+                (
+                    "select.scenes",
+                    Device {
+                        icon: s("mdi:palette"),
+                        modes: modes(&[("morning", "Morning"), ("bright", "Bright"), ("dinner", "Dinner"), ("relax", "Relax"), ("movie", "Movie"), ("night", "Night")]),
+                        mode: s("relax"),
+                        ..d("select", "Living Room Scene")
+                    },
+                ),
                 ("scene.movie", Device { icon: s("mdi:movie-open"), ..d("scene", "Movie night") }),
             ],
         ),
@@ -134,6 +143,18 @@ fn house() -> Vec<(&'static str, &'static str, Vec<(&'static str, Device)>)> {
                 ("light.counter", light("Counter lights", false, 0)),
                 ("switch.coffee", Device { on: Some(false), icon: s("mdi:coffee-maker"), ..d("switch", "Coffee maker") }),
                 ("sensor.kitchen_temperature", sensor("Kitchen Temperature", "temperature", "mdi:thermometer", "71.4", "°F")),
+                (
+                    "input_number.timer",
+                    Device {
+                        icon: s("mdi:timer-outline"),
+                        target: Some(25.0),
+                        min: Some(0.0),
+                        max: Some(60.0),
+                        step: Some(5.0),
+                        unit: s("min"),
+                        ..d("input_number", "Oven Timer")
+                    },
+                ),
                 ("sensor.kitchen_humidity", sensor("Kitchen Humidity", "humidity", "mdi:water-percent", "43", "%")),
             ],
         ),
@@ -153,6 +174,20 @@ fn house() -> Vec<(&'static str, &'static str, Vec<(&'static str, Device)>)> {
                 ),
                 ("light.bedside", Device { icon: s("mdi:lamp"), ..light("Bedside lamp", false, 0) }),
                 ("fan.ceiling", Device { on: Some(true), icon: s("mdi:ceiling-fan"), level: Some(66), steps: Some(3), can: all(&["level"]), ..d("fan", "Ceiling fan") }),
+                (
+                    "humidifier.bedroom",
+                    Device {
+                        on: Some(true),
+                        current: Some(42.0),
+                        target: Some(45.0),
+                        min: Some(30.0),
+                        max: Some(70.0),
+                        step: Some(5.0),
+                        modes: modes(&[("normal", "Normal"), ("sleep", "Sleep")]),
+                        mode: s("normal"),
+                        ..d("humidifier", "Humidifier")
+                    },
+                ),
                 ("binary_sensor.window", Device { class: s("window"), state: s("off"), ..d("binary_sensor", "Bedroom window") }),
             ],
         ),

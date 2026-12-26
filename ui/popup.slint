@@ -136,6 +136,11 @@ export component PopupPage inherits Rectangle {
     in property <int> monitor;
     in property <int> way;
     in property <[PartRow]> parts;
+    // how tiles are drawn: the names, the one of the popup, and what a tile can have (the first: that of the popup)
+    in property <[string]> styles;
+    in property <int> popup-style;
+    in property <[string]> tile-styles;
+    in property <int> tile-style;
     callback option(string, int);
     callback room-page(string);
     // it is a button of the user's own
@@ -559,6 +564,8 @@ export component PopupPage inherits Rectangle {
                             clicked => { root.set-size(i); }
                         }
                     }
+                    Text { text: "Style"; color: Look.text; }
+                    Pick { model: root.tile-styles; current-index: root.tile-style; accessible-label: "Style of the Tile"; selected => { root.option("style", self.current-index); } }
                     if root.risk != "": Choice { text: "Ask Before " + root.risk; on: root.asks; toggled(on) => { root.set-asks(on); } }
                     Rectangle { height: 2px; }
                     if root.is-card: Button { text: "Duplicate"; clicked => { root.option("copy", 0); } }
@@ -568,6 +575,8 @@ export component PopupPage inherits Rectangle {
                 SectionTitle { text: "Popup"; }
                 Stepper { label: "Columns"; value: root.columns; step(up) => { root.grid-step(true, up); } }
                 Stepper { label: "Rows"; value: root.lines; step(up) => { root.grid-step(false, up); } }
+                Text { text: "Style"; color: Look.text; }
+                Pick { model: root.styles; current-index: root.popup-style; accessible-label: "Style of the Popup"; selected => { root.option("popup-style", self.current-index); } }
                 Text { text: "Size"; color: Look.text; }
                 Slide { title: "Size of the Popup"; title-width: 0px; value: root.scale; least: 60; most: 130; middle: 100; step: 5; shown: root.scale + "%"; moved(v) => { root.set-scale(v); } }
                 if root.ask: VerticalLayout {

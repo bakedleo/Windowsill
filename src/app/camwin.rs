@@ -322,7 +322,7 @@ fn picture(dc: HDC, art: &Art, zoom: Zoom, (w, h): (i32, i32), shape: f64) {
     };
     if !seen.as_ref().is_some_and(|s| whole(s)) {
         if let Some((aw, ah)) = art.size() {
-            stretch(dc, &art.cut(aw, ah, 0, false), aw, ah, place([0.0, 0.0, 1.0, 1.0]));
+            stretch(dc, &art.cut(aw, ah, 0, crate::app::paint::ALL, false), aw, ah, place([0.0, 0.0, 1.0, 1.0]));
         }
     }
     if let Some(s) = seen {
