@@ -254,7 +254,7 @@ pub fn wish(w: Wish, seq: Option<i64>) {
 fn pretend_sound() -> Sound {
     let all = |n: &[&str]| n.iter().map(|n| n.to_string()).collect::<Vec<_>>();
     let one = |n: &str| Some(n.to_string());
-    Sound { outputs: all(&["Speakers", "Headset"]), inputs: all(&["Headset microphone", "Webcam"]), output: one("Speakers"), output_calls: one("Headset"), input: one("Webcam"), input_calls: one("Headset microphone") }
+    Sound { outputs: all(&["Speakers", "Headset", "Speakers (2- USB Audio Device with a Long Name)"]), inputs: all(&["Headset microphone", "Webcam"]), output: one("Speakers"), output_calls: one("Headset"), input: one("Webcam"), input_calls: one("Headset microphone") }
 }
 
 fn words(a: PcAction, e: &windows::core::Error) -> String {

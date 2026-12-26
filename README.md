@@ -22,8 +22,9 @@ the ones you use on a popup beside the clock, and arrange them as you like, on a
 
 You design the popup under *Settings > Popup*: drag a device to any spot, drag it off to remove it. Pages can have
 names, tiles a name, an icon and a size of your choice, and the grid as many columns and rows as fit the screen.
-Volume, monitors off, lock and sleep of the PC itself can be tiles too, and a keyboard shortcut of your choice can open
-the popup. A text box for the assistant can be at its top or bottom: type into it as soon as the popup is open, and Enter
+The PC itself has tiles too: the picture of each monitor (NVIDIA and Windows), sound output and input, volume, media, and lock,
+sleep and the other power buttons. Drag along a wide tile with a level, or up a tall one, to change it.
+A keyboard shortcut of your choice can open the popup. A text box for the assistant can be at its top or bottom: type into it as soon as the popup is open, and Enter
 opens the chat with the answer.
 
 What a speaker plays shows with its cover, from a small tile up to one with buttons for play and the next song. Its page
@@ -41,7 +42,7 @@ fourth takes the place of the oldest.
 
 A button of your own runs several commands, one after the other. *New Button* under the list of devices makes
 one: each step is a device and what it should do, or a wait of some seconds. Everything shared with the PC
-can be used, and the PC's own volume, monitors, lock and sleep. While it runs, the tile shows how far it is;
+can be used, and the PC's own controls. While it runs, the tile shows how far it is;
 right-click it to see each step, or to stop it. If a step fails you are told which one, and the others still run,
 unless you choose that it stops there. A button that unlocks or opens something asks first.
 
