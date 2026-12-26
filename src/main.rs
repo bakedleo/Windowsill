@@ -137,7 +137,6 @@ fn main() {
     if !app::sys::is_demo() {
         app::updater::cleanup_old();
         app::sys::name_the_exe();
-        app::shortcuts::update_uninstaller();
         app::sys::sync_installed_version();
     }
     app::paint::startup();

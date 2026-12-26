@@ -108,6 +108,8 @@ impl App {
             }
             if now >= self.started + 60_000 && !std::mem::replace(&mut self.background.tidied, true) {
                 tidy();
+                let icon = crate::app::theme::icon();
+                std::thread::spawn(move || crate::app::shortcuts::update_uninstaller(icon));
             }
             self.tell_of_it(now);
             self.tell_of_update(now);
