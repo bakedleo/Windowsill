@@ -355,6 +355,109 @@ def _describe_media(hass: HomeAssistant, state: State) -> dict[str, Any]:
     return out
 
 
+def _tilts(state: State) -> bool:
+    F = CoverEntityFeature
+    return bool(_features(state) & (F.OPEN_TILT | F.CLOSE_TILT | F.SET_TILT_POSITION))
+
+
+def _only_tilts(state: State) -> bool:
+    """Return whether all a cover does is turn its slats: it does not go up and down."""
+    F = CoverEntityFeature
+    return _tilts(state) and not _features(state) & (F.OPEN | F.CLOSE | F.SET_POSITION)
+
+
+def _tilt_open(state: State) -> int | None:
+    """Return where the slats let the light in, if the cover says so."""
+    at = state.attributes.get("open_tilt_position")
+    return at if type(at) is int and 0 <= at <= 100 else None
+
+
+def _tilt_closed(state: State) -> list[int]:
+    """Return where the slats are closed, if the cover says so. Some close both ways."""
+    at = state.attributes.get("closed_tilt_positions")
+    return (
+        sorted({p for p in at if type(p) is int and 0 <= p <= 100}) if isinstance(at, (list, tuple)) else []
+    )
+
+
+def _describe_tilt(state: State) -> dict[str, Any]:
+    at = _tilt_open(state)
+    return {
+        "open": 100 if at is None else at,
+        "closed": _tilt_closed(state) or [0],
+        "set": bool(_features(state) & CoverEntityFeature.SET_TILT_POSITION),
+        **_some(now=_percent(state.attributes.get("current_tilt_position"))),
+    }
+
+
+def _describe_a_cover(hass: HomeAssistant, state: State) -> dict[str, Any]:
+    F = CoverEntityFeature
+    if not _tilts(state):
+        return _describe_cover(hass, state)
+    tilt = _describe_tilt(state)
+    if not _only_tilts(state):
+        return _describe_cover(hass, state) | {"tilt": tilt}
+    value = state.state
+    if value == STATE_UNKNOWN and (now := tilt.get("now")) is not None:
+        # (many of these only say how far they are tilted)
+        value = "closed" if min(abs(now - c) for c in tilt["closed"]) <= 2 else "open"
+    out = {
+        "can": _can(state, open=F.OPEN_TILT, close=F.CLOSE_TILT, stop=F.STOP_TILT, level=F.SET_TILT_POSITION),
+        **_some(level=tilt.get("now")),
+        "tilt": tilt | {"only": True},
+    }
+    return out if value == STATE_UNKNOWN else out | {"state": value, "text": text_of(hass, state, value)}
+
+
+def _tilt_to(state: State, level: int) -> ServiceCall:
+    tilt = _describe_tilt(state)
+    if tilt["set"]:
+        return "set_cover_tilt_position", {"tilt_position": level}
+    if level == tilt["open"]:
+        return "open_cover_tilt", {}
+    if level in tilt["closed"]:
+        return "close_cover_tilt", {}
+    raise BadCommand("this cover only opens and closes")
+
+
+def _set_tilt(state: State, data: dict[str, Any]) -> ServiceCall:
+    _need(data, "level")
+    if not _tilts(state):
+        raise BadCommand("this cover does not tilt")
+    return _tilt_to(state, _whole(data, "level", 0, 100))
+
+
+def _cover_level(state: State, data: dict[str, Any]) -> ServiceCall:
+    if _only_tilts(state):
+        return _set_tilt(state, data)
+    return _level("set_cover_position", "position")(state, data)
+
+
+def _cover_open(state: State, data: dict[str, Any]) -> ServiceCall:
+    _only(data)
+    if not _only_tilts(state):
+        return "open_cover", {}
+    if (at := _tilt_open(state)) is not None:
+        return _tilt_to(state, at)
+    return "open_cover_tilt", {}
+
+
+def _cover_close(state: State, data: dict[str, Any]) -> ServiceCall:
+    _only(data)
+    if not _only_tilts(state):
+        return "close_cover", {}
+    if closed := _tilt_closed(state):
+        # the shorter way, if it closes both ways
+        now = _percent(state.attributes.get("current_tilt_position")) or 0
+        return _tilt_to(state, min(closed, key=lambda c: abs(c - now)))
+    return "close_cover_tilt", {}
+
+
+def _cover_stop(state: State, data: dict[str, Any]) -> ServiceCall:
+    _only(data)
+    return "stop_cover_tilt" if _only_tilts(state) else "stop_cover", {}
+
+
 def _describe_cover(hass: HomeAssistant, state: State) -> dict[str, Any]:
     F = CoverEntityFeature
     return {
@@ -512,12 +615,13 @@ KINDS: dict[str, Kind] = {
     ),
     "cover": Kind(
         label="Cover",
-        describe=_describe_cover,
+        describe=_describe_a_cover,
         actions={
-            "open": _plain("open_cover"),
-            "close": _plain("close_cover"),
-            "stop": _plain("stop_cover"),
-            "set_level": _level("set_cover_position", "position"),
+            "open": _cover_open,
+            "close": _cover_close,
+            "stop": _cover_stop,
+            "set_level": _cover_level,
+            "set_tilt": _set_tilt,
         },
         suggested=True,
     ),
@@ -586,7 +690,7 @@ def describe(hass: HomeAssistant, kind: str, name: str, state: State | None) -> 
     if state.state == STATE_UNAVAILABLE:
         return out
     out["available"] = True
-    if state.state != STATE_UNKNOWN:
+    if state.state != STATE_UNKNOWN or kind == "cover" and _only_tilts(state):
         out.update(KINDS[kind].describe(hass, state))
     elif kind in ("select", "input_select"):
         # nothing chosen yet, but there is a choice

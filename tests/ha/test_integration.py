@@ -285,6 +285,42 @@ async def test_every_kind_is_controlled(s, house):
     assert (await s.home.state("cover.curtain"))["state"] == "open"
 
 
+async def test_covers_that_tilt(s, pc):
+    room = await share(s, "Blinds", [s.pc_sub], more_devices=["cover.slats", "cover.shutter"])
+    await pc.read_until(lambda: len(pc.rooms) == 2)
+    slats, shutter = pc.device("Slats"), pc.device("Shutter")
+
+    async def do(ref: str, action: str, helper: str, to: int, **data) -> dict:
+        assert (await pc.command(id=ref, action=action, data=data))["ok"]
+        await s.home.wait_state(f"input_number.{helper}", f"{to}.0")
+        await pc.read_until(lambda: pc.devices[ref]["tilt"]["now"] == to)
+        return pc.devices[ref]
+
+    try:
+        now = pc.devices[slats]
+        # closed both ways, open in the middle
+        assert now["tilt"] == {"open": 50, "closed": [0, 100], "set": True, "now": 0, "only": True}
+        assert (now["state"], now["text"], now["level"]) == ("closed", "Closed", 0)
+        assert now["can"] == ["open", "close", "stop", "level"]
+        now = await do(slats, "open", "slats", 50)
+        assert (now["state"], now["text"], now["level"]) == ("open", "Open", 50)
+        await do(slats, "set_level", "slats", 70, level=70)
+        assert (await do(slats, "close", "slats", 100))["state"] == "closed"
+        await do(slats, "set_tilt", "slats", 30, level=30)
+        assert (await do(slats, "close", "slats", 0))["state"] == "closed"
+        # one that goes up and down as well keeps that apart
+        now = pc.devices[shutter]
+        assert now["tilt"] == {"open": 100, "closed": [0], "set": True, "now": 0}
+        assert (now["state"], now["level"]) == ("open", 100)
+        now = await do(shutter, "set_tilt", "shutter_slats", 40, level=40)
+        assert (now["state"], now["level"]) == ("open", 100)
+        for data in ({}, {"level": 101}, {"level": 5, "more": 1}):
+            assert not (await pc.command(id=shutter, action="set_tilt", data=data))["ok"]
+    finally:
+        await s.home.remove_subentry(s.entry, room["subentry_id"])
+        await pc.read_until(lambda: len(pc.rooms) == 1)
+
+
 async def test_thermostat_that_heats_and_cools(s, pc):
     room = await share(s, "Hallway", [s.pc_sub], more_devices=["climate.hallway"])
     await pc.read_until(lambda: len(pc.rooms) == 2)
