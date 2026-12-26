@@ -87,11 +87,14 @@ turned off under *Settings > This PC*; hibernating, restarting and signing out a
 Automations can send notifications to a PC, and have it say something: see [below](#notifications). While a game or a
 movie is full-screen they wait, and come when it is over.
 
-*Settings > Automations* is for what the PC should do by itself. You put each one together from three parts: what starts it,
-such as a program that runs, a sound device that is plugged in, a time or a home device that changes; conditions, if there
-are any; and the actions, one after another, such as another picture on a monitor, another sound output or a light. When it
-is over, everything can go back to how it was. The app does this itself: only the actions for home devices need Home
-Assistant. Doors are never unlocked or opened without a click of yours, and no action starts a program.
+*Settings > Automations* is for what the PC should do by itself. An automation has triggers, such as a program that
+starts, a sound device that is plugged in, a time or a home device that changes; conditions, if you want any; and actions,
+one after another, such as another picture on a monitor, another sound output or a light. If / Then / Else, Choose, Repeat
+and the waits are actions too. *Remember* keeps how something is now, and *Put Back* brings that back later. The app does
+this itself: only what has to do with home devices needs Home Assistant. Doors are never unlocked or opened without a
+click of yours, and no action starts a program.
+
+<p><img src="docs/automation.png" alt="An automation: triggers, conditions and actions as cards that can be moved" width="700"></p>
 
 *Settings > This PC > Copy My Setup* saves the popup, buttons and the rest to a file, as a backup or for another PC
 of the same home. The connection is not in it, nor what Home Assistant may see and do on the PC.

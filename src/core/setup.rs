@@ -8,7 +8,7 @@ use serde_json::{json, Map, Value};
 const FORMAT: u64 = 1;
 const LARGEST: usize = 4_000_000;
 /// What goes over, as settings.json calls it.
-const PARTS: [&str; 12] = ["popup", "buttons", "lastButton", "shortcut", "watched", "limits", "appearance", "quiet", "rules", "lastRule", "presets", "lastPreset"];
+const PARTS: [&str; 13] = ["popup", "buttons", "lastButton", "shortcut", "watched", "limits", "appearance", "quiet", "rules", "lastRule", "groups", "presets", "lastPreset"];
 
 pub const NOT_ONE: &str = "This is not a Windowsill setup file";
 

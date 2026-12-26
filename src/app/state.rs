@@ -486,13 +486,6 @@ impl App {
         self.tell_pc();
     }
 
-    /// What an automation announced does not come after all.
-    pub(super) fn cancel_power(&mut self, action: &str) {
-        if self.countdown.is_some_and(|c| c.warning && Some(c.action) == PcAction::read(action, &serde_json::Value::Null)) {
-            self.end_countdown(false);
-        }
-    }
-
     fn wished(&mut self, seq: i64, mut w: Wish) {
         let mut unknown = String::new();
         if let Wish::Preset(_, way, name, levels) = &mut w {

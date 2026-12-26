@@ -1,5 +1,5 @@
-//! Automations at work (core/auto.rs, core/follow.rs, core/undo.rs): when one begins it does its steps, and when
-//! it is over it puts everything back. Their page in Settings is in autoedit.rs.
+//! Automations at work (core/auto.rs): when a trigger goes off and the conditions are met, the actions are done one
+//! after the other. Their page in Settings is in autoedit.rs.
 
 use crate::app::autoedit::Editor;
 use crate::app::notes::{self, Card, Then};
@@ -7,14 +7,16 @@ use crate::app::state::App;
 use crate::app::ui::PAGE_AUTO;
 use crate::app::{pc, sys, tray};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-use windowsill::core::auto::{End, Part, Rule, World, TOGGLE};
+use std::collections::{BTreeMap, HashMap};
+use windowsill::core::auto::{Again, Part, Rule};
 use windowsill::core::button::is_button;
-use windowsill::core::follow::{Follow, News, Now};
+use windowsill::core::choose::{World, TOGGLE};
+use windowsill::core::follow::{Follow, Key, Now};
+use windowsill::core::keep::{self, Kept};
 use windowsill::core::pc::{is_own, MediaKey, PcAction, Plan, SoundUse, Wish};
 use windowsill::core::picture::{Levels, Way, STANDARD};
 use windowsill::core::protocol::Device;
-use windowsill::core::undo::{self, Kept, CANCEL};
+use windowsill::core::run::{Next, Walk};
 
 /// A device that says nothing for this long is not waited for.
 const ANSWER_MS: u64 = 8000;
@@ -25,8 +27,8 @@ const LATE_MS: u64 = 10_000;
 const SOUND_MS: u64 = 1200;
 /// So long "Unlock the front door?" waits for a click.
 const YES_MS: u64 = 5 * 60_000;
-/// "Try it" puts things back after so long.
-const TRY_MS: u64 = 3000;
+/// So many wait for their turn at most.
+const MOST_WAIT: usize = 10;
 /// The number of the one that is tried out.
 pub const TRY: u32 = 0;
 
@@ -43,40 +45,39 @@ enum Waits {
     /// For one of the user's buttons.
     Button(String),
     Yes(u64),
+    /// For one of the triggers in this step, until then.
+    Trigger(u64),
 }
 
-/// Steps being done.
-#[derive(Debug, Clone)]
+/// An automation that runs.
 struct Job {
     id: u32,
+    /// The trigger that started it.
+    by: u32,
     title: String,
-    steps: Vec<Part>,
-    at: usize,
+    walk: Walk,
+    /// What is being done.
+    step: Option<Part>,
     waits: Waits,
-    /// The user has said yes to the step it is at.
+    /// The user has said yes to it.
     yes: bool,
-    /// Remembers how things were.
-    keeps: bool,
-    /// The steps that put things back.
-    back: bool,
     failed: Vec<String>,
 }
 
-/// One that will be over some time.
+/// What an automation remembers until it puts it back.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-struct Active {
-    rule: Rule,
+struct Held {
     kept: Vec<Kept>,
-    /// It is over, and this is still to be put back.
-    over: Option<Vec<Part>>,
+    /// The pictures it has set through Windows since then: those go when the app ends.
+    windows: Vec<Part>,
 }
 
 #[derive(Default)]
 pub struct Autos {
     follow: Follow,
-    active: Vec<Active>,
     jobs: Vec<Job>,
+    held: BTreeMap<u32, Held>,
     /// What went wrong the last time.
     pub results: HashMap<u32, String>,
     /// When each was triggered the last time, in seconds of UTC.
@@ -85,10 +86,6 @@ pub struct Autos {
     started: bool,
     /// It was looked at whether the user has just signed in.
     signed: bool,
-    /// Those that were at work when the app ended: the picture through Windows went with it.
-    renew: Vec<u32>,
-    /// The one that is tried out is over then.
-    try_until: Option<u64>,
     pub editor: Editor,
     /// Test hook: instead of what this PC says.
     pretend: Option<Pretend>,
@@ -111,18 +108,10 @@ fn last_file() -> std::path::PathBuf {
     sys::data_dir().join("automations-last.json")
 }
 
-/// "All sound" is two things to Windows, and both can be put back.
-fn expand(steps: &[Part]) -> Vec<Part> {
-    let two = |p: &Part| ["not_calls", "calls"].map(|is| Part { is: is.into(), ..p.clone() }).to_vec();
-    steps.iter().flat_map(|p| if matches!(p.kind.as_str(), "output" | "input") && p.is == "all" { two(p) } else { vec![p.clone()] }).collect()
-}
-
 enum Did {
     Done,
     Wait(Waits),
     Failed(String),
-    /// The rest is left out.
-    End,
 }
 
 impl App {
@@ -131,7 +120,7 @@ impl App {
     }
 
     pub(super) fn has_autos(&self) -> bool {
-        self.settings.rules.iter().any(|r| r.on) || !self.auto.active.is_empty() || !self.auto.jobs.is_empty()
+        self.settings.rules.iter().any(|r| r.on) || !self.auto.jobs.is_empty()
     }
 
     /// What there is to choose from.
@@ -154,30 +143,31 @@ impl App {
             devices,
             buttons: self.settings.buttons.iter().map(|b| (b.id.clone(), b.title().to_string())).collect(),
             twelve: sys::twelve_hours(),
+            ..Default::default()
         }
     }
 
-    // ---------------------------------------------------------------- what begins and ends
+    // ---------------------------------------------------------------- what starts them
 
     pub(super) fn auto_tick(&mut self, now: u64) {
         self.end_preview();
-        if !std::mem::replace(&mut self.auto.started, true) {
+        if !self.auto.started && self.facts.is_some() {
+            self.auto.started = true;
             self.resume_autos();
         }
-        if self.auto.try_until.is_some_and(|t| now >= t) {
-            self.auto_over(TRY);
-        }
-        if self.has_autos() {
-            let signed_in = self.facts.is_some() && self.auto.just_signed_in(now, self.started);
-            let news = self.follow_autos(signed_in);
-            for n in news {
-                match n {
-                    News::Begins { id, lasts } => {
-                        if let Some(r) = self.settings.rule(id).cloned() {
-                            self.auto_begins(r, lasts);
-                        }
-                    }
-                    News::Over { id } => self.auto_over(id),
+        if self.auto.started && self.has_autos() {
+            let signed_in = self.auto.just_signed_in(now, self.started);
+            let waiting: Vec<(Key, Vec<Part>)> =
+                self.auto.jobs.iter().filter(|j| matches!(j.waits, Waits::Trigger(_))).filter_map(|j| j.step.as_ref().map(|p| ((j.id, p.no), p.when.clone()))).collect();
+            let news = self.with_now(signed_in, |f, rules, now| {
+                let all: Vec<(Key, &[Part])> = rules.iter().filter(|r| r.on).map(|r| ((r.id, 0), &r.when[..])).chain(waiting.iter().map(|w| (w.0, &w.1[..]))).collect();
+                f.look(&all, now)
+            });
+            for ((id, waits), by) in news.unwrap_or_default() {
+                if waits == 0 {
+                    self.auto_triggered(id, by);
+                } else if let Some(j) = self.auto.jobs.iter_mut().find(|j| j.id == id && matches!(j.waits, Waits::Trigger(_))) {
+                    j.waits = Waits::Until(0);
                 }
             }
         }
@@ -211,120 +201,69 @@ impl App {
         out
     }
 
-    fn follow_autos(&mut self, signed_in: bool) -> Vec<News> {
-        let news = self.with_now(signed_in, |f, rules, now| f.look(rules, now)).unwrap_or_default();
-        for id in std::mem::take(&mut self.auto.renew) {
-            let Some(r) = self.auto.active.iter().find(|a| a.rule.id == id && a.over.is_none()).map(|a| a.rule.clone()) else { continue };
-            if news.contains(&News::Over { id }) {
-                continue;
-            }
-            if self.with_now(false, |f, _, now| f.is_so(&r, now)) == Some(true) {
-                let steps = r.then.iter().filter(|p| p.kind == "windows").cloned().collect();
-                self.auto_job(&r, steps, false, false);
-            } else {
-                self.auto.renew.push(id);
-            }
-        }
-        news
+    fn auto_met(&mut self, ifs: &[Part], by: u32) -> bool {
+        self.with_now(false, |f, _, now| f.met(ifs, by, now)) == Some(true)
     }
 
-    fn auto_begins(&mut self, r: Rule, lasts: bool) {
-        log::info!("automation {} begins", r.id);
-        self.auto_stop(r.id);
-        if lasts {
-            self.auto.active.retain(|a| a.rule.id != r.id || a.over.is_some());
-            self.auto.active.push(Active { rule: r.clone(), ..Default::default() });
-            self.save_active();
+    fn auto_triggered(&mut self, id: u32, by: u32) {
+        let Some(r) = self.settings.rule(id).cloned() else { return };
+        if !self.auto_met(&r.ifs, by) {
+            log::info!("automation {id}: triggered, but its conditions are not met");
+            return;
         }
-        self.auto.results.remove(&r.id);
-        self.auto.last.insert(r.id, chrono::Utc::now().timestamp());
+        let runs = self.auto.jobs.iter().filter(|j| j.id == id).count();
+        match r.again {
+            Again::Ignore if runs > 0 => return,
+            Again::Wait if runs > MOST_WAIT => return,
+            Again::StartOver => self.auto_stop(id),
+            _ => {}
+        }
+        log::info!("automation {id} begins");
+        self.auto.results.remove(&id);
+        self.auto.last.insert(id, chrono::Utc::now().timestamp());
         self.save_last();
-        let keeps = lasts && r.end == End::Back;
-        self.auto_job(&r, r.then.clone(), keeps, false);
+        self.auto_job(id, r.title(), r.then.clone(), by);
         self.refresh();
     }
 
-    fn auto_job(&mut self, r: &Rule, steps: Vec<Part>, keeps: bool, back: bool) {
-        let steps = expand(&steps);
-        self.auto.jobs.push(Job { id: r.id, title: r.title().into(), steps, at: 0, waits: Waits::Nothing, yes: false, keeps, back, failed: vec![] });
+    fn auto_job(&mut self, id: u32, title: &str, steps: Vec<Part>, by: u32) {
+        self.auto.jobs.push(Job { id, by, title: title.into(), walk: Walk::new(steps), step: None, waits: Waits::Nothing, yes: false, failed: vec![] });
     }
 
-    /// Its steps go no further. What puts things back does.
-    fn auto_stop(&mut self, id: u32) {
-        self.auto.jobs.retain(|j| j.id != id || j.back);
+    /// Its actions go no further.
+    pub(super) fn auto_stop(&mut self, id: u32) {
+        self.auto.jobs.retain(|j| j.id != id);
         notes::close_key(&yes_key(id));
     }
 
-    pub(super) fn auto_over(&mut self, id: u32) {
-        if id == TRY {
-            self.auto.try_until = None;
-        }
-        let Some(i) = self.auto.active.iter().position(|a| a.rule.id == id && a.over.is_none()) else { return };
-        log::info!("automation {id} is over");
-        let r = self.auto.active[i].rule.clone();
-        if r.end != End::Leave {
-            self.auto_stop(id);
-        }
-        let mut a = self.auto.active.remove(i);
-        match r.end {
-            End::Back => {
-                let mut later: Vec<&mut Vec<Kept>> = self.auto.active[i..].iter_mut().filter(|a| a.over.is_none()).map(|a| &mut a.kept).collect();
-                let steps = undo::over(std::mem::take(&mut a.kept), &mut later);
-                if !steps.is_empty() {
-                    a.over = Some(steps.clone());
-                    self.auto.active.insert(i, a);
-                    self.auto_job(&r, steps, false, true);
-                }
-            }
-            End::Then => self.auto_job(&r, r.after.clone(), false, false),
-            End::Leave => {}
-        }
-        self.save_active();
-        self.refresh();
-    }
-
-    /// It was turned off, changed or removed: whatever it did is put back.
+    /// It was turned off, changed or removed.
     pub(super) fn auto_leave(&mut self, id: u32) {
         self.auto_stop(id);
-        if let Some(a) = self.auto.active.iter_mut().find(|a| a.rule.id == id && a.over.is_none()) {
-            // (its other steps for the end were meant for something else)
-            if a.rule.end == End::Then {
-                a.rule.end = End::Leave;
-            }
-            self.auto_over(id);
-        }
-        self.auto.follow.forget(id);
+        self.auto.follow.forget((id, 0));
     }
 
-    /// It was changed or turned on. One that was at work goes on with its new steps, if it still would be.
-    /// `kept`: how things were before all that.
-    pub(super) fn auto_again(&mut self, r: &Rule, was_at_work: bool, kept: Vec<Kept>) {
-        let so = self.with_now(false, |f, _, now| if was_at_work { f.is_so(r, now) } else { f.at_once(r, now) }) == Some(true);
-        if r.on && so {
-            self.auto.follow.start(r);
-            self.auto_begins(r.clone(), true);
-            if let Some(a) = self.auto.active.iter_mut().find(|a| a.rule.id == r.id && a.over.is_none()).filter(|_| r.end == End::Back) {
-                a.kept = kept;
-                self.save_active();
-            }
+    /// There is nothing to put back any more.
+    pub(super) fn auto_forget(&mut self, id: u32) {
+        if self.auto.held.remove(&id).is_some() {
+            self.save_held();
         }
     }
 
     pub(super) fn auto_at_work(&self, id: u32) -> bool {
-        self.auto.active.iter().any(|a| a.rule.id == id && a.over.is_none()) || self.auto.jobs.iter().any(|j| j.id == id)
+        self.auto.jobs.iter().any(|j| j.id == id)
     }
 
-    fn save_active(&self) {
+    fn save_held(&self) {
         if sys::is_demo() {
             return;
         }
-        let all: Vec<&Active> = self.auto.active.iter().filter(|a| a.rule.id != TRY || a.over.is_some()).collect();
+        let all: BTreeMap<&u32, &Held> = self.auto.held.iter().filter(|(id, _)| **id != TRY).collect();
         let done = match all.is_empty() {
             true => std::fs::remove_file(file()).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }),
             false => std::fs::write(file(), serde_json::to_string(&all).unwrap_or_default()),
         };
         if let Err(e) = done {
-            log::warn!("what automations have changed cannot be kept: {e}");
+            log::warn!("what automations remember cannot be kept: {e}");
         }
     }
 
@@ -339,68 +278,50 @@ impl App {
         }
     }
 
-    /// Those that were at work when the app ended.
+    /// Those that still remember something from before the app ended.
     fn resume_autos(&mut self) {
         if sys::is_demo() {
             return;
         }
         self.auto.last = std::fs::read_to_string(last_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        let all: Vec<Active> = std::fs::read_to_string(file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        for a in all {
-            let r = a.rule.clone();
-            let back = a.over.clone();
-            let there = self.settings.rule(r.id).is_some_and(|now| now.on && now.when == r.when);
-            self.auto.active.push(a);
-            if let Some(steps) = back {
-                self.auto_job(&r, steps, false, true);
-            } else if there {
-                self.auto.follow.resume(&r);
-                self.auto.renew.push(r.id);
-            } else {
-                self.auto_over(r.id);
+        self.auto.held = std::fs::read_to_string(file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        self.auto.held.retain(|id, _| self.settings.rules.iter().any(|r| r.id == *id));
+        self.save_held();
+        for (id, h) in self.auto.held.clone() {
+            let Some(r) = self.settings.rule(id).filter(|r| r.on).cloned() else { continue };
+            self.auto.follow.resume((id, 0), &r.when);
+            if !h.windows.is_empty() {
+                self.auto_job(id, r.title(), h.windows, 0);
             }
         }
     }
 
     // ---------------------------------------------------------------- trying it out
 
-    /// `kept`: how the picture was before the sliders in the editor moved.
-    pub(super) fn auto_try(&mut self, r: &Rule, kept: Vec<Kept>) {
-        self.auto_leave(TRY);
-        let mut r = Rule { id: TRY, ..r.clone() };
-        if !r.ends() {
-            r.end = End::Leave;
-        }
-        let back = r.end == End::Back;
-        self.auto_begins(r, true);
-        match self.auto.active.iter_mut().find(|a| a.rule.id == TRY && a.over.is_none()) {
-            Some(a) if back => a.kept = kept,
-            _ => self.auto.editor.preview = kept,
+    /// Does what it would do if this trigger had gone off. `kept`: how the picture was before the sliders in the
+    /// editor moved.
+    pub(super) fn auto_try(&mut self, r: &Rule, by: u32, kept: Vec<Kept>) {
+        self.auto_stop(TRY);
+        self.auto.results.remove(&TRY);
+        self.auto_job(TRY, r.title(), r.then.clone(), by);
+        if let Some(j) = self.auto.jobs.last_mut() {
+            j.walk.insert(steps_back(kept, 0));
         }
     }
 
-    /// How the picture was before the sliders moved. `r` waits for it, if there is one.
-    pub(super) fn auto_put_back(&mut self, r: Option<&Rule>, kept: Vec<Kept>) {
-        self.auto_job(r.unwrap_or(&Rule { id: u32::MAX, ..Default::default() }), undo::over(kept, &mut []), false, true);
-    }
-
-    /// What one has changed so far.
-    pub(super) fn auto_keeps(&self, id: u32) -> Vec<Kept> {
-        self.auto.active.iter().filter(|a| a.rule.id == id && a.over.is_none()).flat_map(|a| a.kept.clone()).collect()
+    /// How the picture was before the sliders moved.
+    pub(super) fn auto_put_back(&mut self, kept: Vec<Kept>) {
+        self.auto_job(u32::MAX, "", steps_back(kept, 0), 0);
     }
 
     pub(super) fn auto_try_stop(&mut self) {
-        self.auto_leave(TRY);
+        self.auto_stop(TRY);
         self.refresh();
     }
 
-    /// The step that is being done: its place, and whether it is one of those for the end.
-    pub(super) fn auto_tries(&self) -> Option<(Option<usize>, bool)> {
-        let job = self.auto.jobs.iter().find(|j| j.id == TRY);
-        let active = self.auto.active.iter().find(|a| a.rule.id == TRY)?;
-        // (one for "all sound" is two)
-        let at = job.filter(|j| !j.back).map(|j| expand_place(&active.rule.then, j.at));
-        Some((at, active.over.is_some()))
+    /// The number of the action that is being tried out. None: nothing is.
+    pub(super) fn auto_tries(&self) -> Option<u32> {
+        self.auto.jobs.iter().find(|j| j.id == TRY).map(|j| j.step.as_ref().map_or(0, |p| p.no))
     }
 
     // ---------------------------------------------------------------- at work
@@ -411,25 +332,21 @@ impl App {
         let mut changed = false;
         while i < self.auto.jobs.len() {
             let id = self.auto.jobs[i].id;
-            // (one after the other: first everything is put back, then it begins anew)
+            // (one after the other: the next one waits for its turn)
             if seen.contains(&id) {
                 i += 1;
                 continue;
             }
             seen.push(id);
-            let mut j = self.auto.jobs[i].clone();
-            let was = (j.at, j.waits.clone());
+            let mut j = self.auto.jobs.remove(i);
+            let was = (j.step.as_ref().map(|p| p.no), j.waits.clone());
             let over = self.auto_go_on(&mut j, now);
-            changed |= over || was != (j.at, j.waits.clone());
-            // (something it did may have changed the list)
-            let Some(at) = self.auto.jobs.iter().position(|o| o.id == id && o.back == j.back) else { continue };
-            i = at + 1;
+            changed |= over || was != (j.step.as_ref().map(|p| p.no), j.waits.clone());
             if over {
-                self.auto.jobs.remove(at);
-                i = at;
-                self.auto_job_over(j, now);
+                self.auto_job_over(j);
             } else {
-                self.auto.jobs[at] = j;
+                self.auto.jobs.insert(i.min(self.auto.jobs.len()), j);
+                i += 1;
             }
         }
         if changed {
@@ -437,20 +354,14 @@ impl App {
         }
     }
 
-    fn auto_job_over(&mut self, j: Job, now: u64) {
-        if j.back {
-            self.auto.active.retain(|a| a.rule.id != j.id || a.over.is_none());
-            self.save_active();
-        } else if j.id == TRY && self.auto.active.iter().any(|a| a.rule.id == TRY) {
-            self.auto.try_until = Some(now + TRY_MS);
-        }
+    fn auto_job_over(&mut self, j: Job) {
         let mut failed = j.failed;
         failed.dedup();
         if failed.is_empty() {
             return;
         }
         let text = format!("{}.", failed.join(". "));
-        log::warn!("automation {}: {} steps did not work", j.id, failed.len());
+        log::warn!("automation {}: {} actions did not work", j.id, failed.len());
         if j.id != TRY {
             // (under the bell only: this may be in the middle of a game)
             self.remember(&j.title, &text, "");
@@ -458,38 +369,32 @@ impl App {
         self.auto.results.insert(j.id, text);
     }
 
-    /// Does steps up to one that takes a while. True: that was the last one.
+    /// Does actions up to one that takes a while. True: that was the last one.
     fn auto_go_on(&mut self, j: &mut Job, now: u64) -> bool {
         loop {
-            let Some(mut p) = j.steps.get(j.at).cloned() else { return true };
-            match &j.waits {
-                Waits::Nothing => {}
-                Waits::Until(t) if now < *t => return false,
-                Waits::Until(_) => {
-                    (j.waits, j.at, j.yes) = (Waits::Nothing, j.at + 1, false);
-                    continue;
-                }
-                Waits::Answer(_, t) | Waits::Here(_, t) if now < *t => return false,
-                Waits::Answer(..) | Waits::Here(..) => {
-                    (j.waits, j.at, j.yes) = (Waits::Nothing, j.at + 1, false);
-                    continue;
-                }
-                Waits::Button(id) => {
-                    if self.runs_now.iter().any(|r| r.button.id == *id) {
-                        return false;
-                    }
-                    (j.waits, j.at, j.yes) = (Waits::Nothing, j.at + 1, false);
-                    continue;
-                }
-                Waits::Yes(t) if now < *t => return false,
+            let over = match &j.waits {
+                // (Home Assistant is looked at again below)
+                Waits::Nothing | Waits::Home(_) => false,
+                Waits::Until(t) | Waits::Answer(_, t) | Waits::Here(_, t) | Waits::Yes(t) | Waits::Trigger(t) if now < *t => return false,
+                Waits::Button(id) if self.runs_now.iter().any(|r| r.button.id == *id) => return false,
                 Waits::Yes(_) => {
                     notes::close_key(&yes_key(j.id));
-                    (j.waits, j.at, j.yes) = (Waits::Nothing, j.at + 1, false);
-                    continue;
+                    true
                 }
-                // (looked at again below)
-                Waits::Home(_) => {}
+                _ => true,
+            };
+            if over {
+                (j.waits, j.step, j.yes) = (Waits::Nothing, None, false);
             }
+            if j.step.is_none() {
+                let by = j.by;
+                match j.walk.next(&mut |ifs| self.auto_met(ifs, by)) {
+                    Next::Do(p) => j.step = Some(p),
+                    Next::Round => return false,
+                    Next::End => return true,
+                }
+            }
+            let Some(mut p) = j.step.clone() else { return true };
             let did = self.auto_step(j, &mut p, now);
             j.waits = Waits::Nothing;
             match did {
@@ -497,28 +402,64 @@ impl App {
                     j.waits = w;
                     return false;
                 }
-                Did::End => return true,
                 Did::Done => {}
                 Did::Failed(why) => {
-                    log::warn!("automation {}: a step did not work: {why}", j.id);
+                    log::warn!("automation {}: an action did not work: {why}", j.id);
                     j.failed.push(why);
                 }
             }
-            (j.at, j.yes) = (j.at + 1, false);
+            (j.step, j.yes) = (None, false);
         }
     }
 
-    fn auto_step(&mut self, j: &Job, p: &mut Part, now: u64) -> Did {
+    /// How long to wait for Home Assistant. None: long enough.
+    fn auto_waits_home(&self, j: &Job, now: u64) -> Option<Did> {
+        let until = match j.waits {
+            Waits::Home(t) => t,
+            _ => now + if now < self.started + EARLY_MS { EARLY_MS } else { LATE_MS },
+        };
+        (now < until && self.settings.paired()).then_some(Did::Wait(Waits::Home(until)))
+    }
+
+    /// Remembers how these things are now.
+    fn auto_remember(&mut self, j: &Job, p: &Part, now: u64) -> Did {
+        let id = |key: &str| key.strip_prefix("device:").map(str::to_string);
+        let ready = self.is_online() && !self.home.rooms.is_empty();
+        if !ready && p.what.iter().any(|t| id(&t.key).is_some()) {
+            if let Some(wait) = self.auto_waits_home(j, now) {
+                return wait;
+            }
+        }
+        let mut unknown = vec![];
+        for t in &p.what {
+            let device = id(&t.key).filter(|_| ready).and_then(|id| self.home.device(&id));
+            let new = keep::read(&t.key, self.facts.as_deref(), device.as_ref());
+            // (what it was the last time is of no use any more)
+            let h = self.auto.held.entry(j.id).or_default();
+            h.kept.retain(|k| k.key != t.key);
+            h.windows.retain(|w| format!("windows:{}", w.id) != t.key);
+            match new {
+                Some(mut k) => {
+                    k.back.iter_mut().filter(|b| b.name.is_empty()).for_each(|b| b.name = t.name.clone());
+                    h.kept.push(k);
+                }
+                None => unknown.push(t.name.clone()),
+            }
+        }
+        self.save_held();
+        match unknown.is_empty() {
+            true => Did::Done,
+            false => Did::Failed(format!("{}: not known, so it cannot be put back", unknown.join(", "))),
+        }
+    }
+
+    fn auto_step(&mut self, j: &mut Job, p: &mut Part, now: u64) -> Did {
         let device = (p.kind == "device" || p.kind == "camera").then(|| self.home.device(&p.id)).flatten();
         if matches!(p.kind.as_str(), "device" | "camera") {
             let ready = self.is_online() && !self.home.rooms.is_empty();
             if !ready || device.as_ref().is_some_and(|d| !d.available) {
-                let until = match j.waits {
-                    Waits::Home(t) => t,
-                    _ => now + if now < self.started + EARLY_MS { EARLY_MS } else { LATE_MS },
-                };
-                if now < until && self.settings.paired() {
-                    return Did::Wait(Waits::Home(until));
+                if let Some(wait) = self.auto_waits_home(j, now) {
+                    return wait;
                 }
                 let name = device.as_ref().map_or(p.name.clone(), |d| self.name_of(&p.id, d));
                 return Did::Failed(if ready { format!("{name}: not available") } else { "Home Assistant is not reached".into() });
@@ -535,12 +476,15 @@ impl App {
             notes::show(c);
             return Did::Wait(Waits::Yes(now + YES_MS));
         }
-        if j.keeps {
-            let kept = undo::before(p, self.facts.as_deref(), device.as_ref());
-            if let Some(a) = self.auto.active.iter_mut().find(|a| a.rule.id == j.id && a.over.is_none()).filter(|_| !kept.is_empty()) {
-                undo::keep(&mut a.kept, kept);
-                self.save_active();
+        match p.kind.as_str() {
+            "remember" => return self.auto_remember(j, p, now),
+            "back" => {
+                let held = self.auto.held.remove(&j.id).unwrap_or_default();
+                self.save_held();
+                j.walk.insert(steps_back(held.kept, p.no));
+                return Did::Done;
             }
+            _ => {}
         }
         self.auto_do(j, p, now)
     }
@@ -573,11 +517,22 @@ impl App {
                         (Wish::Picture(monitor, way, l.values(way)), l)
                     }
                     Some(id) => {
-                        let found = if id == 0 { Some((STANDARD.to_string(), Levels::default())) } else { self.settings.presets.iter().find(|p| p.id == id && p.way == way).map(|p| (p.name.clone(), p.levels)) };
+                        let found = if id == 0 {
+                            Some((STANDARD.to_string(), Levels::default()))
+                        } else {
+                            self.settings.presets.iter().find(|p| p.id == id && p.way == way).map(|p| (p.name.clone(), p.levels))
+                        };
                         let Some((name, levels)) = found else { return Did::Failed("The picture preset was deleted".into()) };
                         (Wish::Preset(monitor, way, name, Some(levels)), levels)
                     }
                 };
+                // (it has to be set again if the app starts anew before that is put back)
+                let all = |k: &Kept| p.id.is_empty() && k.key.starts_with("windows:") || k.key == format!("windows:{}", p.id);
+                if let Some(h) = self.auto.held.get_mut(&j.id).filter(|h| way == Way::Windows && h.kept.iter().any(all)) {
+                    h.windows.retain(|w| !p.id.is_empty() && w.id != p.id);
+                    h.windows.push(p.clone());
+                    self.save_held();
+                }
                 self.pictured_at = now;
                 for s in self.facts.iter_mut().flat_map(|f| &mut f.screens).filter(|s| p.id.is_empty() || s.id == p.id) {
                     let l = if way == Way::Nvidia { &mut s.nvidia } else { &mut s.windows };
@@ -634,13 +589,11 @@ impl App {
             "monitors" => self.auto_act(PcAction::Monitors(p.is == "on")),
             "lock" => self.auto_act(PcAction::Lock),
             "power" => {
-                let Some(a) = PcAction::read(&p.is, &serde_json::Value::Null).filter(|a| a.counts_down()) else { return Did::Failed("This version does not know an action".into()) };
+                let Some(a) = PcAction::read(&p.is, &serde_json::Value::Null).filter(|a| a.counts_down()) else {
+                    return Did::Failed("This version does not know an action".into());
+                };
                 let warn = number.clamp(1.0, 60.0) as u64;
                 self.announce_power(Plan::new(a, &serde_json::json!({ "warn": warn }), now, 0));
-                Did::Done
-            }
-            CANCEL => {
-                self.cancel_power(&p.is);
                 Did::Done
             }
             "device" => {
@@ -671,7 +624,7 @@ impl App {
                 Did::Done
             }
             "wait" => Did::Wait(Waits::Until(now + p.ms())),
-            "stop" => Did::End,
+            "await" => Did::Wait(Waits::Trigger(now + p.number.unwrap_or(10.0).clamp(1.0, 600.0) as u64 * 60_000)),
             _ => Did::Failed("This version does not know an action".into()),
         }
     }
@@ -705,7 +658,7 @@ impl App {
     pub(super) fn auto_done(&mut self, token: i64, error: Option<String>) {
         let now = sys::mono_ms();
         let Some(j) = self.auto.jobs.iter_mut().find(|j| matches!(j.waits, Waits::Here(t, _) if t == token)) else { return };
-        let settles = j.steps.get(j.at).is_some_and(|p| matches!(p.kind.as_str(), "output" | "input"));
+        let settles = j.step.as_ref().is_some_and(|p| matches!(p.kind.as_str(), "output" | "input"));
         // (the next tick goes on)
         j.waits = Waits::Until(if settles && error.is_none() { now + SOUND_MS } else { now });
         j.failed.extend(error);
@@ -714,7 +667,7 @@ impl App {
     /// True if the answer was for a step of an automation.
     pub(super) fn auto_answered(&mut self, seq: u64, ok: bool, message: &str) -> bool {
         let Some(i) = self.auto.jobs.iter().position(|j| matches!(j.waits, Waits::Answer(s, _) if s == seq)) else { return false };
-        let (id, name) = self.auto.jobs[i].steps.get(self.auto.jobs[i].at).map(|p| (p.id.clone(), p.name.clone())).unwrap_or_default();
+        let (id, name) = self.auto.jobs[i].step.as_ref().map(|p| (p.id.clone(), p.name.clone())).unwrap_or_default();
         let name = self.home.device(&id).map_or(name, |d| self.name_of(&id, &d));
         let j = &mut self.auto.jobs[i];
         if !ok {
@@ -779,14 +732,7 @@ fn yes_key(id: u32) -> String {
     format!("auto:{id}")
 }
 
-/// Which step of the user's the `at`th of the expanded ones is.
-fn expand_place(steps: &[Part], at: usize) -> usize {
-    let mut n = 0;
-    for (i, p) in steps.iter().enumerate() {
-        n += expand(std::slice::from_ref(p)).len();
-        if at < n {
-            return i;
-        }
-    }
-    steps.len()
+/// The actions that put it back, the last thing first. They count as the one with this number.
+fn steps_back(kept: Vec<Kept>, no: u32) -> Vec<Part> {
+    kept.into_iter().rev().flat_map(|k| k.back).map(|p| Part { no, ..p }).collect()
 }

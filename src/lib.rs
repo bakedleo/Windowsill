@@ -8,6 +8,7 @@ pub mod core {
     pub mod camwin;
     pub mod card;
     pub mod chat;
+    pub mod choose;
     pub mod demo;
     pub mod film;
     pub mod follow;
@@ -15,6 +16,7 @@ pub mod core {
     pub mod graph;
     pub mod home;
     pub mod icon;
+    pub mod keep;
     pub mod limit;
     pub mod live;
     pub mod monitor;
@@ -24,6 +26,7 @@ pub mod core {
     pub mod place;
     pub mod protocol;
     pub mod risk;
+    pub mod run;
     pub mod service;
     pub mod settings;
     pub mod setup;
@@ -31,7 +34,6 @@ pub mod core {
     pub mod stack;
     pub mod tiles;
     pub mod timers;
-    pub mod undo;
     pub mod update;
     pub mod wake;
     pub mod watch;

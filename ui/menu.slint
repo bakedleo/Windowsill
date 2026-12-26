@@ -1,0 +1,85 @@
+import { Look, Icon } from "look.slint";
+
+export struct MenuItem { id: int, icon: string, label: string, red: bool }
+
+// A button that opens a short list of things to do.
+export component More inherits Rectangle {
+    in property <[MenuItem]> items;
+    in property <string> label: "More";
+    // the list opens above the button
+    in property <bool> up;
+    callback chosen(int);
+    public function open() { root.marked = -1; list.show(); }
+    property <int> marked: -1;
+    width: 34px;
+    height: 34px;
+    border-radius: 5px;
+    background: ta.has-hover ? Look.nav-hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.open(); }
+    ta := TouchArea { clicked => { root.open(); } }
+    fs := FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => { if (e.text == Key.Space || e.text == Key.Return) { root.open(); return accept; } return reject; }
+    }
+    Rectangle { visible: fs.has-focus; border-radius: 5px; border-width: 2px; border-color: Look.text; }
+    @children
+    if root.width == 34px: Icon { text: "\u{E712}"; color: Look.text-dim; }
+
+    list := PopupWindow {
+        x: root.up ? 0px : root.width - self.width;
+        y: root.up ? -self.height - 4px : root.height + 2px;
+        width: clamp(sizer.preferred-width + 66px, 180px, 460px);
+        height: min(rows.preferred-height, 380px) + 2px;
+        close-policy: close-on-click-outside;
+        forward-focus: keys;
+        sizer := VerticalLayout {
+            visible: false;
+            height: 0px;
+            for m in root.items: Text { height: 0px; text: m.label; }
+        }
+        keys := FocusScope {
+            key-pressed(e) => {
+                if (e.text == Key.UpArrow) { root.marked = max(root.marked - 1, 0); return accept; }
+                if (e.text == Key.DownArrow) { root.marked = min(root.marked + 1, root.items.length - 1); return accept; }
+                if ((e.text == Key.Return || e.text == Key.Space) && root.marked >= 0) { list.close(); root.chosen(root.items[root.marked].id); return accept; }
+                if (e.text == Key.Escape || e.text == Key.Tab) { list.close(); return accept; }
+                return reject;
+            }
+            Rectangle {
+                border-radius: 7px;
+                border-width: 1px;
+                border-color: Look.card-border;
+                background: Look.card;
+                clip: true;
+                Flickable {
+                    x: 1px;
+                    y: 1px;
+                    width: parent.width - 2px;
+                    height: parent.height - 2px;
+                    content-height: rows.preferred-height;
+                    rows := VerticalLayout {
+                        padding: 4px;
+                        alignment: start;
+                        for m[i] in root.items: Rectangle {
+                            height: 36px;
+                            border-radius: 4px;
+                            background: i == root.marked || row.has-hover ? Look.nav-hover : transparent;
+                            accessible-role: button;
+                            accessible-label: m.label;
+                            row := TouchArea { clicked => { list.close(); root.chosen(m.id); } }
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 12px;
+                                Icon { width: 16px; font-size: 15px; text: m.icon; color: m.red ? Look.bad : Look.text-dim; }
+                                Text { horizontal-stretch: 1; text: m.label; color: m.red ? Look.bad : Look.text; vertical-alignment: center; overflow: elide; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

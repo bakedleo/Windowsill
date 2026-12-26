@@ -4,8 +4,9 @@ import { Look, Icon, Hint, PageTitle, SectionTitle, ShortcutBox } from "look.sli
 import { PopupPage, DesignRow, DesignTile, IconTile, PartRow } from "popup.slint";
 import { StepRow } from "button.slint";
 import { Slide, PictureLevels } from "slide.slint";
-import { AutoPage, AutoRow, AutoPart, AutoField, AutoGroup, AutoKind } from "auto.slint";
-export { PictureLevels, AutoRow, AutoPart, AutoField, AutoGroup, AutoKind }
+import { AutoPage, AutoRow, AutoLine, AutoField, AutoFrame, AutoChip, AutoGroup, AutoKind } from "auto.slint";
+import { MenuItem } from "menu.slint";
+export { PictureLevels, AutoRow, AutoLine, AutoField, AutoFrame, AutoChip, AutoGroup, AutoKind, MenuItem }
 export { Look, DesignRow, DesignTile, IconTile, PartRow, StepRow }
 
 // a room, or a device whose changes can be reported
@@ -357,48 +358,57 @@ export component SettingsWindow inherits Window {
     in property <[LimitRow]> limit-rows;
     callback set-limit(string, bool, string);
     in property <[AutoRow]> a-rows;
-    in property <string> a-gone;
+    in property <[string]> a-group-names;
+    in property <[MenuItem]> a-group-items;
     in property <bool> a-full;
+    in property <string> a-gone;
     in property <bool> a-editing;
     in-out property <string> a-name;
-    in property <string> a-sentence;
+    in property <int> a-group;
+    in property <bool> a-active;
+    in property <int> a-again;
     in property <string> a-missing;
-    in property <bool> a-is-new;
     in property <bool> a-leaving;
-    in property <int> a-any;
-    in property <int> a-end;
-    in property <bool> a-ends;
     in property <int> a-taken;
     in property <bool> a-trying;
     in property <string> a-said;
-    in property <int> a-adding: -1;
+    in property <[MenuItem]> a-triggers;
+    in property <[AutoLine]> a-lines;
+    in property <string> a-adding;
     in property <[AutoGroup]> a-groups;
-    in property <[AutoPart]> a-when;
-    in property <[AutoPart]> a-ifs;
-    in property <[AutoPart]> a-then;
-    in property <[AutoPart]> a-after;
     callback a-new();
     callback a-edit(int);
     callback a-turn(int, bool);
+    callback a-menu(int, int);
+    callback a-new-group();
+    callback a-shut(int);
+    callback a-name-group(int, string);
+    callback a-group-menu(int, int);
     callback a-undo();
     callback a-back();
     callback a-drop();
     callback a-named(string);
-    callback a-add(int);
-    callback a-kind(int, int);
-    callback a-choose(int, int, int, int);
-    callback a-typed(int, int, int, string, bool);
-    callback a-day(int, int, int);
-    callback a-level(int, int, int, int);
-    callback a-normal(int, int);
-    callback a-move(int, int, bool);
-    callback a-out(int, int);
-    callback a-set-any(int);
-    callback a-set-end(int);
+    callback a-set-group(int);
+    callback a-set-on(bool);
+    callback a-set-again(int);
+    callback a-fold(int);
+    callback a-part-menu(int, int);
+    callback a-add(int, int);
+    callback a-option(int, int);
+    callback a-search(string);
+    callback a-kind(int);
+    callback a-close-add();
+    callback a-choose(int, int, int);
+    callback a-typed(int, int, string, bool);
+    callback a-chip(int, int, int);
+    callback a-level(int, int, int);
+    callback a-normal(int);
+    callback a-hold(int);
+    callback a-over(int, bool);
+    callback a-let-go();
     callback a-save();
-    callback a-try();
-    callback a-copy();
-    callback a-remove();
+    callback a-try(int);
+    callback a-stop();
     in-out property <bool> notify;
     callback set-notify(bool);
     in-out property <bool> speak;
@@ -1208,48 +1218,57 @@ export component SettingsWindow inherits Window {
 
             if root.page == 9: AutoPage {
                 rows: root.a-rows;
-                gone: root.a-gone;
+                group-names: root.a-group-names;
+                group-items: root.a-group-items;
                 full: root.a-full;
+                gone: root.a-gone;
                 editing: root.a-editing;
                 name <=> root.a-name;
-                sentence: root.a-sentence;
+                group: root.a-group;
+                on: root.a-active;
+                again: root.a-again;
                 missing: root.a-missing;
-                is-new: root.a-is-new;
                 leaving: root.a-leaving;
-                any: root.a-any;
-                end: root.a-end;
-                ends: root.a-ends;
                 taken: root.a-taken;
                 trying: root.a-trying;
                 said: root.a-said;
+                triggers: root.a-triggers;
+                lines: root.a-lines;
                 adding: root.a-adding;
                 groups: root.a-groups;
-                when: root.a-when;
-                ifs: root.a-ifs;
-                then: root.a-then;
-                after: root.a-after;
-                new => { root.a-new(); }
+                new() => { root.a-new(); }
                 edit(a) => { root.a-edit(a); }
                 turn(a, b) => { root.a-turn(a, b); }
+                menu(a, b) => { root.a-menu(a, b); }
+                new-group() => { root.a-new-group(); }
+                shut(a) => { root.a-shut(a); }
+                name-group(a, b) => { root.a-name-group(a, b); }
+                group-menu(a, b) => { root.a-group-menu(a, b); }
                 undo() => { root.a-undo(); }
                 back() => { root.a-back(); }
                 drop() => { root.a-drop(); }
                 named(a) => { root.a-named(a); }
-                add(a) => { root.a-add(a); }
-                kind(a, b) => { root.a-kind(a, b); }
-                choose(a, b, c, d) => { root.a-choose(a, b, c, d); }
-                typed(a, b, c, d, e) => { root.a-typed(a, b, c, d, e); }
-                day(a, b, c) => { root.a-day(a, b, c); }
-                level(a, b, c, d) => { root.a-level(a, b, c, d); }
-                normal(a, b) => { root.a-normal(a, b); }
-                move(a, b, c) => { root.a-move(a, b, c); }
-                out(a, b) => { root.a-out(a, b); }
-                set-any(a) => { root.a-set-any(a); }
-                set-end(a) => { root.a-set-end(a); }
+                set-group(a) => { root.a-set-group(a); }
+                set-on(a) => { root.a-set-on(a); }
+                set-again(a) => { root.a-set-again(a); }
+                fold(a) => { root.a-fold(a); }
+                part-menu(a, b) => { root.a-part-menu(a, b); }
+                add(a, b) => { root.a-add(a, b); }
+                option(a, b) => { root.a-option(a, b); }
+                search(a) => { root.a-search(a); }
+                kind(a) => { root.a-kind(a); }
+                close-add() => { root.a-close-add(); }
+                choose(a, b, c) => { root.a-choose(a, b, c); }
+                typed(a, b, c, d) => { root.a-typed(a, b, c, d); }
+                chip(a, b, c) => { root.a-chip(a, b, c); }
+                level(a, b, c) => { root.a-level(a, b, c); }
+                normal(a) => { root.a-normal(a); }
+                hold(a) => { root.a-hold(a); }
+                over(a, b) => { root.a-over(a, b); }
+                let-go() => { root.a-let-go(); }
                 save() => { root.a-save(); }
-                try() => { root.a-try(); }
-                copy() => { root.a-copy(); }
-                remove() => { root.a-remove(); }
+                try(a) => { root.a-try(a); }
+                stop() => { root.a-stop(); }
             }
             if root.page == 8: sv8 := ScrollView {
                 content-width: self.visible-width;

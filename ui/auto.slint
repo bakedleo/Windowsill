@@ -1,16 +1,26 @@
 import { Button, LineEdit, ScrollView, Switch } from "std-widgets.slint";
 import { Pick } from "pick.slint";
-import { Look, Hint, PageTitle, SectionTitle, Tool } from "look.slint";
+import { Look, Icon, Hint, PageTitle, SectionTitle, Tool } from "look.slint";
 import { Slide, PictureLevels } from "slide.slint";
+import { More, MenuItem } from "menu.slint";
 
-export struct AutoRow { icon: image, name: string, text: string, on: bool, now: bool, state: string, last: string, wrong: string }
+// A line of the list. header: the name of a group with `count` in it, else an automation. index: its place among its kind.
+export struct AutoRow { header: bool, index: int, name: string, count: int, shut: bool, naming: bool, can-rise: bool, icon: image, last: string, state: string, now: bool, on: bool, wrong: string, top: bool, bottom: bool }
 // What can be added, in groups.
 export struct AutoKind { index: int, label: string, icon: image }
 export struct AutoGroup { title: string, kinds: [AutoKind] }
-// A piece of a line. kind: 0 words, 1 a list, 2 a number with its unit, 3 a time, 4 text (unit: what is shown in the empty field), 5 days
-export struct AutoField { kind: int, text: string, choices: [string], index: int, unit: string, days: [bool] }
-// A trigger, a condition or a step. levels: it has sliders. busy: it is being tried out.
-export struct AutoPart { icon: image, fields: [AutoField], hint: string, wrong: string, levels: bool, nvidia: bool, now: PictureLevels, busy: bool }
+export struct AutoChip { label: string, on: bool }
+// Something to fill in. kind: 1 a list, 2 a number with its unit, 3 a time, 4 text (unit: what is shown in the empty field), 5 days, 6 what to remember
+export struct AutoField { kind: int, label: string, text: string, choices: [string], index: int, longest: string, unit: string, chips: [AutoChip] }
+// The outline of a card or of a block in one that this line is part of, from the outside in. Its edges as distances from those of the line; below zero: it goes on there.
+export struct AutoFrame { block: bool, top: int, bottom: int, busy: bool }
+// A line of the editor. kind: 0 a card, 1 a heading, 2 the button that adds to a list, 3 the one that adds an option, 4 the heading of a part of the automation
+// mark: where something that is dragged would go: 1 above, 2 below, 3 here
+export struct AutoLine {
+    kind: int, no: int, of: int, slot: int, option: int, frames: [AutoFrame], pad-top: int, pad-bottom: int,
+    icon: image, title: string, off: bool, open: bool, folds: bool, first: bool, last: bool,
+    fields: [AutoField], hint: string, wrong: string, levels: bool, nvidia: bool, now: PictureLevels, mark: int, held: bool,
+}
 
 component Choice inherits Pick {
     in property <int> now;
@@ -41,11 +51,10 @@ component Typing inherits LineEdit {
     changed taken => { if (!self.has-focus && !root.bad) { self.text = root.value; } }
 }
 
-component Day inherits Rectangle {
+component Chip inherits Rectangle {
     in property <string> name;
     in property <bool> on;
     callback clicked();
-    width: 46px;
     height: 32px;
     border-radius: 5px;
     border-width: 1px;
@@ -61,7 +70,7 @@ component Day inherits Rectangle {
         key-pressed(e) => { if (e.text == Key.Space || e.text == Key.Return) { root.clicked(); return accept; } return reject; }
     }
     Rectangle { visible: fs.has-focus; border-radius: 5px; border-width: 2px; border-color: Look.text; }
-    Text { text: root.name; color: root.on ? Look.page : Look.text; }
+    HorizontalLayout { padding-left: 11px; padding-right: 11px; Text { text: root.name; color: root.on ? Look.page : Look.text; vertical-alignment: center; horizontal-alignment: center; } }
 }
 
 component Picture inherits Rectangle {
@@ -71,72 +80,197 @@ component Picture inherits Rectangle {
     Image { source: root.icon; width: 22px; height: 22px; colorize: root.tint; }
 }
 
-component Line inherits Rectangle {
-    in property <AutoPart> part;
-    in property <string> before;
-    in property <bool> steps;
-    in property <bool> first;
-    in property <bool> last;
+// "+ Add Action"
+component Add inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    height: 36px;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: Look.card-border;
+    background: ta.has-hover ? Look.nav-hover : Look.card;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    fs := FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => { if (e.text == Key.Space || e.text == Key.Return) { root.clicked(); return accept; } return reject; }
+    }
+    Rectangle { visible: fs.has-focus; border-radius: 5px; border-width: 2px; border-color: Look.text; }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 14px;
+        spacing: 8px;
+        Icon { text: "\u{E710}"; font-size: 13px; color: Look.accent; }
+        Text { text: root.text; color: Look.accent; vertical-alignment: center; }
+    }
+}
+
+component FieldBox inherits VerticalLayout {
+    in property <AutoField> field;
     in property <int> taken;
+    in property <bool> bad;
+    in property <length> room;
+    callback choose(int);
+    callback typed(string, bool);
+    callback chip(int);
+    spacing: 4px;
+    alignment: start;
+    Text { text: root.field.label; font-size: 12px; color: Look.text-dim; }
+    wide := Text { visible: false; width: 0px; height: 0px; text: root.field.longest; }
+    if root.field.kind == 1: Choice { width: min(clamp(wide.preferred-width + 52px, 190px, 420px), root.room); model: root.field.choices; now: root.field.index; label: root.field.label; chosen(to) => { root.choose(to); } }
+    if root.field.kind == 2: HorizontalLayout {
+        spacing: 6px;
+        Typing { width: 90px; horizontal-alignment: right; value: root.field.text; taken: root.taken; bad: root.bad; accessible-label: root.field.label; typed(t, left) => { root.typed(t, left); } }
+        if root.field.unit != "": Text { text: root.field.unit; color: Look.text; vertical-alignment: center; }
+    }
+    if root.field.kind == 3: Typing { width: 110px; value: root.field.text; taken: root.taken; bad: root.bad; accessible-label: root.field.label; typed(t, left) => { root.typed(t, left); } }
+    if root.field.kind == 4: Typing { width: min(460px, root.room); value: root.field.text; taken: root.taken; placeholder-text: root.field.unit; accessible-label: root.field.label; typed(t, left) => { root.typed(t, left); } }
+    if root.field.kind == 6: LineEdit { width: min(300px, root.room); height: 32px; placeholder-text: "Search"; accessible-label: "Search"; edited => { root.typed(self.text, false); } }
+    if root.field.kind == 6: Rectangle { height: 2px; }
+    if root.field.kind >= 5: FlexboxLayout {
+        width: root.room;
+        spacing-horizontal: 6px;
+        spacing-vertical: 6px;
+        for c[n] in root.field.chips: Chip { name: c.label; on: c.on; clicked => { root.chip(n); } }
+    }
+}
+
+component Line inherits Rectangle {
+    in property <AutoLine> line;
+    in property <int> taken;
+    in property <bool> dragging;
+    in property <length> drag-y;
+    callback fold();
+    callback menu(int);
+    callback add();
+    callback option(int);
     callback choose(int, int);
     callback typed(int, string, bool);
-    callback day(int, int);
+    callback chip(int, int);
     callback level(int, int);
     callback normal();
-    callback move(bool);
-    callback out();
-    border-radius: 6px;
-    background: Look.card;
-    border-width: root.part.busy ? 2px : 1px;
-    border-color: root.part.busy ? Look.accent : Look.card-border;
+    callback drag(length);
+    callback drop();
+    callback over(bool);
+    property <int> depth: root.line.frames.length;
+    property <length> inset: root.depth * 12px;
+    // the half of this line the mouse is over with something: 1 the upper, 2 the lower
+    property <int> zone: !root.dragging || root.drag-y < root.absolute-position.y || root.drag-y >= root.absolute-position.y + root.height ? 0 : (root.drag-y < root.absolute-position.y + root.height / 2 ? 1 : 2);
+    changed zone => { if (root.zone > 0) { root.over(root.zone == 2); } }
+    clip: true;
+    opacity: root.line.held ? 0.45 : 1;
+
+    for f[i] in root.line.frames: Rectangle {
+        x: i * 12px;
+        y: f.top * 1px;
+        width: root.width - i * 24px;
+        height: root.height - (f.top + f.bottom) * 1px;
+        border-radius: 7px;
+        border-width: f.busy ? 2px : 1px;
+        border-color: f.busy ? Look.accent : Look.card-border;
+        background: f.block ? Look.page : Look.card;
+    }
     VerticalLayout {
-        padding: 9px;
-        padding-left: 14px;
-        spacing: 6px;
-        HorizontalLayout {
-            spacing: 10px;
-            alignment: stretch;
-            VerticalLayout { alignment: start; Picture { height: 32px; icon: root.part.icon; } }
-            if root.before != "": VerticalLayout { alignment: start; Text { height: 32px; text: root.before; color: Look.text-dim; vertical-alignment: center; } }
-            FlexboxLayout {
+        padding-top: root.line.pad-top * 1px;
+        padding-bottom: root.line.pad-bottom * 1px;
+        if root.line.kind == 0: HorizontalLayout {
+            height: 48px;
+            padding-left: root.inset - 12px;
+            padding-right: root.inset - 6px;
+            grip := Rectangle {
+                width: 30px;
+                Icon { text: "\u{E76F}"; font-size: 14px; color: Look.text-faint; }
+                gta := TouchArea {
+                    mouse-cursor: grab;
+                    moved => { if (self.pressed) { root.drag(self.absolute-position.y + self.mouse-y); } }
+                    pointer-event(e) => { if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { root.drop(); } }
+                }
+            }
+            head := Rectangle {
                 horizontal-stretch: 1;
-                spacing-horizontal: 8px;
-                spacing-vertical: 6px;
-                for f[i] in root.part.fields: HorizontalLayout {
-                    height: 32px;
-                    wide := Text { visible: false; width: 0px; text: f.kind == 1 ? f.text : ""; }
-                    if f.kind == 0: Text { text: f.text; color: Look.text; vertical-alignment: center; }
-                    if f.kind == 1: Choice { width: clamp(wide.preferred-width + 52px, 110px, 330px); model: f.choices; now: f.index; label: f.text; chosen(to) => { root.choose(i, to); } }
-                    if f.kind == 2: Typing { width: 72px; horizontal-alignment: right; value: f.text; taken: root.taken; bad: root.part.wrong != ""; accessible-label: "Number " + f.unit; typed(t, left) => { root.typed(i, t, left); } }
-                    if f.kind == 2 && f.unit != "": HorizontalLayout { padding-left: 6px; Text { text: f.unit; color: Look.text; vertical-alignment: center; } }
-                    if f.kind == 3: Typing { width: 100px; value: f.text; taken: root.taken; bad: root.part.wrong != ""; accessible-label: "Time"; typed(t, left) => { root.typed(i, t, left); } }
-                    if f.kind == 4: Typing { width: 330px; value: f.text; taken: root.taken; placeholder-text: f.unit; accessible-label: f.unit; typed(t, left) => { root.typed(i, t, left); } }
-                    if f.kind == 5: HorizontalLayout {
-                        spacing: 4px;
-                        for d[n] in f.days: Day { name: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][n]; on: d; clicked => { root.day(i, n); } }
-                    }
+                accessible-role: button;
+                accessible-label: root.line.title;
+                accessible-expandable: root.line.folds;
+                accessible-expanded: root.line.open;
+                accessible-action-default => { root.fold(); }
+                TouchArea { mouse-cursor: root.line.folds ? pointer : default; clicked => { root.fold(); } }
+                hfs := FocusScope {
+                    focus-on-click: false;
+                    key-pressed(e) => { if (e.text == Key.Space || e.text == Key.Return) { root.fold(); return accept; } return reject; }
+                }
+                Rectangle { visible: hfs.has-focus; border-radius: 5px; border-width: 2px; border-color: Look.text; }
+                HorizontalLayout {
+                    padding-left: 4px;
+                    spacing: 12px;
+                    Picture { icon: root.line.icon; opacity: root.line.off ? 0.5 : 1; }
+                    Text { horizontal-stretch: 1; min-width: 0px; text: root.line.title; color: root.line.off ? Look.text-faint : Look.text; vertical-alignment: center; wrap: root.line.title.character-count > 90 ? word-wrap : no-wrap; overflow: elide; }
+                    if root.line.off: VerticalLayout { alignment: center; Rectangle { height: 22px; border-radius: 11px; border-width: 1px; border-color: Look.card-border; HorizontalLayout { padding-left: 9px; padding-right: 9px; Text { text: "Off"; font-size: 12px; color: Look.text-dim; vertical-alignment: center; } } } }
+                    if root.line.folds: Icon { width: 20px; text: root.line.open ? "\u{E70E}" : "\u{E70D}"; font-size: 12px; color: Look.text-dim; }
                 }
             }
             VerticalLayout {
-                alignment: start;
-                HorizontalLayout {
-                    if root.steps: Tool { icon: "\u{E70E}"; label: "Up"; enabled: !root.first; clicked => { root.move(true); } }
-                    if root.steps: Tool { icon: "\u{E70D}"; label: "Down"; enabled: !root.last; clicked => { root.move(false); } }
-                    Tool { icon: "\u{E711}"; label: "Remove"; clicked => { root.out(); } }
+                alignment: center;
+                padding-left: 4px;
+                More {
+                    items: root.line.first && root.line.last ? [{ id: 0, icon: "\u{E8C8}", label: "Duplicate" }, { id: 1, icon: "\u{E7E8}", label: root.line.off ? "Turn On" : "Turn Off" }, { id: 4, icon: "\u{E74D}", label: "Delete", red: true }]
+                        : root.line.first ? [{ id: 0, icon: "\u{E8C8}", label: "Duplicate" }, { id: 1, icon: "\u{E7E8}", label: root.line.off ? "Turn On" : "Turn Off" }, { id: 3, icon: "\u{E74B}", label: "Move Down" }, { id: 4, icon: "\u{E74D}", label: "Delete", red: true }]
+                        : root.line.last ? [{ id: 0, icon: "\u{E8C8}", label: "Duplicate" }, { id: 1, icon: "\u{E7E8}", label: root.line.off ? "Turn On" : "Turn Off" }, { id: 2, icon: "\u{E74A}", label: "Move Up" }, { id: 4, icon: "\u{E74D}", label: "Delete", red: true }]
+                        : [{ id: 0, icon: "\u{E8C8}", label: "Duplicate" }, { id: 1, icon: "\u{E7E8}", label: root.line.off ? "Turn On" : "Turn Off" }, { id: 2, icon: "\u{E74A}", label: "Move Up" }, { id: 3, icon: "\u{E74B}", label: "Move Down" }, { id: 4, icon: "\u{E74D}", label: "Delete", red: true }];
+                    chosen(i) => { root.menu(i); }
                 }
             }
         }
-        if root.part.levels: VerticalLayout {
-            padding-left: 34px;
-            padding-right: 8px;
-            Slide { title: "Brightness"; value: root.part.now.brightness; shown: root.part.now.brightness + "%"; moved(v) => { root.level(0, v); } }
-            Slide { title: "Contrast"; value: root.part.now.contrast; shown: root.part.now.contrast + "%"; moved(v) => { root.level(1, v); } }
-            Slide { title: "Gamma"; value: root.part.now.gamma; least: 30; most: 280; middle: 100; shown: floor(root.part.now.gamma / 100) + "." + (mod(root.part.now.gamma, 100) < 10 ? "0" : "") + mod(root.part.now.gamma, 100); moved(v) => { root.level(2, v); } }
-            if root.part.nvidia: Slide { title: "Digital Vibrance"; value: root.part.now.vibrance; shown: root.part.now.vibrance + "%"; moved(v) => { root.level(3, v); } }
-            HorizontalLayout { alignment: start; padding-top: 4px; Button { text: "Back to Normal"; clicked => { root.normal(); } } }
+        if root.line.kind == 0 && root.line.open && (root.line.fields.length > 0 || root.line.hint != ""): VerticalLayout {
+            padding-left: root.inset + 22px;
+            padding-right: root.inset + 4px;
+            padding-bottom: 14px;
+            spacing: 10px;
+            if root.line.fields.length > 0: FlexboxLayout {
+                spacing-horizontal: 14px;
+                spacing-vertical: 10px;
+                for f[i] in root.line.fields: FieldBox {
+                    field: f;
+                    taken: root.taken;
+                    bad: root.line.wrong != "";
+                    room: root.width - 2 * root.inset - 26px;
+                    choose(to) => { root.choose(i, to); }
+                    typed(t, left) => { root.typed(i, t, left); }
+                    chip(n) => { root.chip(i, n); }
+                }
+            }
+            if root.line.levels: VerticalLayout {
+                Slide { title: "Brightness"; value: root.line.now.brightness; shown: root.line.now.brightness + "%"; moved(v) => { root.level(0, v); } }
+                Slide { title: "Contrast"; value: root.line.now.contrast; shown: root.line.now.contrast + "%"; moved(v) => { root.level(1, v); } }
+                Slide { title: "Gamma"; value: root.line.now.gamma; least: 30; most: 280; middle: 100; shown: floor(root.line.now.gamma / 100) + "." + (mod(root.line.now.gamma, 100) < 10 ? "0" : "") + mod(root.line.now.gamma, 100); moved(v) => { root.level(2, v); } }
+                if root.line.nvidia: Slide { title: "Digital Vibrance"; value: root.line.now.vibrance; shown: root.line.now.vibrance + "%"; moved(v) => { root.level(3, v); } }
+                HorizontalLayout { alignment: start; padding-top: 4px; Button { text: "Reset"; clicked => { root.normal(); } } }
+            }
+            if root.line.hint != "": Hint { text: root.line.hint; }
         }
-        if root.part.hint != "": HorizontalLayout { padding-left: 34px; Hint { text: root.part.hint; } }
-        if root.part.wrong != "": HorizontalLayout { padding-left: 34px; Hint { text: root.part.wrong; color: Look.bad; } }
+        if root.line.kind == 0 && root.line.wrong != "": VerticalLayout { padding-left: root.inset + 22px; padding-right: root.inset; padding-bottom: 12px; Hint { text: root.line.wrong; color: Look.bad; } }
+        if root.line.kind == 1: HorizontalLayout {
+            height: 32px;
+            padding-left: root.inset;
+            padding-right: root.inset - 6px;
+            Text { horizontal-stretch: 1; text: root.line.title; color: Look.text; font-weight: 600; vertical-alignment: center; overflow: elide; }
+            if root.line.option >= 0: Tool { icon: "\u{E711}"; label: "Delete Option"; clicked => { root.option(root.line.option); } }
+        }
+        if root.line.kind == 2 || root.line.kind == 3: HorizontalLayout {
+            padding-left: root.inset;
+            alignment: start;
+            Add { text: root.line.title; border-color: root.line.mark == 3 ? Look.accent : Look.card-border; clicked => { root.add(); } }
+        }
+        if root.line.kind == 4: SectionTitle { text: root.line.title; font-size: 16px; height: 30px; vertical-alignment: center; }
+    }
+    if root.line.mark == 1 || root.line.mark == 2: Rectangle {
+        x: max(0px, root.inset - 12px);
+        y: root.line.mark == 1 ? 0px : root.height - 6px;
+        width: root.width - 2 * self.x;
+        height: 3px;
+        border-radius: 1.5px;
+        background: Look.accent;
     }
 }
 
@@ -144,8 +278,7 @@ component Tile inherits Rectangle {
     in property <image> icon;
     in property <string> text;
     callback clicked();
-    height: 38px;
-    min-width: 150px;
+    height: 40px;
     border-radius: 6px;
     border-width: 1px;
     border-color: Look.card-border;
@@ -160,124 +293,145 @@ component Tile inherits Rectangle {
     }
     HorizontalLayout {
         padding-left: 12px;
-        padding-right: 14px;
+        padding-right: 10px;
         spacing: 9px;
         Picture { icon: root.icon; }
-        Text { text: root.text; color: Look.text; vertical-alignment: center; }
+        Text { horizontal-stretch: 1; min-width: 0px; text: root.text; color: Look.text; vertical-alignment: center; overflow: elide; }
     }
     Rectangle { visible: fs.has-focus; border-radius: 6px; border-width: 2px; border-color: Look.text; }
 }
 
-component Part inherits VerticalLayout {
+// "Add Action": all there is, to search in
+component Adding inherits Rectangle {
     in property <string> title;
-    in property <string> more;
-    in property <string> word;
-    in property <int> section;
-    in property <int> adding;
     in property <[AutoGroup]> groups;
-    in property <[AutoPart]> parts;
-    in property <int> taken;
-    callback add(int);
-    callback kind(int, int);
-    callback choose(int, int, int, int);
-    callback typed(int, int, int, string, bool);
-    callback day(int, int, int);
-    callback level(int, int, int, int);
-    callback normal(int, int);
-    callback move(int, int, bool);
-    callback out(int, int);
-    spacing: 6px;
-    if root.title != "": SectionTitle { text: root.title; }
-    @children
-    for p[i] in root.parts: Line {
-        part: p;
-        before: i > 0 ? root.word : "";
-        steps: root.section > 1;
-        first: i == 0;
-        last: i == root.parts.length - 1;
-        taken: root.taken;
-        choose(f, to) => { root.choose(root.section, i, f, to); }
-        typed(f, t, left) => { root.typed(root.section, i, f, t, left); }
-        day(f, d) => { root.day(root.section, i, d); }
-        level(w, v) => { root.level(root.section, i, w, v); }
-        normal => { root.normal(root.section, i); }
-        move(up) => { root.move(root.section, i, up); }
-        out => { root.out(root.section, i); }
-    }
-    HorizontalLayout {
-        alignment: start;
-        Button { text: root.adding == root.section ? "Close" : root.more; clicked => { root.add(root.section); } }
-    }
-    if root.adding == root.section: Rectangle {
-        border-radius: 6px;
-        background: Look.nav-hover;
-        VerticalLayout {
-            padding: 14px;
-            spacing: 6px;
-            for g in root.groups: VerticalLayout {
-                spacing: 6px;
-                Text { text: g.title; color: Look.text-dim; font-size: 12px; font-weight: 600; }
-                FlexboxLayout {
-                    spacing: 6px;
-                    for k in g.kinds: Tile { icon: k.icon; text: k.label; clicked => { root.kind(root.section, k.index); } }
+    callback search(string);
+    callback kind(int);
+    callback close();
+    background: Look.dark ? #000000a0 : #00000060;
+    // (nothing below it is clicked)
+    TouchArea { clicked => { root.close(); } scroll-event(e) => { return accept; } }
+    box := Rectangle {
+        width: min(660px, parent.width - 40px);
+        height: min(parent.height - 40px, 620px);
+        border-radius: 9px;
+        border-width: 1px;
+        border-color: Look.card-border;
+        background: Look.page;
+        TouchArea { }
+        keys := FocusScope {
+            key-pressed(e) => { if (e.text == Key.Escape) { root.close(); return accept; } return reject; }
+            VerticalLayout {
+                padding: 18px;
+                spacing: 12px;
+                HorizontalLayout {
+                    Text { horizontal-stretch: 1; text: root.title; color: Look.text; font-size: 18px; font-weight: 600; vertical-alignment: center; }
+                    Tool { icon: "\u{E711}"; label: "Close"; clicked => { root.close(); } }
                 }
-                Rectangle { height: 2px; }
+                find := LineEdit { height: 34px; placeholder-text: "Search"; accessible-label: "Search"; edited => { root.search(self.text); } }
+                Rectangle {
+                    vertical-stretch: 1;
+                    sv := ScrollView {
+                        width: parent.width;
+                        height: parent.height;
+                        content-width: self.visible-width;
+                        content-height: all.preferred-height;
+                        all := VerticalLayout {
+                            width: sv.visible-width;
+                            alignment: start;
+                            spacing: 6px;
+                            padding-right: 6px;
+                            for g in root.groups: VerticalLayout {
+                                spacing: 6px;
+                                Text { text: g.title; color: Look.text-dim; font-size: 12px; font-weight: 600; }
+                                Rectangle {
+                                    property <int> across: max(1, floor((self.width + 6px) / 196px));
+                                    property <length> each: (self.width - (self.across - 1) * 6px) / self.across;
+                                    height: ceil(g.kinds.length / self.across) * 46px;
+                                    for k[i] in g.kinds: Tile {
+                                        x: mod(i, parent.across) * (parent.each + 6px);
+                                        y: floor(i / parent.across) * 46px;
+                                        width: parent.each;
+                                        icon: k.icon;
+                                        text: k.label;
+                                        clicked => { root.kind(k.index); }
+                                    }
+                                }
+                            }
+                            if root.groups.length == 0: Hint { text: "Nothing found."; }
+                        }
+                    }
+                }
             }
         }
     }
-    Rectangle { height: 12px; }
+    init => { find.focus(); }
 }
 
 export component AutoPage inherits Rectangle {
+    // the list
     in property <[AutoRow]> rows;
-    in property <string> gone;
+    in property <[string]> group-names;
+    in property <[MenuItem]> group-items;
     in property <bool> full;
+    // what was just deleted
+    in property <string> gone;
+    // the editor
     in property <bool> editing;
     in-out property <string> name;
-    in property <string> sentence;
+    in property <int> group;
+    in property <bool> on;
+    in property <int> again;
     in property <string> missing;
-    in property <bool> is-new;
     in property <bool> leaving;
-    in property <int> any;
-    in property <int> end;
-    in property <bool> ends;
     in property <int> taken;
     in property <bool> trying;
     in property <string> said;
-    in property <int> adding: -1;
+    in property <[MenuItem]> triggers;
+    in property <[AutoLine]> lines;
+    in property <string> adding;
     in property <[AutoGroup]> groups;
-    in property <[AutoPart]> when;
-    in property <[AutoPart]> ifs;
-    in property <[AutoPart]> then;
-    in property <[AutoPart]> after;
     callback new();
     callback edit(int);
     callback turn(int, bool);
+    callback menu(int, int);
+    callback new-group();
+    callback shut(int);
+    callback name-group(int, string);
+    callback group-menu(int, int);
     callback undo();
     callback back();
     callback drop();
     callback named(string);
-    callback add(int);
-    callback kind(int, int);
-    callback choose(int, int, int, int);
-    callback typed(int, int, int, string, bool);
-    callback day(int, int, int);
-    callback level(int, int, int, int);
-    callback normal(int, int);
-    callback move(int, int, bool);
-    callback out(int, int);
-    callback set-any(int);
-    callback set-end(int);
+    callback set-group(int);
+    callback set-on(bool);
+    callback set-again(int);
+    callback fold(int);
+    callback part-menu(int, int);
+    callback add(int, int);
+    callback option(int, int);
+    callback search(string);
+    callback kind(int);
+    callback close-add();
+    callback choose(int, int, int);
+    callback typed(int, int, string, bool);
+    callback chip(int, int, int);
+    callback level(int, int, int);
+    callback normal(int);
+    callback hold(int);
+    callback over(int, bool);
+    callback let-go();
     callback save();
-    callback try();
-    callback copy();
-    callback remove();
-    property <bool> sure;
-    changed editing => { root.sure = false; view.content-y = 0; }
+    callback try(int);
+    callback stop();
+    property <bool> dragging;
+    property <length> drag-y;
+    changed editing => { view.content-y = 0; }
 
     VerticalLayout {
         Rectangle {
             vertical-stretch: 1;
+            clip: true;
             view := ScrollView {
                 width: parent.width;
                 height: parent.height;
@@ -287,146 +441,180 @@ export component AutoPage inherits Rectangle {
                     width: view.visible-width;
                     padding: 28px;
                     padding-top: 20px;
-                    spacing: 6px;
                     alignment: start;
                     if !root.editing: VerticalLayout {
-                        spacing: 6px;
                         PageTitle { text: "Automations"; }
-                        Rectangle { height: 4px; }
-                        HorizontalLayout { alignment: start; Button { text: "New Automation"; primary: true; enabled: !root.full; clicked => { root.new(); } } }
-                        Rectangle { height: 6px; }
-                        if root.gone != "": Rectangle {
-                            border-radius: 6px;
-                            background: Look.nav-hover;
-                            HorizontalLayout {
-                                padding: 8px;
-                                padding-left: 16px;
-                                spacing: 12px;
-                                Text { horizontal-stretch: 1; text: "\"" + root.gone + "\" was removed."; color: Look.text; vertical-alignment: center; overflow: elide; }
-                                Button { text: "Undo"; clicked => { root.undo(); } }
-                            }
+                        Rectangle { height: 14px; }
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: 8px;
+                            Button { text: "New Automation"; primary: true; enabled: !root.full; clicked => { root.new(); } }
+                            Button { text: "New Group"; clicked => { root.new-group(); } }
                         }
-                        for r[i] in root.rows: Rectangle {
-                            border-radius: 6px;
-                            background: Look.card;
-                            border-width: 1px;
-                            border-color: Look.card-border;
-                            HorizontalLayout {
-                                padding: 12px;
-                                padding-left: 18px;
-                                padding-right: 18px;
-                                spacing: 14px;
-                                VerticalLayout { alignment: center; Picture { height: 26px; icon: r.icon; tint: r.on ? Look.accent : Look.text-faint; } }
-                                VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    alignment: center;
-                                    spacing: 2px;
-                                    Text { text: r.name; color: Look.text; font-size: 14px; font-weight: 600; wrap: word-wrap; }
-                                    Hint { text: r.text; }
-                                    HorizontalLayout {
-                                        alignment: start;
-                                        spacing: 6px;
-                                        Hint { text: r.state; color: r.now ? Look.ok : Look.text-dim; font-weight: 600; }
-                                        Hint { text: r.last; }
-                                    }
-                                    if r.wrong != "": Hint { text: r.wrong; color: Look.bad; }
+                        Rectangle { height: 8px; }
+                        for r[i] in root.rows: VerticalLayout {
+                            if r.header: HorizontalLayout {
+                                height: 48px;
+                                padding-top: 10px;
+                                padding-right: 10px;
+                                spacing: 4px;
+                                if r.naming: LineEdit {
+                                    property <bool> done;
+                                    width: 280px;
+                                    text: r.name;
+                                    accessible-label: "Name of the Group";
+                                    init => { self.focus(); self.select-all(); }
+                                    accepted => { self.done = true; root.name-group(r.index, self.text); }
+                                    changed has-focus => { if (!self.has-focus && !self.done) { root.name-group(r.index, self.text); } }
                                 }
-                                VerticalLayout { alignment: center; Button { text: "Edit"; accessible-label: "Edit " + r.name; clicked => { root.edit(i); } } }
-                                VerticalLayout { alignment: center; Switch { property <bool> now: r.on; changed now => { self.checked = self.now; } checked: r.on; accessible-label: r.name; toggled => { root.turn(i, self.checked); } } }
+                                if r.naming: Rectangle { horizontal-stretch: 1; }
+                                if !r.naming: Rectangle {
+                                    horizontal-stretch: 1;
+                                    border-radius: 5px;
+                                    background: gta.has-hover && r.index >= 0 ? Look.nav-hover : transparent;
+                                    accessible-role: button;
+                                    accessible-label: r.name;
+                                    accessible-expandable: r.index >= 0;
+                                    accessible-expanded: !r.shut;
+                                    accessible-action-default => { root.shut(r.index); }
+                                    gta := TouchArea { enabled: r.index >= 0; clicked => { root.shut(r.index); } }
+                                    gfs := FocusScope {
+                                        enabled: r.index >= 0;
+                                        focus-on-click: false;
+                                        key-pressed(e) => { if (e.text == Key.Space || e.text == Key.Return) { root.shut(r.index); return accept; } return reject; }
+                                    }
+                                    Rectangle { visible: gfs.has-focus; border-radius: 5px; border-width: 2px; border-color: Look.text; }
+                                    HorizontalLayout {
+                                        padding-left: 8px;
+                                        spacing: 10px;
+                                        alignment: start;
+                                        if r.index >= 0: Icon { width: 14px; text: r.shut ? "\u{E76C}" : "\u{E70D}"; font-size: 11px; color: Look.text-dim; }
+                                        Text { text: r.name; color: Look.text; font-weight: 600; vertical-alignment: center; }
+                                        if r.index >= 0: Text { text: r.count; color: Look.text-dim; vertical-alignment: center; }
+                                    }
+                                }
+                                if r.index >= 0: More {
+                                    items: r.can-rise ? [{ id: 0, icon: "\u{E70F}", label: "Rename" }, { id: 1, icon: "\u{E74A}", label: "Move Up" }, { id: 2, icon: "\u{E74D}", label: "Delete Group", red: true }] : [{ id: 0, icon: "\u{E70F}", label: "Rename" }, { id: 2, icon: "\u{E74D}", label: "Delete Group", red: true }];
+                                    chosen(what) => { root.group-menu(r.index, what); }
+                                }
+                            }
+                            if r.header && !r.shut && r.count == 0 && r.index >= 0: HorizontalLayout { padding-left: 32px; Hint { text: "Empty"; } }
+                            if !r.header: Rectangle {
+                                border-top-left-radius: r.top ? 7px : 0px;
+                                border-top-right-radius: r.top ? 7px : 0px;
+                                border-bottom-left-radius: r.bottom ? 7px : 0px;
+                                border-bottom-right-radius: r.bottom ? 7px : 0px;
+                                border-width: 1px;
+                                border-color: Look.card-border;
+                                background: rta.has-hover ? Look.card-hover : Look.card;
+                                accessible-role: button;
+                                accessible-label: "Edit " + r.name;
+                                accessible-action-default => { root.edit(r.index); }
+                                rta := TouchArea { mouse-cursor: pointer; clicked => { root.edit(r.index); } }
+                                rfs := FocusScope {
+                                    focus-on-click: false;
+                                    key-pressed(e) => { if (e.text == Key.Space || e.text == Key.Return) { root.edit(r.index); return accept; } return reject; }
+                                }
+                                Rectangle { visible: rfs.has-focus; border-radius: 5px; border-width: 2px; border-color: Look.text; }
+                                HorizontalLayout {
+                                    padding: 8px;
+                                    padding-left: 16px;
+                                    spacing: 14px;
+                                    Picture { icon: r.icon; tint: r.on ? Look.accent : Look.text-faint; }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text { text: r.name; color: Look.text; font-weight: 600; overflow: elide; }
+                                        if r.wrong != "": Hint { text: r.wrong; color: Look.bad; }
+                                    }
+                                    Text { width: 150px; text: r.last; font-size: 12px; color: Look.text-dim; vertical-alignment: center; overflow: elide; }
+                                    Text { width: 60px; text: r.state; font-size: 12px; color: r.now ? Look.ok : (r.on ? Look.text : Look.text-dim); font-weight: r.now ? 600 : 400; vertical-alignment: center; }
+                                    VerticalLayout { alignment: center; Switch { property <bool> now: r.on; changed now => { self.checked = self.now; } checked: r.on; accessible-label: r.name; toggled => { root.turn(r.index, self.checked); } } }
+                                    VerticalLayout { alignment: center; More { items: root.group-items; chosen(what) => { root.menu(r.index, what); } } }
+                                }
                             }
                         }
                         if root.rows.length == 0: Hint { text: "There are none yet."; }
                     }
                     if root.editing: VerticalLayout {
-                        spacing: 6px;
                         HorizontalLayout { alignment: start; Button { text: "All Automations"; clicked => { root.back(); } } }
-                        if root.leaving: Rectangle {
-                            border-radius: 6px;
-                            background: Look.nav-hover;
-                            HorizontalLayout {
-                                padding: 8px;
-                                padding-left: 16px;
-                                spacing: 8px;
-                                Text { horizontal-stretch: 1; text: "Your changes are not saved yet."; color: Look.text; vertical-alignment: center; overflow: elide; }
-                                Button { text: "Save"; primary: true; clicked => { root.save(); } }
-                                Button { text: "Do Not Save"; clicked => { root.drop(); } }
+                        if root.leaving: VerticalLayout {
+                            padding-top: 8px;
+                            Rectangle {
+                                border-radius: 6px;
+                                background: Look.nav-hover;
+                                HorizontalLayout {
+                                    padding: 8px;
+                                    padding-left: 16px;
+                                    spacing: 8px;
+                                    Text { horizontal-stretch: 1; text: "Your changes are not saved yet."; color: Look.text; vertical-alignment: center; overflow: elide; }
+                                    Button { text: "Save"; primary: true; clicked => { root.save(); } }
+                                    Button { text: "Do Not Save"; clicked => { root.drop(); } }
+                                }
                             }
                         }
-                        Rectangle { height: 2px; }
-                        LineEdit {
-                            height: 36px;
-                            text <=> root.name;
-                            placeholder-text: "Name, such as Night Game";
-                            accessible-label: "Name";
-                            edited => { root.named(self.text); }
-                        }
-                        if root.sentence != "": Rectangle {
-                            border-radius: 6px;
-                            background: Look.nav-hover;
-                            VerticalLayout { padding: 12px; padding-left: 16px; padding-right: 16px; Text { text: root.sentence; color: Look.text; wrap: word-wrap; } }
-                        }
                         Rectangle { height: 10px; }
-                        Part {
-                            section: 0; title: "When"; more: "Add Trigger"; word: "or"; parts: root.when;
-                            adding: root.adding; groups: root.groups; taken: root.taken;
-                            add(a) => { root.add(a); }
-                            kind(a, b) => { root.kind(a, b); }
-                            choose(a, b, c, d) => { root.choose(a, b, c, d); }
-                            typed(a, b, c, d, e) => { root.typed(a, b, c, d, e); }
-                            day(a, b, c) => { root.day(a, b, c); }
-                            level(a, b, c, d) => { root.level(a, b, c, d); }
-                            normal(a, b) => { root.normal(a, b); }
-                            move(a, b, c) => { root.move(a, b, c); }
-                            out(a, b) => { root.out(a, b); }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            LineEdit {
+                                horizontal-stretch: 1;
+                                height: 34px;
+                                text <=> root.name;
+                                placeholder-text: "Name, such as Night Game";
+                                accessible-label: "Name";
+                                edited => { root.named(self.text); }
+                            }
+                            if root.group-names.length > 1: Choice { width: 180px; height: 34px; model: root.group-names; now: root.group; label: "Group"; chosen(i) => { root.set-group(i); } }
+                            VerticalLayout { alignment: center; Switch { property <bool> now: root.on; changed now => { self.checked = self.now; } checked: root.on; accessible-label: "On"; toggled => { root.set-on(self.checked); } } }
                         }
-                        Part {
-                            section: 1; title: "Only If"; more: "Add Condition"; word: ""; parts: root.ifs;
-                            adding: root.adding; groups: root.groups; taken: root.taken;
-                            add(a) => { root.add(a); }
-                            kind(a, b) => { root.kind(a, b); }
-                            choose(a, b, c, d) => { root.choose(a, b, c, d); }
-                            typed(a, b, c, d, e) => { root.typed(a, b, c, d, e); }
-                            day(a, b, c) => { root.day(a, b, c); }
-                            level(a, b, c, d) => { root.level(a, b, c, d); }
-                            normal(a, b) => { root.normal(a, b); }
-                            move(a, b, c) => { root.move(a, b, c); }
-                            out(a, b) => { root.out(a, b); }
-                            if root.ifs.length > 1: HorizontalLayout { alignment: start; Choice { width: 260px; model: ["All of These Are True", "One of These Is True"]; now: root.any; label: "How Many Have to Be True"; chosen(i) => { root.set-any(i); } } }
+                        Rectangle { height: 6px; }
+                        for l[i] in root.lines: Line {
+                            line: l;
+                            taken: root.taken;
+                            dragging: root.dragging;
+                            drag-y: root.drag-y;
+                            fold => { root.fold(l.no); }
+                            menu(what) => { root.part-menu(l.no, what); }
+                            add => { if (l.kind == 3) { root.option(l.of, -1); } else { root.add(l.of, l.slot); } }
+                            option(n) => { root.option(l.of, n); }
+                            choose(f, to) => { root.choose(l.no, f, to); }
+                            typed(f, t, left) => { root.typed(l.no, f, t, left); }
+                            chip(f, n) => { root.chip(l.no, f, n); }
+                            level(w, v) => { root.level(l.no, w, v); }
+                            normal => { root.normal(l.no); }
+                            drag(y) => { root.drag-y = y; if (!root.dragging) { root.dragging = true; root.hold(l.no); } }
+                            drop => { if (root.dragging) { root.dragging = false; root.let-go(); } }
+                            over(lower) => { root.over(i, lower); }
                         }
-                        Part {
-                            section: 2; title: "Then"; more: "Add Action"; word: ""; parts: root.then;
-                            adding: root.adding; groups: root.groups; taken: root.taken;
-                            add(a) => { root.add(a); }
-                            kind(a, b) => { root.kind(a, b); }
-                            choose(a, b, c, d) => { root.choose(a, b, c, d); }
-                            typed(a, b, c, d, e) => { root.typed(a, b, c, d, e); }
-                            day(a, b, c) => { root.day(a, b, c); }
-                            level(a, b, c, d) => { root.level(a, b, c, d); }
-                            normal(a, b) => { root.normal(a, b); }
-                            move(a, b, c) => { root.move(a, b, c); }
-                            out(a, b) => { root.out(a, b); }
-                        }
-                        if root.ends: VerticalLayout {
-                            spacing: 6px;
-                            SectionTitle { text: "When It Is Over"; }
-                            HorizontalLayout { alignment: start; Choice { width: 300px; model: ["Put Everything Back as It Was", "Leave It as It Is", "Do Something Else"]; now: root.end; label: "When It Is Over"; chosen(i) => { root.set-end(i); } } }
-                            Rectangle { height: 4px; }
-                        }
-                        if root.ends && root.end == 2: Part {
-                            section: 3; title: ""; more: "Add Action"; word: ""; parts: root.after;
-                            adding: root.adding; groups: root.groups; taken: root.taken;
-                            add(a) => { root.add(a); }
-                            kind(a, b) => { root.kind(a, b); }
-                            choose(a, b, c, d) => { root.choose(a, b, c, d); }
-                            typed(a, b, c, d, e) => { root.typed(a, b, c, d, e); }
-                            day(a, b, c) => { root.day(a, b, c); }
-                            level(a, b, c, d) => { root.level(a, b, c, d); }
-                            normal(a, b) => { root.normal(a, b); }
-                            move(a, b, c) => { root.move(a, b, c); }
-                            out(a, b) => { root.out(a, b); }
+                        Rectangle { height: 14px; }
+                        VerticalLayout {
+                            spacing: 4px;
+                            Text { text: "If Triggered Again While Running"; font-size: 12px; color: Look.text-dim; }
+                            HorizontalLayout { alignment: start; Choice { width: 200px; model: ["Start Over", "Ignore", "Wait Its Turn"]; now: root.again; label: "If Triggered Again While Running"; chosen(i) => { root.set-again(i); } } }
                         }
                     }
                 }
+            }
+            // (dragging to the edge moves the page)
+            Timer {
+                interval: 30ms;
+                running: root.dragging;
+                triggered => {
+                    if (root.drag-y < view.absolute-position.y + 50px) { view.content-y = min(0px, view.content-y + 14px); }
+                    if (root.drag-y > view.absolute-position.y + view.height - 50px) { view.content-y = max(min(0px, view.height - view.content-height), view.content-y - 14px); }
+                }
+            }
+        }
+        if root.gone != "": Rectangle {
+            background: Look.nav-hover;
+            HorizontalLayout {
+                padding: 8px;
+                padding-left: 28px;
+                padding-right: 28px;
+                spacing: 12px;
+                Text { horizontal-stretch: 1; text: root.gone; color: Look.text; vertical-alignment: center; overflow: elide; }
+                Button { text: "Undo"; clicked => { root.undo(); } }
             }
         }
         if root.editing: Rectangle {
@@ -441,12 +629,20 @@ export component AutoPage inherits Rectangle {
                 HorizontalLayout {
                     spacing: 8px;
                     Button { text: "Save"; primary: true; clicked => { root.save(); } }
-                    Button { text: root.trying ? "Stop" : "Try It"; clicked => { root.try(); } }
+                    as-if := More { width: 0px; clip: true; up: true; items: root.triggers; label: "Try It As If"; chosen(i) => { root.try(i); } }
+                    Button { text: root.trying ? "Stop" : "Try It"; clicked => { if (root.trying) { root.stop(); } else if (root.triggers.length > 1) { as-if.open(); } else { root.try(0); } } }
                     Text { horizontal-stretch: 1; min-width: 0px; text: root.said; color: Look.text-dim; font-size: 12px; vertical-alignment: center; wrap: word-wrap; }
-                    if !root.is-new: Button { text: "Duplicate"; clicked => { root.copy(); } }
-                    if !root.is-new: Button { text: root.sure ? "Really Remove" : "Remove"; clicked => { if (root.sure) { root.remove(); } else { root.sure = true; } } }
                 }
             }
         }
+    }
+    if root.adding != "": Adding {
+        width: root.width;
+        height: root.height;
+        title: root.adding;
+        groups: root.groups;
+        search(t) => { root.search(t); }
+        kind(i) => { root.kind(i); }
+        close => { root.close-add(); }
     }
 }

@@ -1,12 +1,12 @@
 //! What the app remembers. The key is stored encrypted for the Windows user (src/app/sys.rs).
 
 use crate::core::appearance::Appearance;
-use crate::core::auto::Rule;
+use crate::core::auto::{Group, Rule};
 use crate::core::button::Button;
 use crate::core::limit::Limit;
 use crate::core::live::Wish;
-use crate::core::picture::Preset;
 use crate::core::pc::Shared;
+use crate::core::picture::Preset;
 use crate::core::stack::Corner;
 use crate::core::tiles::Layout;
 use crate::core::watch::When;
@@ -45,6 +45,8 @@ pub struct Settings {
     pub notes: Notes,
     pub rules: Vec<Rule>,
     pub last_rule: u32,
+    /// The groups of the automations, in their order.
+    pub groups: Vec<Group>,
     pub door: Door,
     /// How loud a camera is, 0 to 100. Missing: 100.
     pub volumes: BTreeMap<String, u32>,
