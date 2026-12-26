@@ -1241,10 +1241,10 @@ export component SettingsWindow inherits Window {
                     }
                     if root.service-update: SettingCard {
                         icon: "\u{E912}";
-                        title: "The background service has an update too";
+                        title: "The Background Service has an update too";
                         description: root.service-note != "" ? root.service-note : "Windows asks for your approval. Until then the one you have goes on working";
                         control-width: 120px;
-                        Button { text: "Update"; enabled: root.service-can; accessible-label: "Update the background service"; clicked => { root.set-service(true); } }
+                        Button { text: "Update"; enabled: root.service-can; accessible-label: "Update the Background Service"; clicked => { root.set-service(true); } }
                     }
                     Rectangle { height: 6px; }
                     SettingCard {

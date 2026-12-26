@@ -120,7 +120,7 @@ END
                 man = esc(&manifest),
             )
         };
-        for (bin, desc, exe) in [("windowsill", "Windowsill", "Windowsill.exe"), ("windowsill-service", "Windowsill background service", "windowsill-service.exe")] {
+        for (bin, desc, exe) in [("windowsill", "Windowsill", "Windowsill.exe"), ("windowsill-service", "Windowsill Background Service", "windowsill-service.exe")] {
             let path = out.join(format!("{bin}.rc"));
             std::fs::write(&path, rc(desc, exe)).unwrap();
             let _ = embed_resource::compile_for(&path, [bin], embed_resource::NONE);
