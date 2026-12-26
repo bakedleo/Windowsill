@@ -201,14 +201,21 @@ def _some(**values: Any) -> dict[str, Any]:
     return {k: v for k, v in values.items() if v is not None}
 
 
-def _modes(hass: HomeAssistant, state: State, listed: str, now: Any, attribute: str | None) -> dict[str, Any]:
-    """Describe a choice: the modes with their names, and the one chosen."""
+def _modes(
+    hass: HomeAssistant,
+    state: State,
+    listed: str,
+    now: Any,
+    attribute: str | None,
+    names: tuple[str, str] = ("modes", "mode"),
+) -> dict[str, Any]:
+    """Describe a choice: the modes with their names, and the one chosen. `names`: what the two are called."""
     modes = [str(m) for m in state.attributes.get(listed) or ()][:MAX_MODES]
     if not modes:
         return {}
     return {
-        "modes": [{"id": m, "name": text_of(hass, state, m, attribute)[:MAX_TEXT]} for m in modes],
-        **_some(mode=None if now is None else str(now)),
+        names[0]: [{"id": m, "name": text_of(hass, state, m, attribute)[:MAX_TEXT]} for m in modes],
+        **_some(**{names[1]: None if now is None else str(now)}),
     }
 
 
@@ -276,6 +283,12 @@ def _describe_climate(hass: HomeAssistant, state: State) -> dict[str, Any]:
         out |= _some(target=attrs.get(ATTR_TEMPERATURE))
     if _features(state) & ClimateEntityFeature.TARGET_TEMPERATURE_RANGE:
         out |= _some(low=attrs.get("target_temp_low"), high=attrs.get("target_temp_high"))
+    if _features(state) & ClimateEntityFeature.FAN_MODE:
+        out |= _modes(hass, state, "fan_modes", attrs.get("fan_mode"), "fan_mode", ("fans", "fan"))
+    if _features(state) & ClimateEntityFeature.PRESET_MODE:
+        out |= _modes(
+            hass, state, "preset_modes", attrs.get("preset_mode"), "preset_mode", ("presets", "preset")
+        )
     return out
 
 
@@ -468,6 +481,8 @@ KINDS: dict[str, Kind] = {
         actions={
             "set_target": _climate_target,
             "set_mode": _mode("set_hvac_mode", "hvac_mode", "hvac_modes"),
+            "set_fan": _mode("set_fan_mode", "fan_mode", "fan_modes"),
+            "set_preset": _mode("set_preset_mode", "preset_mode", "preset_modes"),
         },
         suggested=True,
     ),

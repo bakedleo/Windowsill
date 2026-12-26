@@ -7,13 +7,15 @@ use crate::app::theme::{self, Palette};
 use crate::app::tiles::{kind_name, Now, TileView};
 use crate::app::ui::{image, q, s, UiAct};
 use crate::app::{cards, sys, tray};
-use crate::{DesignRow, DesignTile, IconTile, SettingsWindow, WatchRow};
+use crate::{DesignRow, DesignTile, IconTile, PartRow, SettingsWindow, WatchRow};
 use slint::{Image, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use windowsill::core::button::{is_button, titled};
+use windowsill::core::card::{Card, ALL, KINDS};
 use windowsill::core::home::short_name;
 use windowsill::core::pc;
+use windowsill::core::picture::Way;
 use windowsill::core::protocol::Device;
 use windowsill::core::shortcut::{self, Shortcut};
 use windowsill::core::tiles::{self, first_size, grid_step, Layout, Page, Size, Tile, COLUMNS, ROWS};
@@ -71,6 +73,9 @@ const USUAL_ICONS: [&str; 45] = [
     "home",
 ];
 
+/// In the list: a card that is not on the popup yet. The kind follows, and for a tile with one control that too.
+const NEW: &str = "new:";
+
 /// What the page asks for.
 #[derive(Debug, Clone)]
 pub enum Do {
@@ -95,6 +100,10 @@ pub enum Do {
     TileRenamed,
     SetSize(i32),
     SetAsks(bool),
+    /// What is shown of a tile, or on a card.
+    Option(String, i32),
+    /// A new page with everything of a room that is not on the popup yet.
+    RoomPage(String),
     IconsFiltered,
     PickIcon(String),
     /// The shortcut of an icon beside the clock is about to be pressed, or no longer.
@@ -163,6 +172,8 @@ pub fn wire(w: &SettingsWindow) {
     w.on_d_tile_renamed(move || d(Do::TileRenamed));
     w.on_d_set_size(move |i| d(Do::SetSize(i)));
     w.on_d_set_asks(move |on| d(Do::SetAsks(on)));
+    w.on_d_option(move |what, i| d(Do::Option(what.into(), i)));
+    w.on_d_room_page(move |room| d(Do::RoomPage(room.into())));
     w.on_d_icons_filtered(move || d(Do::IconsFiltered));
     w.on_d_pick_icon(move |n| d(Do::PickIcon(n.into())));
     w.on_d_record(move |on| d(Do::Record(tray::POPUP, on)));
@@ -223,10 +234,15 @@ impl App {
         }
     }
 
-    /// The tile of a device, or a new one.
+    /// The tile of a device, or a new one. A card that is not on the popup yet is always a new one.
     fn tile_for(&self, id: &str) -> Option<Tile> {
         if let Some(t) = self.settings.popup.tile(id) {
             return Some(t.clone());
+        }
+        if let Some(new) = id.strip_prefix(NEW) {
+            let (kind, part) = new.split_once(':').map_or((new, None), |(k, p)| (k, Some(p)));
+            let card = Card::new(kind, part, self.facts.as_deref())?;
+            return Some(Tile { device: self.settings.popup.new_card(), size: card.first_size(), card: Some(card), ..Default::default() });
         }
         let d = self.device(id)?;
         let icon = Some(cards::device_icon(&d).to_string());
@@ -234,14 +250,92 @@ impl App {
     }
 
     /// For trying things out: a tile in the size with this number.
-    pub fn pretend_tile(&mut self, page: usize, id: &str, size: usize) {
-        let Some((mut t, d)) = self.tile_for(id).zip(self.device(id)) else { return log::warn!("script: no {id}") };
-        t.size = tiles::sizes(&d, self.settings.popup.columns).get(size).copied().unwrap_or(t.size);
+    pub fn pretend_tile(&mut self, page: usize, id: &str, size: usize, hidden: &[&str]) {
+        let Some(mut t) = self.tile_for(id) else { return log::warn!("script: no {id}") };
+        t.show(!hidden.contains(&"icon"), !hidden.contains(&"name"));
+        t.size = self.sizes(&t).get(size).copied().unwrap_or(t.size);
         while self.settings.popup.pages.len() <= page {
             self.settings.popup.pages.push(Page::default());
         }
         self.settings.popup.settle(t, page, None);
         self.refresh();
+    }
+
+    /// The sizes a tile can have.
+    fn sizes(&self, t: &Tile) -> Vec<Size> {
+        match &t.card {
+            Some(c) => c.sizes(),
+            None => self.device(&t.device).map(|d| tiles::sizes(&d, self.settings.popup.columns)).unwrap_or_default(),
+        }
+    }
+
+    /// Changes the card that is chosen. It takes the room that it then needs.
+    fn change_card(&mut self, change: impl FnOnce(&mut Card)) {
+        let id = self.design.chosen.clone();
+        self.design("", |l| {
+            let Some(t) = l.tile_mut(&id) else { return };
+            let Some(card) = &mut t.card else { return };
+            change(card);
+            let sizes = card.sizes();
+            if !sizes.contains(&t.size) {
+                let size = card.first_size();
+                l.grow(&id, size);
+            }
+        });
+    }
+
+    fn option(&mut self, what: &str, i: usize) {
+        let page = self.design.page;
+        let chosen = self.design.chosen.clone();
+        let screens: Vec<String> = self.facts.iter().flat_map(|f| &f.screens).map(|s| s.id.clone()).collect();
+        match what {
+            "tidy" => self.design("", |l| l.close_gaps(page)),
+            "icon" => self.change_tile("", |t| t.show(i == 1, t.show_name)),
+            "name" => self.change_tile("", |t| t.show(t.show_icon, i == 1)),
+            "part" => self.change_card(|c| {
+                let offered = c.all().iter().filter(|p| c.offers(p.0)).nth(i);
+                if let Some(p) = offered {
+                    c.turn(p.0);
+                }
+            }),
+            "monitor" => self.change_card(|c| {
+                if let Card::Picture(p) = c {
+                    p.monitor = match i {
+                        0 => String::new(),
+                        i => screens.get(i - 1).cloned().unwrap_or_else(|| ALL.into()),
+                    };
+                }
+            }),
+            "way" => self.change_card(|c| {
+                if let Card::Picture(p) = c {
+                    p.way = [None, Some(Way::Nvidia), Some(Way::Windows)][i.min(2)];
+                }
+            }),
+            "copy" => {
+                if let Some(t) = self.settings.popup.tile(&chosen).cloned() {
+                    self.place_tile(Tile { device: self.settings.popup.new_card(), ..t });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A new page for a room.
+    fn room_page(&mut self, name: &str) {
+        let Some((_, devices)) = self.by_room().into_iter().find(|r| r.0 == name) else { return };
+        let new: Vec<Tile> = devices.iter().filter(|(id, _)| self.settings.popup.tile(id).is_none()).filter_map(|(id, _)| self.tile_for(id)).collect();
+        if new.is_empty() {
+            return;
+        }
+        let page = self.settings.popup.pages.len();
+        self.design("", |l| {
+            l.pages.push(Page { name: name.into(), ..Default::default() });
+            for t in new {
+                l.settle(t, page, None);
+            }
+        });
+        self.design.page = page;
+        self.design.chosen.clear();
     }
 
     pub fn on_design(&mut self, w: &SettingsWindow, what: Do) {
@@ -275,7 +369,7 @@ impl App {
             }
             Do::PickUp(id) => {
                 if let Some(t) = self.tile_for(&id) {
-                    let (cw, ch) = t.size.cells();
+                    let (cw, ch) = t.cells(self.settings.popup.columns);
                     let p = self.picture(w, &self.tile_view(&t));
                     w.set_d_held(p);
                     w.set_d_held_w(cw as i32);
@@ -285,6 +379,7 @@ impl App {
             }
             Do::Drop(id, c, r) => {
                 if let Some(t) = self.tile_for(&id) {
+                    self.design.chosen = t.device.clone();
                     if c < 0 || r < 0 {
                         let mut to = page;
                         self.design("", |l| to = l.settle(t, page, None));
@@ -292,7 +387,6 @@ impl App {
                     } else {
                         self.design("", |l| l.put(t, page, (c as usize, r as usize)));
                     }
-                    self.design.chosen = id;
                 }
             }
             Do::TakeOff(id) => {
@@ -302,7 +396,7 @@ impl App {
             Do::Nudge(x, y) => {
                 if let Some(t) = self.settings.popup.tile(&chosen).cloned() {
                     let to = (t.col.saturating_add_signed(x as isize), t.row.saturating_add_signed(y as isize));
-                    if self.settings.popup.within(t.size, to) != (t.col, t.row) {
+                    if self.settings.popup.within(t.cells(self.settings.popup.columns), to) != (t.col, t.row) {
                         self.design(&format!("nudge {chosen}"), |l| l.put(t, page, to));
                     }
                 }
@@ -321,13 +415,18 @@ impl App {
                 self.change_tile(&format!("name {chosen}"), |t| t.own_name = name);
             }
             Do::SetSize(i) => {
-                if let Some(size) = self.device(&chosen).and_then(|d| tiles::sizes(&d, self.settings.popup.columns).get(i.max(0) as usize).copied()) {
+                if let Some(size) = self.settings.popup.tile(&chosen).and_then(|t| self.sizes(t).get(i.max(0) as usize).copied()) {
                     self.design("", |l| l.resize(&chosen, size));
                     // (a full page may have passed it on)
                     self.design.page = self.settings.popup.page_of(&chosen).unwrap_or(page);
                 }
             }
             Do::SetAsks(on) => self.change_tile("", |t| t.at_once = !on),
+            Do::Option(what, i) => {
+                self.option(&what, i.max(0) as usize);
+                self.design.page = self.settings.popup.page_of(&chosen).filter(|_| what != "copy").unwrap_or(self.design.page);
+            }
+            Do::RoomPage(room) => self.room_page(&room),
             Do::IconsFiltered => return self.find_icons(w),
             Do::PickIcon(name) if self.editor.open.is_some() => return self.set_button_icon(&name),
             Do::PickIcon(name) => self.change_tile("", |t| t.own_icon = name),
@@ -426,13 +525,13 @@ impl App {
         let mut drawn = self.design.drawn.borrow_mut();
         // (where it stands does not change how it looks)
         let t = TileView { at: (0, 0), ..t.clone() };
-        if let Some((_, _, _, _, i)) = drawn.get(&t.id).filter(|d| d.0 == t && d.1 == online && d.2 == pal && d.3 == scale.to_bits()) {
+        if let Some((_, _, _, _, i)) = drawn.get(&t.key).filter(|d| d.0 == t && d.1 == online && d.2 == pal && d.3 == scale.to_bits()) {
             return i.clone();
         }
-        let (pw, ph, px) = panel::picture(&t, &Now { online, ran: None, art: &[], ages: &[], lamp: None, mates: &[], song: None }, &pal, scale);
+        let (pw, ph, px) = panel::picture(&t, &Now { online, ran: None, art: &[], ages: &[], mates: &[], songs: &[] }, &pal, scale);
         let bytes: Vec<u8> = px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, (p >> 24) as u8]).collect();
         let i = Image::from_rgba8_premultiplied(slint::SharedPixelBuffer::clone_from_slice(&bytes, pw as u32, ph as u32));
-        drawn.insert(t.id.clone(), (t, online, pal, scale.to_bits(), i.clone()));
+        drawn.insert(t.key.clone(), (t, online, pal, scale.to_bits(), i.clone()));
         i
     }
 
@@ -458,24 +557,43 @@ impl App {
         let mut rows = vec![];
         let mut all = self.by_room();
         all.insert(0, self.own_buttons());
+        let line = |id: &str, name: &str, icon: &str| DesignRow { id: s(id), name: s(name), icon: self.icon_image(icon), ..Default::default() };
         for (room, devices) in all {
             let mut list: Vec<DesignRow> = vec![];
-            for (id, d) in devices.iter().filter(|(_, d)| matches(&filter, &format!("{room} {} {}", d.name, kind_name(d)))) {
+            // the cards of this PC, each with its controls one by one
+            for c in KINDS.iter().filter(|_| room == "This PC").filter_map(|k| Card::new(k, None, self.facts.as_deref())) {
+                let kind = c.kind();
+                let whole = matches(&filter, &format!("{room} {kind} card"));
+                let parts: Vec<_> = c.all().iter().filter(|p| whole || matches(&filter, &format!("{room} {kind} {}", p.1))).collect();
+                if parts.is_empty() {
+                    continue;
+                }
+                list.push(DesignRow { kind: s("Card"), b_id: s("card"), ..line(&format!("{NEW}{kind}"), kind, c.icon()) });
+                for two in parts.chunks(2) {
+                    let id = |p: &(&str, &str)| s(&format!("{NEW}{kind}:{}", p.0));
+                    let second = two.get(1);
+                    list.push(DesignRow {
+                        a_id: id(two[0]),
+                        a_name: s(two[0].1),
+                        b_id: second.map(|p| id(p)).unwrap_or_default(),
+                        b_name: s(second.map_or("", |p| p.1)),
+                        ..Default::default()
+                    });
+                }
+            }
+            let mut free = 0;
+            for (id, d) in devices.iter().filter(|(id, _)| Card::of_device(id).is_none()).filter(|(_, d)| matches(&filter, &format!("{room} {} {}", d.name, kind_name(d)))) {
                 let place = popup.page_of(id).map(|p| match popup.pages[p].name.as_str() {
                     "" => format!("Page {}", p + 1),
                     name => name.to_string(),
                 });
-                list.push(DesignRow {
-                    header: false,
-                    id: s(id),
-                    name: s(short_name(&d.name, &room)),
-                    kind: s(kind_name(d)),
-                    icon: self.icon_image(cards::device_icon(d)),
-                    place: s(&place.unwrap_or_default()),
-                });
+                free += place.is_none() as usize;
+                list.push(DesignRow { kind: s(kind_name(d)), place: s(&place.unwrap_or_default()), ..line(id, short_name(&d.name, &room), cards::device_icon(d)) });
             }
             if !list.is_empty() {
-                rows.push(DesignRow { header: true, id: s(""), name: s(&room), kind: s(""), icon: Image::default(), place: s("") });
+                // (only a room of the home, and not while only a part of it is listed)
+                let page = free > 0 && filter.trim().is_empty() && self.home.rooms.iter().any(|r| r.name == room);
+                rows.push(DesignRow { header: true, id: s(&room), name: s(&room), place: s(if page { "Add Page" } else { "" }), ..Default::default() });
                 rows.extend(list);
             }
         }
@@ -486,7 +604,7 @@ impl App {
                 (true, false) => "Waiting for Home Assistant",
                 (true, true) => "No room is shared yet",
             };
-            rows.push(DesignRow { header: true, id: s(""), name: s(why), kind: s(""), icon: Image::default(), place: s("") });
+            rows.push(DesignRow { header: true, name: s(why), ..Default::default() });
         }
         renew(w.get_d_rows(), rows, |m| w.set_d_rows(m));
         w.set_d_nothing(s("Nothing has that name"));
@@ -506,7 +624,7 @@ impl App {
             .tiles
             .iter()
             .map(|t| {
-                let (cw, ch) = t.size.cells();
+                let (cw, ch) = t.cells(popup.columns);
                 DesignTile { id: s(&t.device), picture: self.picture(w, &self.tile_view(t)), col: t.col as i32, row: t.row as i32, w: cw as i32, h: ch as i32 }
             })
             .collect();
@@ -519,23 +637,61 @@ impl App {
             if w.get_d_tile_name() != t.own_name.as_str() {
                 w.set_d_tile_name(s(&t.own_name));
             }
-            w.set_d_tile_usual(s(&t.name));
+            let one = t.card.as_ref().is_none_or(|c| c.single().is_some());
+            let usual = match &t.card {
+                Some(_) => self.tile_view(&Tile { own_name: String::new(), ..t.clone() }).name,
+                None => t.name.clone(),
+            };
+            w.set_d_tile_usual(s(&usual));
             w.set_d_tile_icon(self.icon_image(&self.tile_view(t).icon));
-            let sizes = d.as_ref().map(|d| tiles::sizes(d, popup.columns)).unwrap_or_default();
+            // (the button for mute on a card is no picture, and the names are those of the controls)
+            let kind = t.card.as_ref().filter(|_| !one).map_or("", |c| c.kind());
+            w.set_d_has_icon(kind != "Sound" && (t.size == Size::Small || d.as_ref().is_none_or(|d| d.kind != "camera")));
+            w.set_d_has_name(true);
+            w.set_d_named(matches!(kind, "" | "Picture"));
+            w.set_d_show_icon(t.show_icon);
+            w.set_d_show_name(t.show_name);
+            w.set_d_is_card(t.card.is_some());
+            let mut monitors = vec![];
+            if let Some(Card::Picture(p)) = &t.card {
+                let screens = self.facts.as_ref().map_or(&[][..], |f| &f.screens);
+                monitors = ["Choose on the Tile"].into_iter().chain(screens.iter().map(|x| x.name.as_str())).chain(["All in Sync"]).map(s).collect();
+                let at = screens.iter().position(|x| x.id == p.monitor).map(|i| i + 1);
+                w.set_d_monitor(if p.monitor.is_empty() {
+                    0
+                } else if p.monitor == ALL {
+                    screens.len() as i32 + 1
+                } else {
+                    at.map_or(-1, |i| i as i32)
+                });
+                w.set_d_way(p.way.map_or(0, |x| if x == Way::Nvidia { 1 } else { 2 }));
+            }
+            renew(w.get_d_monitors(), monitors, |m| w.set_d_monitors(m));
+            let shown = t.card.as_ref().map(|c| c.shown()).unwrap_or_default();
+            let parts = t.card.iter().flat_map(|c| c.all().iter().filter(|p| c.offers(p.0))).map(|p| PartRow { name: s(p.1), on: shown.contains(p) });
+            renew(w.get_d_parts(), parts.collect(), |m| w.set_d_parts(m));
+            let sizes = self.sizes(t);
             let names = sizes.iter().map(|z| {
                 s(match z {
                     Size::Small => "Small",
                     Size::Wide => "Wide",
                     Size::Tall => "Tall",
                     Size::Large => "Large",
+                    Size::Row => "Full Row",
                     Size::Banner => "Widest",
+                    Size::High => "Full",
                 })
             });
             renew(w.get_d_sizes(), names.collect(), |m| w.set_d_sizes(m));
             w.set_d_size_index(sizes.iter().position(|z| *z == t.size).map_or(-1, |i| i as i32));
             let own = is_button(&t.device);
             w.set_d_is_button(own);
-            let risk = if own { self.button_risk(&t.device).map(|r| r.0) } else { d.as_ref().and_then(risk::risk) };
+            let risk = match &t.card {
+                Some(Card::Power { .. }) if !one => Some("the others"),
+                Some(c) => self.device(&c.id(c.shown()[0].0, self.facts.as_deref())).as_ref().and_then(risk::risk),
+                None if own => self.button_risk(&t.device).map(|r| r.0),
+                None => d.as_ref().and_then(risk::risk),
+            };
             w.set_d_risk(s(&titled(risk.unwrap_or(""))));
             w.set_d_asks(!t.at_once);
         }

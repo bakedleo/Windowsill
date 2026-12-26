@@ -25,7 +25,13 @@ class Thermostat(ClimateEntity):
     _attr_target_temperature_step = 0.5
     _attr_hvac_modes = [HVACMode.HEAT_COOL, HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF]
     _attr_hvac_mode = HVACMode.HEAT
-    _attr_supported_features = Can.TARGET_TEMPERATURE | Can.TARGET_TEMPERATURE_RANGE
+    _attr_fan_modes = ["auto", "on"]
+    _attr_fan_mode = "auto"
+    _attr_preset_modes = ["none", "away"]
+    _attr_preset_mode = "none"
+    _attr_supported_features = (
+        Can.TARGET_TEMPERATURE | Can.TARGET_TEMPERATURE_RANGE | Can.FAN_MODE | Can.PRESET_MODE
+    )
 
     def __init__(self) -> None:
         """Start with what it is set to."""
@@ -57,6 +63,16 @@ class Thermostat(ClimateEntity):
     async def async_set_hvac_mode(self, hvac_mode) -> None:
         """Change the mode."""
         self._attr_hvac_mode = hvac_mode
+        self.async_write_ha_state()
+
+    async def async_set_fan_mode(self, fan_mode) -> None:
+        """Change how the fan runs."""
+        self._attr_fan_mode = fan_mode
+        self.async_write_ha_state()
+
+    async def async_set_preset_mode(self, preset_mode) -> None:
+        """Change the preset."""
+        self._attr_preset_mode = preset_mode
         self.async_write_ha_state()
 
     async def async_set_temperature(self, **kwargs) -> None:

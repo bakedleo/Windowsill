@@ -6,37 +6,40 @@ use crate::app::buttons::Editor;
 use crate::app::cards;
 use crate::app::designer::Designer;
 use crate::app::ears::Ears;
+use crate::app::lists::List;
 use crate::app::net::{self, Link, NetMsg, Target};
 use crate::app::notify::When;
 use crate::app::numbers::Known;
-use crate::app::weather::Forecast;
 use crate::app::panel::{self, Act, Light, NoticeRow, Question, RoomRow, State, View};
+use crate::app::pctiles::CardView;
 use crate::app::pictures::Art;
-use crate::app::tiles::{Mate, TileView};
+use crate::app::tiles::{has_page, Mate, TileView};
 use crate::app::timing::Timing;
-use crate::app::tray::{self, MenuItem, Spec};
+use crate::app::tray::{self, Spec};
 use crate::app::ui::{PAGE_CONNECTION, PAGE_POPUP, PAGE_THIS_PC, PAGE_UPDATES};
 use crate::app::ui_queue::{push, Chosen, Cmd};
 use crate::app::updater::{self, UpdateMsg};
 use crate::app::voice::Voice;
+use crate::app::weather::Forecast;
 use crate::app::{camwin, notes, pc, picture, sys, theme};
 use crate::SettingsWindow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use windowsill::core::button::{is_button, Run};
+use windowsill::core::card::{Card, Picture};
 use windowsill::core::chat::Chat;
 use windowsill::core::demo::Demo;
 use windowsill::core::glyph;
-use windowsill::core::home::{at_step, from_level, group_volumes, short_name, song_at, stepped, Home, TOGETHER};
+use windowsill::core::home::{at_step, from_level, group_volumes, nudged, short_name, song_at, stepped, Home, TOGETHER};
 use windowsill::core::limit::Side;
 use windowsill::core::notice::{self, History, Notice, Used};
-use windowsill::core::picture::named;
 use windowsill::core::pc::{self as pc_core, Facts, Own, PcAction, Plan, Wish};
+use windowsill::core::picture::named;
 use windowsill::core::protocol::{self, Action, Device, FromHome, Room};
 use windowsill::core::settings::Settings;
 use windowsill::core::shortcut::Shortcut;
-use windowsill::core::tiles::Tile;
+use windowsill::core::tiles::{Size, Tile, CARD};
 use windowsill::core::{risk, watch};
 
 pub struct Args {
@@ -89,7 +92,6 @@ const DARK_MS: u64 = 1200;
 const OWN_MS: u64 = 60_000;
 /// How long an answer to a notification waits for the connection.
 const ANSWER_MS: u64 = 60_000;
-/// Before Home Assistant's shutdown and the like.
 
 fn history_file() -> std::path::PathBuf {
     sys::data_dir().join("notifications.json")
@@ -127,8 +129,8 @@ pub struct App {
     together: Option<(String, Vec<(String, u8)>)>,
     /// Numbers that are still being changed with plus and minus: what to send, and when.
     steps: HashMap<String, (Action, u64)>,
-    /// What waits for a yes.
-    pub(super) ask: Option<(String, Action)>,
+    /// The list that is open on the popup.
+    pub(super) list: Option<List>,
     pub(super) ran: Option<(String, u64)>,
     pub(super) chat: Chat,
     /// Whether Home Assistant lets this PC use the assistant, and whether that understands speech.
@@ -211,7 +213,7 @@ impl App {
             slide: None,
             together: None,
             steps: HashMap::new(),
-            ask: None,
+            list: None,
             ran: None,
             chat: Chat::default(),
             offer: (false, false),
@@ -380,10 +382,8 @@ impl App {
             Used::Reply(id) => self.answer_notice(id, "reply".into(), Some(typed)),
             Used::Device(id) => {
                 self.open_panel();
-                if self.device(&id).is_some() {
-                    self.screen = Screen::Page(id);
-                    self.refresh();
-                }
+                self.open_device(id);
+                self.refresh();
             }
             Used::Again(name) => self.once_more(&name),
             Used::Notices => self.show_notices(),
@@ -405,13 +405,17 @@ impl App {
             sys::open_url(&page);
             return;
         }
+        self.show_room(&room.unwrap_or_default());
+    }
+
+    /// Opens a room, or the list of notifications without one.
+    pub fn show_room(&mut self, room: &str) {
         self.open_panel();
-        self.screen = match room.filter(|r| self.home.room(r).is_some()) {
-            Some(r) => Screen::Room(r),
-            None => {
-                self.see_notices();
-                Screen::Notices
-            }
+        self.screen = if self.home.room(room).is_some() {
+            Screen::Room(room.into())
+        } else {
+            self.see_notices();
+            Screen::Notices
         };
         self.refresh();
     }
@@ -563,7 +567,7 @@ impl App {
         // (what was missed meanwhile has to come from Home Assistant)
         self.days.clear();
         self.forecasts.clear();
-        (self.slide, self.ask) = (None, None);
+        (self.slide, self.list) = (None, None);
         self.forget_cameras();
         self.assistant_offline();
     }
@@ -845,16 +849,6 @@ impl App {
             art.push((id.clone(), a));
             ages.push((id, age));
         }
-        let ask = self.ask.as_ref().and_then(|(id, action)| {
-            let d = self.device(id)?;
-            let icon = self.icon_of(id, &d);
-            if is_button(id) {
-                let more = self.button_risk(id)?.1;
-                return Some(Question { icon, text: format!("Run {}?", d.name), more, yes: "Run".into() });
-            }
-            let (text, yes) = risk::question(&d, &self.name_of(id, &d), action)?;
-            Some(Question { icon, text, more: String::new(), yes: yes.into() })
-        });
         State {
             grid: (self.settings.popup.columns, self.settings.popup.rows),
             // (what a menu on Windowsill's own icon would offer)
@@ -870,22 +864,32 @@ impl App {
             light,
             status,
             note: self.note.as_ref().map(|n| n.0.clone()),
-            ask,
+            list: self.shown_list(),
             ran: self.ran.as_ref().map(|r| r.0.clone()),
             art,
             ages,
-            lamp: self.page_device().and_then(|id| self.lamp(&id)),
             graph: self.graph(),
             forecast: self.forecast(),
             timers: self.timer_rows(),
             lines: self.live_lines(),
             mates: self.shown_devices().into_iter().filter_map(|id| Some((self.mates(&id)?, id))).map(|(m, id)| (id, m)).collect(),
-            song: self.song(),
+            songs: self.songs(),
         }
     }
 
+    /// The question before something risky.
+    pub(super) fn question(&self, id: &str, action: &Action) -> Option<Question> {
+        let d = self.device(id)?;
+        if is_button(id) {
+            let more = self.button_risk(id)?.1;
+            return Some(Question { text: format!("Run {}?", d.name), more, yes: "Run".into() });
+        }
+        let (text, yes) = risk::question(&d, &self.name_of(id, &d), action)?;
+        Some(Question { text, more: String::new(), yes: yes.into() })
+    }
+
     /// The speakers that can play with this one, by name. None: there are none.
-    fn mates(&self, id: &str) -> Option<Vec<Mate>> {
+    pub(super) fn mates(&self, id: &str) -> Option<Vec<Mate>> {
         let of = self.home.device(id).filter(|d| d.available && !d.mates.is_empty())?;
         let mate = |id: &String| {
             let d = self.home.device(id)?;
@@ -896,16 +900,15 @@ impl App {
         Some(all)
     }
 
-    /// Where the song on the open page is.
-    pub(super) fn song(&self) -> Option<(u32, u32)> {
-        match &self.screen {
-            Screen::Page(id) => song_at(&self.home.device(id)?, sys::mono_ms()),
-            _ => None,
-        }
+    /// Where the songs on the page are.
+    pub(super) fn songs(&self) -> Vec<(String, (u32, u32))> {
+        let page = self.settings.popup.pages.get(self.page).filter(|_| self.screen == Screen::Grid);
+        let wide = page.into_iter().flat_map(|p| &p.tiles).filter(|t| t.size == Size::Banner);
+        wide.filter_map(|t| Some((t.device.clone(), song_at(&self.home.device(&t.device)?, sys::mono_ms())?))).collect()
     }
 
     /// The volumes of all that play together with this one.
-    fn volumes(&self, id: &str) -> Vec<(String, u8)> {
+    pub(super) fn volumes(&self, id: &str) -> Vec<(String, u8)> {
         let group = self.home.device(id).map(|d| d.group).unwrap_or_default();
         [id.to_string()].into_iter().chain(group).filter_map(|id| Some((self.home.device(&id)?.level?, id))).map(|(l, id)| (id, l)).collect()
     }
@@ -941,16 +944,56 @@ impl App {
     }
 
     pub(super) fn tile_view(&self, t: &Tile) -> TileView {
-        let device = self.device(&t.device);
-        let (name, short) = match t.own_name.as_str() {
-            "" => (t.name.clone(), short_name(&t.name, self.room_of(&t.device).unwrap_or("")).to_string()),
-            own => (own.to_string(), own.to_string()),
+        let facts = self.facts.as_deref();
+        let one = t.card.as_ref().and_then(|c| Some((c, c.single()?)));
+        let id = one.map_or_else(|| t.device.clone(), |(c, part)| c.id(part, facts));
+        let mut device = self.device(&id);
+        let (usual, mut tail) = match (&t.card, one) {
+            (Some(c), Some((_, part))) => (c.all().iter().find(|p| p.0 == part).map_or("", |p| p.1), None),
+            (Some(c), None) => (c.kind(), None),
+            (None, _) => (t.name.as_str(), None),
         };
-        let icon = match &device {
-            Some(d) => self.icon_of(&t.device, d),
-            None => Some(t.own_icon.clone()).filter(|i| !i.is_empty()).or(t.icon.clone()).unwrap_or_default(),
+        if let Some(Card::Picture(p)) = &t.card {
+            if self.facts.as_ref().is_some_and(|f| f.screens.len() > 1) {
+                tail = Some(p.monitor_name(facts));
+            }
+            // (its own name is a long one, and the tile says where it is)
+            if let Some(d) = &mut device {
+                d.name = usual.into();
+            }
+        }
+        let own = !t.own_name.is_empty();
+        let (name, short) = match own {
+            true => (t.own_name.clone(), t.own_name.clone()),
+            false => (usual.to_string(), short_name(usual, self.room_of(&t.device).unwrap_or("")).to_string()),
         };
-        TileView { id: t.device.clone(), size: t.size, at: (t.col, t.row), name, short, icon, picked: !t.own_icon.is_empty(), device }
+        let icon = match (&device, &t.card) {
+            (_, Some(c)) if one.is_none() => glyph::known(Some(&t.own_icon), c.icon()).to_string(),
+            (Some(d), _) => glyph::known(Some(t.own_icon.as_str()).filter(|i| !i.is_empty()), cards::device_icon(d)).to_string(),
+            _ => Some(t.own_icon.clone()).filter(|i| !i.is_empty()).or(t.icon.clone()).unwrap_or_default(),
+        };
+        let card = t.card.as_ref().filter(|_| one.is_none()).map(|c| CardView {
+            parts: c.on_it().into_iter().map(|p| (p, c.id(p.0, facts))).map(|(p, id)| (p, id.clone(), self.device(&id))).collect(),
+            monitor: if let Card::Picture(p) = c { p.monitor_name(facts) } else { String::new() },
+            card: c.clone(),
+        });
+        TileView {
+            key: t.device.clone(),
+            id,
+            size: t.size,
+            cells: t.cells(self.settings.popup.columns),
+            at: (t.col, t.row),
+            name,
+            own,
+            show_icon: t.show_icon,
+            show_name: t.show_name,
+            tail,
+            short,
+            icon,
+            picked: !t.own_icon.is_empty(),
+            device,
+            card,
+        }
     }
 
     /// What stands at the top of a page of the popup.
@@ -972,7 +1015,7 @@ impl App {
         let known = !self.home.rooms.is_empty() || self.is_online();
         let page = self.page.min(popup.pages.len() - 1);
         // (what is no longer shared waits in case it comes back; Settings still shows it)
-        let tiles = popup.pages[page].tiles.iter().map(|t| self.tile_view(t)).filter(|t| t.device.is_some() || !known).collect();
+        let tiles = popup.pages[page].tiles.iter().map(|t| self.tile_view(t)).filter(|t| t.device.is_some() || t.card.is_some() || t.key.starts_with(CARD) || !known).collect();
         View::Grid { tiles, title: self.page_title(page), page, pages: popup.pages.len() }
     }
 
@@ -995,7 +1038,7 @@ impl App {
             let Some(mark) = self.home.device(id).and_then(|d| d.picture) else {
                 continue;
             };
-            if self.art.get(id).map_or(true, |a| a.0 != mark) {
+            if self.art.get(id).is_none_or(|a| a.0 != mark) {
                 l.say(protocol::picture(id));
                 self.art.insert(id.clone(), (mark, None));
             }
@@ -1005,7 +1048,7 @@ impl App {
     /// Brings icon, panel and Settings up to date.
     pub fn refresh(&mut self) {
         // (this PC is looked at for Home Assistant, and for its tiles on the popup)
-        let own = self.settings.popup.tiles().any(|t| pc_core::is_own(&t.device)) && (panel::is_open() || self.settings_open());
+        let own = self.settings.popup.tiles().any(|t| t.card.is_some() || pc_core::is_own(&t.device)) && (panel::is_open() || self.settings_open());
         pc::shares(&self.settings.pc, self.needs_programs(), own && self.settings.popup.tile("pc:media").is_some());
         pc::watch(self.is_online() || own || self.holds_back() || self.has_autos() || self.settings_open());
         self.set_ears();
@@ -1056,7 +1099,7 @@ impl App {
         self.close_panel();
         self.page = self.page.min(self.settings.popup.pages.len() - 1);
         self.screen = Screen::Grid;
-        (self.note, self.ask) = (None, None);
+        (self.note, self.list) = (None, None);
         self.want_covers();
         self.want_day();
         self.want_forecast();
@@ -1076,7 +1119,11 @@ impl App {
 
     /// Whether the user wants to be asked before this.
     fn asks(&self, device: &str, action: &Action) -> bool {
-        if self.settings.popup.tile(device).is_some_and(|t| t.at_once) {
+        // (of the tiles that have it, one that asks is enough)
+        let part = device.strip_prefix("pc:").unwrap_or("");
+        let has = |t: &&Tile| t.device == device || t.card.as_ref().is_some_and(|c| c.kind() == "Power" && c.shown().iter().any(|p| p.0 == part));
+        let mut tiles = self.settings.popup.tiles().filter(has).peekable();
+        if tiles.peek().is_some() && tiles.all(|t| t.at_once) {
             return false;
         }
         if is_button(device) {
@@ -1097,7 +1144,12 @@ impl App {
         if self.settings_open() {
             return pc_core::own_devices(self.facts.as_deref()).into_iter().flat_map(|g| g.1).map(|d| Some(d.1)).collect();
         }
-        self.settings.popup.tiles().filter(|t| pc_core::is_own(&t.device)).map(|t| self.device(&t.device)).collect()
+        let of = |t: &Tile| match &t.card {
+            Some(c) => c.shown().iter().map(|p| self.device(&c.id(p.0, self.facts.as_deref()))).collect(),
+            None if pc_core::is_own(&t.device) => vec![self.device(&t.device)],
+            None => vec![],
+        };
+        self.settings.popup.tiles().flat_map(of).collect()
     }
 
     /// Something for this PC itself.
@@ -1107,6 +1159,10 @@ impl App {
             Own::Act(a) => a,
             Own::Wish(Wish::Cancel) => return self.end_countdown(false),
             Own::Wish(Wish::Picture(Some(id), way, data)) => return picture::later(id, way, data),
+            Own::Wish(Wish::Picture(None, way, data)) => {
+                let all = self.facts.iter().flat_map(|f| &f.screens).filter(|s| s.levels(way).is_some());
+                return all.for_each(|s| picture::later(s.id.clone(), way, data.clone()));
+            }
             Own::Wish(w) => return pc::wish(w, None),
         };
         let wait = if a == PcAction::Monitors(false) { DARK_MS } else { 0 };
@@ -1124,6 +1180,25 @@ impl App {
         }
         if matches!(what, Own::Wish(Wish::Picture(..) | Wish::Preset(..))) {
             self.pictured_at = sys::mono_ms();
+        }
+    }
+
+    /// What was chosen on a card for the picture.
+    fn on_card(&mut self, tile: &str, change: impl FnOnce(&mut Picture)) {
+        if let Some(Card::Picture(p)) = self.settings.popup.tile_mut(tile).and_then(|t| t.card.as_mut()) {
+            change(p);
+            self.save();
+        }
+    }
+
+    /// More about a device: its page, or the list of what it can do.
+    fn open_device(&mut self, id: String) {
+        let Some(d) = self.device(&id) else { return };
+        if has_page(&d) {
+            self.screen = Screen::Page(id);
+        } else {
+            self.page = self.settings.popup.page_of(&id).unwrap_or(self.page);
+            self.list = Some(List::Device(id));
         }
     }
 
@@ -1263,26 +1338,16 @@ impl App {
         self.steps.insert(device, (action, now + STEP_MS));
     }
 
-    /// The list of a device's modes, under its button.
-    fn choose(&mut self, device: String) {
-        let Some(d) = self.device(&device) else {
-            return;
-        };
-        let items = d.modes.iter().enumerate().map(|(i, m)| MenuItem { id: i as u32 + 1, text: m.name.clone(), checked: d.mode.as_ref() == Some(&m.id) }).collect();
-        let modes: Vec<String> = d.modes.into_iter().map(|m| m.id).collect();
-        let at = panel::below(&Act::Choose { device: device.clone() });
-        tray::show_menu(items, at, move |id| Cmd::Mode { device, mode: modes.get(id as usize - 1).cloned().unwrap_or_default() });
-    }
-
     fn on_panel(&mut self, a: Act) {
         self.note = None;
         if !matches!(a, Act::Assistant | Act::Ask(_) | Act::Listen | Act::StartOver | Act::Mute | Act::Moved(..)) && self.screen == Screen::Assistant {
             self.leave_assistant();
         }
-        // (a question is answered by its own two buttons; anything else takes it back)
-        let asked = self.ask.take();
+        // (a list closes with what is chosen in it, unless there may be more to choose)
+        let stays = self.list_stays(&a);
+        let list = self.list.take();
         match a {
-            Act::Open { device } => self.screen = Screen::Page(device),
+            Act::Open { device } => self.open_device(device),
             Act::Back => self.screen = Screen::Grid,
             Act::Notices => {
                 self.see_notices();
@@ -1327,13 +1392,13 @@ impl App {
             Act::Timer(id, what) => self.timer_pressed(&id, what),
             Act::AllOff(id) => self.all_off(&id),
             Act::Yes => {
-                if let Some((device, action)) = asked {
+                if let Some(List::Ask(device, action)) = list.clone() {
                     self.act(&device, action);
                 }
             }
             Act::Do { device, action } => {
                 if self.asks(&device, &action) {
-                    self.ask = Some((device, action));
+                    self.list = Some(List::Ask(device, action));
                     return self.refresh();
                 }
                 if action == Action::Press("run") && !is_button(&device) {
@@ -1342,13 +1407,19 @@ impl App {
                 self.act(&device, action);
             }
             Act::Step { device, up } => self.step(device, up),
-            Act::Choose { device } => self.choose(device),
+            Act::List(l) => self.list = Some(l),
             Act::NotNow => {}
+            Act::Monitor { tile, id } => self.on_card(&tile, |p| p.on_monitor = id),
+            Act::Way { tile, way } => self.on_card(&tile, |p| p.on_way = way),
             Act::Update => {
                 panel::dismiss();
                 self.open_settings(Some(PAGE_UPDATES));
             }
             Act::Slide { device, level, done } => self.slide(device, level, done),
+            Act::Nudge { device, level, up } => {
+                let steps = self.device(&device).and_then(|d| d.steps);
+                self.slide(device, nudged(level, steps, up), true);
+            }
             Act::TryAgain => self.try_now(),
             Act::Close => self.close_panel(),
             // (not on the panel)
@@ -1363,16 +1434,15 @@ impl App {
             }
             Act::Quit => return self.quit(),
         }
+        if stays && self.list.is_none() {
+            self.list = list;
+        }
         self.refresh();
     }
 
     pub fn handle(&mut self, c: Cmd) {
         match c {
             Cmd::TrayClick => self.clicked(),
-            Cmd::Mode { device, mode } => {
-                self.act(&device, Action::Mode(mode));
-                self.refresh();
-            }
             Cmd::Connect => {
                 notes::set(&self.settings.notes);
                 self.connect();

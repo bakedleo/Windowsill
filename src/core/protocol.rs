@@ -178,6 +178,11 @@ pub struct Device {
     pub step: Option<f64>,
     pub modes: Vec<Mode>,
     pub mode: Option<String>,
+    /// How the fan of a thermostat runs, and its presets, from version 0.20 of the integration on.
+    pub fans: Vec<Mode>,
+    pub fan: Option<String>,
+    pub presets: Vec<Mode>,
+    pub preset: Option<String>,
     /// What a thermostat is doing at the moment, such as "heating" or "idle".
     pub action: Option<String>,
     pub muted: Option<bool>,
@@ -241,6 +246,9 @@ pub enum Action {
     /// Percent, 0 to 100.
     Level(u8),
     Mode(String),
+    /// The same for the fan and the presets of a thermostat.
+    Fan(String),
+    Preset(String),
     /// A temperature, a humidity, a number.
     Target(f64),
     Mute(bool),
@@ -259,6 +267,8 @@ pub fn command(seq: u64, id: &str, action: &Action) -> String {
         Action::Kelvin(k) => ("turn_on", json!({"kelvin": k})),
         Action::Level(p) => ("set_level", json!({"level": (*p).min(100)})),
         Action::Mode(m) => ("set_mode", json!({"mode": m})),
+        Action::Fan(m) => ("set_fan", json!({"mode": m})),
+        Action::Preset(m) => ("set_preset", json!({"mode": m})),
         Action::Target(t) => ("set_target", json!({"target": t})),
         Action::Mute(on) => ("mute", json!({"on": on})),
         Action::Group(with, on) => ("group", json!({"with": with, "on": on})),
@@ -372,7 +382,9 @@ mod tests {
         let day = read(r#"{"type":"history","id":"a","points":[[86400,20.5],[60,null],[5,21]]}"#);
         assert_eq!(day, Some(FromHome::History { id: "a".into(), points: Some(vec![(86400, Some(20.5)), (60, None), (5, Some(21.0))]) }));
         assert_eq!(read(r#"{"type":"history","id":"a","points":null}"#), Some(FromHome::History { id: "a".into(), points: None }));
-        let m = read(r#"{"type":"forecast","id":"w","hours":[{"at":5,"sky":"sunny","temp":33,"rain":null}],"days":[{"day":"2026-12-25","sky":"rainy","high":null,"low":20.5,"rain":40}]}"#);
+        let m = read(
+            r#"{"type":"forecast","id":"w","hours":[{"at":5,"sky":"sunny","temp":33,"rain":null}],"days":[{"day":"2026-12-25","sky":"rainy","high":null,"low":20.5,"rain":40}]}"#,
+        );
         let Some(FromHome::Forecast { hours, days, .. }) = m else { panic!("{m:?}") };
         assert_eq!((hours[0].temp, days[0].high, days[0].rain), (Some(33.0), None, Some(40.0)));
         assert_eq!(read(r#"{"type":"weather","x":1}"#), Some(FromHome::Unknown));

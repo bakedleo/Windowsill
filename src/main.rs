@@ -25,20 +25,21 @@ mod app {
     pub mod film;
     pub mod gdi;
     pub mod graph;
+    pub mod lists;
     pub mod live;
     pub mod look;
     pub mod machine;
+    pub mod media;
     pub mod net;
     pub mod notes;
     pub mod notify;
     pub mod numbers;
-    pub mod weather;
     pub mod nvidia;
     pub mod out;
     pub mod paint;
     pub mod panel;
     pub mod pc;
-    pub mod media;
+    pub mod pctiles;
     pub mod picture;
     pub mod pictures;
     pub mod popupstack;
@@ -49,8 +50,8 @@ mod app {
     pub mod sheet;
     pub mod shortcuts;
     pub mod slotmark;
-    pub mod state;
     pub mod sound;
+    pub mod state;
     pub mod sys;
     pub mod text;
     pub mod theme;
@@ -62,6 +63,7 @@ mod app {
     pub mod ui_queue;
     pub mod updater;
     pub mod voice;
+    pub mod weather;
     pub mod wol;
 }
 
@@ -296,13 +298,15 @@ fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::A
                 "offline" => state.borrow_mut().pretend_offline(),
                 // the page of a device on the popup
                 "open" => push(Cmd::Panel(app::panel::Act::Open { device: arg.clone() })),
-                // puts a device on a page of its own popup: page|id|size
+                // puts a device on a page of its own popup: page|id|size, and what of it is hidden: |icon or |name
                 "tile" => {
-                    if let [page, id, size] = arg.split('|').collect::<Vec<_>>()[..] {
-                        state.borrow_mut().pretend_tile(page.parse().unwrap_or(0), id, size.parse().unwrap_or(0));
+                    if let [page, id, size, ref hidden @ ..] = arg.split('|').collect::<Vec<_>>()[..] {
+                        state.borrow_mut().pretend_tile(page.parse().unwrap_or(0), id, size.parse().unwrap_or(0), hidden);
                     }
                 }
                 "flip" => push(Cmd::Panel(app::panel::Act::Flip(number as usize))),
+                // a room, as a notification opens it
+                "room" => state.borrow_mut().show_room(&arg),
                 "camera" => push(Cmd::Panel(app::panel::Act::Camera(arg.clone()))),
                 "icons" => app::tray::picture(&arg),
                 "quit" => push(Cmd::Quit),

@@ -3,8 +3,8 @@
 use crate::app::field;
 use crate::app::panel::{self, Talk};
 use crate::app::state::{App, Screen};
-use crate::app::ui::s;
 use crate::app::sys;
+use crate::app::ui::s;
 use crate::SettingsWindow;
 use windowsill::core::chat::{ideas, Doing, News, Then};
 use windowsill::core::protocol;
@@ -109,7 +109,7 @@ impl App {
         self.listen(false);
         if !panel::is_open() {
             self.linger = Some(None);
-            (self.note, self.ask) = (None, None);
+            (self.note, self.list) = (None, None);
             panel::show(self.panel_state(), None, true);
         }
         self.refresh();

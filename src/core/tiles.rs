@@ -1,6 +1,7 @@
 //! The popup as the user designed it: its pages, and which device is where on them, how big, and under
 //! which name.
 
+use crate::core::card::Card;
 use crate::core::protocol::Device;
 use serde::{Deserialize, Serialize};
 
@@ -16,8 +17,12 @@ pub enum Size {
     Tall,
     /// Two by two: with the controls of its kind.
     Large,
+    /// Four beside each other.
+    Row,
     /// Four beside each other and two high: with a picture.
     Banner,
+    /// And three high.
+    High,
     /// Two beside each other: icon, name and state. (Also for a size of a later version.)
     #[default]
     #[serde(other)]
@@ -32,16 +37,24 @@ impl Size {
             Size::Wide => (2, 1),
             Size::Tall => (1, 2),
             Size::Large => (2, 2),
+            Size::Row => (4, 1),
             Size::Banner => (4, 2),
+            Size::High => (4, 3),
         }
     }
 }
 
-/// A device on the popup.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+/// Before the number of a card, in place of the id of a device.
+pub const CARD: &str = "card:";
+
+/// A device on the popup, or a card with controls of this PC.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Tile {
+    /// For a card: "card:" and its number.
     pub device: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card: Option<Card>,
     pub size: Size,
     pub col: usize,
     pub row: usize,
@@ -51,8 +64,47 @@ pub struct Tile {
     /// What the user calls it, and the icon they picked. Empty: as in Home Assistant.
     pub own_name: String,
     pub own_icon: String,
+    pub show_icon: bool,
+    pub show_name: bool,
     /// Does something risky without asking first.
     pub at_once: bool,
+}
+
+impl Default for Tile {
+    fn default() -> Self {
+        let text = String::new;
+        Tile {
+            device: text(),
+            card: None,
+            size: Size::default(),
+            col: 0,
+            row: 0,
+            name: text(),
+            icon: None,
+            own_name: text(),
+            own_icon: text(),
+            show_icon: true,
+            show_name: true,
+            at_once: false,
+        }
+    }
+}
+
+impl Tile {
+    /// Columns and rows it takes. A card is never wider than the popup.
+    pub fn cells(&self, columns: usize) -> Cells {
+        let (w, h) = self.size.cells();
+        (if self.card.is_some() { w.min(columns) } else { w }, h)
+    }
+
+    /// Shows its icon or its name, or no longer. With neither there would be nothing to see: one of them stays.
+    pub fn show(&mut self, icon: bool, name: bool) {
+        (self.show_icon, self.show_name) = match (icon, name) {
+            (false, false) if self.show_icon && self.show_name => (false, true),
+            (false, false) => (!self.show_icon, !self.show_name),
+            both => both,
+        };
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -80,6 +132,8 @@ impl Default for Layout {
 
 /// Column and row.
 pub type Spot = (usize, usize);
+/// So many columns, so many rows.
+pub type Cells = (usize, usize);
 
 impl Layout {
     pub fn tiles(&self) -> impl Iterator<Item = &Tile> {
@@ -108,25 +162,24 @@ impl Layout {
     }
 
     /// The spot nearest to `at` where all of a tile is on the page.
-    pub fn within(&self, size: Size, at: Spot) -> Spot {
-        let (w, h) = size.cells();
+    pub fn within(&self, (w, h): Cells, at: Spot) -> Spot {
         (at.0.min(self.columns.saturating_sub(w)), at.1.min(self.rows.saturating_sub(h)))
     }
 
-    /// The widest tile needs four columns.
+    /// The widest tiles need four columns.
     fn narrow(&self, t: &mut Tile) {
-        if t.size.cells().0 > self.columns {
-            t.size = Size::Large;
+        if t.cells(self.columns).0 > self.columns {
+            t.size = if t.size == Size::Row { Size::Wide } else { Size::Large };
         }
     }
 
-    fn free(&self, page: usize, size: Size, at: Spot) -> bool {
-        let (w, h) = size.cells();
-        at.0 + w <= self.columns && at.1 + h <= self.rows && !self.pages[page].tiles.iter().any(|t| overlap(t, size, at))
+    fn free(&self, page: usize, size: Cells, at: Spot) -> bool {
+        let (w, h) = size;
+        at.0 + w <= self.columns && at.1 + h <= self.rows && !self.pages[page].tiles.iter().any(|t| self.overlap(t, size, at))
     }
 
     /// A free spot on a page: the one nearest to `near`, or the first.
-    fn spot(&self, page: usize, size: Size, near: Option<Spot>) -> Option<Spot> {
+    fn spot(&self, page: usize, size: Cells, near: Option<Spot>) -> Option<Spot> {
         let all = (0..self.rows).flat_map(|r| (0..self.columns).map(move |c| (c, r))).filter(|at| self.free(page, size, *at));
         match near {
             None => all.into_iter().next(),
@@ -141,7 +194,7 @@ impl Layout {
         let mut page = page.min(self.pages.len() - 1);
         let mut near = near;
         loop {
-            if let Some(at) = self.spot(page, t.size, near) {
+            if let Some(at) = self.spot(page, t.cells(self.columns), near) {
                 (t.col, t.row) = at;
                 self.pages[page].tiles.push(t);
                 return page;
@@ -164,15 +217,15 @@ impl Layout {
         let page = page.min(self.pages.len() - 1);
         let left = self.page_of(&t.device).filter(|p| *p == page).and_then(|_| self.tile(&t.device)).map(|t| (t.col, t.row));
         self.remove(&t.device);
-        let size = t.size;
+        let size = t.cells(self.columns);
         (t.col, t.row) = self.within(size, at);
         let at = (t.col, t.row);
-        let (away, stay): (Vec<Tile>, Vec<Tile>) = std::mem::take(&mut self.pages[page].tiles).into_iter().partition(|o| overlap(o, size, at));
+        let (away, stay): (Vec<Tile>, Vec<Tile>) = std::mem::take(&mut self.pages[page].tiles).into_iter().partition(|o| self.overlap(o, size, at));
         self.pages[page].tiles = stay;
         self.pages[page].tiles.push(t);
         for o in away {
             let from = (o.col, o.row);
-            let near = left.filter(|l| self.free(page, o.size, *l)).unwrap_or(from);
+            let near = left.filter(|l| self.free(page, o.cells(self.columns), *l)).unwrap_or(from);
             self.settle(o, page, Some(near));
         }
     }
@@ -181,6 +234,66 @@ impl Layout {
         if let (Some(page), Some(t)) = (self.page_of(device), self.tile(device).cloned()) {
             let at = (t.col, t.row);
             self.put(Tile { size, ..t }, page, at);
+        }
+    }
+
+    /// A card has another size now. What was below it moves down as it is; what no longer fits goes to the next page.
+    pub fn grow(&mut self, device: &str, size: Size) {
+        let Some((page, mut t)) = self.page_of(device).zip(self.tile(device).cloned()) else { return };
+        t.size = size;
+        self.narrow(&mut t);
+        (t.col, t.row) = self.within(t.cells(self.columns), (t.col, t.row));
+        let mut rest = std::mem::take(&mut self.pages[page].tiles);
+        rest.retain(|o| o.device != device);
+        rest.sort_by_key(|o| (o.row, o.col));
+        // (what is above it stays, even if it had to go up itself)
+        self.pages[page].tiles.push(t);
+        let mut away = vec![];
+        for mut o in rest {
+            let size = o.cells(self.columns);
+            match (o.row..self.rows).find(|r| self.free(page, size, (o.col, *r))) {
+                Some(r) => {
+                    o.row = r;
+                    self.pages[page].tiles.push(o);
+                }
+                None => away.push(o),
+            }
+        }
+        if !away.is_empty() && page + 1 == self.pages.len() {
+            self.pages.push(Page::default());
+        }
+        for o in away {
+            self.settle(o, page + 1, None);
+        }
+    }
+
+    /// Closes the gaps of a page: everything goes up and to the left, in the order it is in.
+    pub fn close_gaps(&mut self, page: usize) {
+        let mut all = std::mem::take(&mut self.pages[page].tiles);
+        all.sort_by_key(|t| (t.row, t.col));
+        for t in all {
+            self.settle(t, page, None);
+        }
+    }
+
+    /// The id of a new card.
+    pub fn new_card(&self) -> String {
+        let last = self.tiles().filter_map(|t| t.device.strip_prefix(CARD)?.parse::<u32>().ok()).max();
+        format!("{CARD}{}", last.unwrap_or(0) + 1)
+    }
+
+    /// Up to 0.19 a control of this PC was a device of its own.
+    fn make_cards(&mut self) {
+        for (p, i) in (0..self.pages.len()).flat_map(|p| (0..self.pages[p].tiles.len()).map(move |i| (p, i))).collect::<Vec<_>>() {
+            let t = &self.pages[p].tiles[i];
+            if let Some(card) = Card::of_device(&t.device).filter(|_| t.card.is_none()) {
+                let device = self.new_card();
+                let t = &mut self.pages[p].tiles[i];
+                if !card.sizes().contains(&t.size) {
+                    t.size = card.first_size();
+                }
+                (t.device, t.card) = (device, Some(card));
+            }
         }
     }
 
@@ -198,6 +311,7 @@ impl Layout {
         if self.pages.is_empty() {
             self.pages.push(Page::default());
         }
+        self.make_cards();
         let mut seen = std::collections::HashSet::new();
         let mut homeless = vec![];
         for i in 0..self.pages.len() {
@@ -206,7 +320,7 @@ impl Layout {
                 if !seen.insert(t.device.clone()) {
                     continue;
                 }
-                if self.free(i, t.size, (t.col, t.row)) {
+                if self.free(i, t.cells(self.columns), (t.col, t.row)) {
                     self.pages[i].tiles.push(t);
                 } else {
                     homeless.push((i, t));
@@ -224,11 +338,11 @@ impl Layout {
             self.pages.remove(page);
         }
     }
-}
 
-fn overlap(t: &Tile, size: Size, at: Spot) -> bool {
-    let ((tw, th), (w, h)) = (t.size.cells(), size.cells());
-    t.col < at.0 + w && at.0 < t.col + tw && t.row < at.1 + h && at.1 < t.row + th
+    fn overlap(&self, t: &Tile, (w, h): Cells, at: Spot) -> bool {
+        let (tw, th) = t.cells(self.columns);
+        t.col < at.0 + w && at.0 < t.col + tw && t.row < at.1 + h && at.1 < t.row + th
+    }
 }
 
 /// Where a slider of the device stands, in percent, and its low end. None: it has no level.
@@ -260,7 +374,11 @@ pub fn sizes(d: &Device, columns: usize) -> Vec<Size> {
     if large {
         out.push(Size::Large);
     }
-    if matches!(d.kind.as_str(), "media_player" | "camera") && columns >= Size::Banner.cells().0 {
+    let full = columns >= Size::Row.cells().0;
+    if full && (tall || matches!(d.kind.as_str(), "media_player" | "climate" | "select" | "input_select")) {
+        out.push(Size::Row);
+    }
+    if full && matches!(d.kind.as_str(), "media_player" | "camera") {
         out.push(Size::Banner);
     }
     out
@@ -270,9 +388,8 @@ pub fn sizes(d: &Device, columns: usize) -> Vec<Size> {
 pub fn first_size(d: &Device) -> Size {
     match d.kind.as_str() {
         "media_player" | "climate" => Size::Large,
-        "volume" => Size::Tall,
         "camera" => Size::Banner,
-        "macro" | "weather" => Size::Wide,
+        "macro" | "weather" | "select" | "input_select" => Size::Wide,
         _ => Size::Small,
     }
 }
@@ -301,9 +418,9 @@ mod tests {
     fn whole(l: &Layout) {
         for p in &l.pages {
             for (i, a) in p.tiles.iter().enumerate() {
-                let (w, h) = a.size.cells();
+                let (w, h) = a.cells(l.columns);
                 assert!(a.col + w <= l.columns && a.row + h <= l.rows, "{a:?} is outside");
-                assert!(!p.tiles[i + 1..].iter().any(|b| overlap(b, a.size, (a.col, a.row))), "{a:?} is covered");
+                assert!(!p.tiles[i + 1..].iter().any(|b| l.overlap(b, a.cells(l.columns), (a.col, a.row))), "{a:?} is covered");
             }
         }
     }
@@ -312,7 +429,9 @@ mod tests {
     fn each_new_tile_finds_a_place() {
         let settled = |tiles: Vec<Tile>| {
             let mut l = Layout::default();
-            tiles.into_iter().for_each(|t| drop(l.settle(t, 0, None)));
+            for t in tiles {
+                l.settle(t, 0, None);
+            }
             l
         };
         let l = settled([Wide, Tall, Tall, Wide, Large, Large, Small].iter().enumerate().map(|(i, s)| tile(&i.to_string(), *s, 0, 0)).collect());
@@ -397,12 +516,57 @@ mod tests {
     }
 
     #[test]
+    fn a_card_that_grows_moves_the_page_down() {
+        let mut l = Layout::default();
+        l.set_grid(4, 5);
+        l.settle(tile("above", Row, 0, 0), 0, None);
+        l.put(tile("x", Row, 0, 0), 0, (0, 1));
+        l.put(tile("a", Large, 0, 0), 0, (0, 2));
+        l.put(tile("b", Small, 0, 0), 0, (3, 4));
+        l.grow("x", Banner);
+        assert_eq!((at(&l, "above"), at(&l, "x"), at(&l, "a"), at(&l, "b")), ((0, 0, 0), (0, 0, 1), (0, 0, 3), (0, 3, 4)));
+        l.grow("x", High);
+        assert_eq!((at(&l, "x"), at(&l, "a"), at(&l, "b")), ((0, 0, 1), (1, 0, 0), (0, 3, 4)));
+        whole(&l);
+        l.grow("x", Row);
+        l.close_gaps(0);
+        assert_eq!((at(&l, "x"), at(&l, "b")), ((0, 0, 1), (0, 0, 2)));
+    }
+
+    #[test]
+    fn controls_of_this_pc_become_cards() {
+        let mut l = Layout::default();
+        l.pages[0].tiles = vec![tile("pc:volume", Tall, 0, 0), tile("pc:lock", Small, 1, 0), tile("pc:nvidia:gamma:a", Large, 2, 0), tile("pc:media", Large, 0, 2)];
+        l.tidy();
+        let all: Vec<_> = l.tiles().map(|t| (t.device.as_str(), t.size, t.card.as_ref().and_then(|c| c.single()))).collect();
+        assert_eq!(all, [("card:1", Tall, Some("volume")), ("card:2", Small, Some("lock")), ("card:3", Wide, Some("gamma")), ("pc:media", Large, None)]);
+        whole(&l);
+        let same = l.clone();
+        l.tidy();
+        assert_eq!((l == same, l.new_card().as_str()), (true, "card:4"));
+        // (it is as wide as the popup)
+        l.set_grid(3, 5);
+        l.settle(Tile { card: Card::new("Sound", None, None), ..tile("card:9", Banner, 0, 0) }, 0, None);
+        assert_eq!(l.tile("card:9").unwrap().cells(3), (3, 2));
+        whole(&l);
+    }
+
+    #[test]
+    fn something_of_a_tile_is_always_seen() {
+        let mut t = tile("a", Small, 0, 0);
+        for ((icon, name), now) in [((false, true), (false, true)), ((false, false), (true, false)), ((false, false), (false, true)), ((true, true), (true, true))] {
+            t.show(icon, name);
+            assert_eq!((t.show_icon, t.show_name), now);
+        }
+    }
+
+    #[test]
     fn sizes_follow_the_kind() {
         let d = |kind: &str| Device { kind: kind.into(), ..Default::default() };
         assert_eq!(sizes(&d("scene"), 4), [Small, Wide]);
         assert_eq!(sizes(&d("light"), 4), [Small, Wide]);
         let dim = Device { can_dim: true, on: Some(true), brightness: Some(40), ..d("light") };
-        assert_eq!((sizes(&dim, 4), level(&dim)), (vec![Small, Wide, Tall, Large], Some((40, 1))));
+        assert_eq!((sizes(&dim, 4), level(&dim)), (vec![Small, Wide, Tall, Large, Row], Some((40, 1))));
         for k in ["scene", "light", "climate", "media_player", "lock", "sensor"] {
             assert!(sizes(&d(k), 3).contains(&first_size(&d(k))));
         }

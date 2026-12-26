@@ -3,7 +3,7 @@
 use crate::core::button::Step;
 use crate::core::chat::News;
 use crate::core::home::apply;
-use crate::core::protocol::{Action, Device, FromHome, Mode, Room, Hour, Weekday};
+use crate::core::protocol::{Action, Device, FromHome, Hour, Mode, Room, Weekday};
 use crate::core::settings::{Door, Settings};
 use crate::core::tiles::{first_size, Layout, Page, Size, Tile};
 use crate::core::timers::Told;
@@ -106,6 +106,10 @@ fn house() -> Vec<(&'static str, &'static str, Vec<(&'static str, Device)>)> {
                         step: Some(1.0),
                         modes: modes(&[("cool", "Cool"), ("heat", "Heat"), ("off", "Off")]),
                         mode: s("heat"),
+                        fans: modes(&[("auto", "Auto"), ("on", "On")]),
+                        fan: s("auto"),
+                        presets: modes(&[("none", "None"), ("eco", "Eco"), ("away", "Away")]),
+                        preset: s("none"),
                         ..d("climate", "Thermostat")
                     },
                 ),
@@ -223,6 +227,8 @@ fn read(name: &str, data: &Value) -> Option<Action> {
         "turn_off" => Action::Off,
         "set_level" => Action::Level(whole("level")?),
         "set_mode" => Action::Mode(data["mode"].as_str()?.into()),
+        "set_fan" => Action::Fan(data["mode"].as_str()?.into()),
+        "set_preset" => Action::Preset(data["mode"].as_str()?.into()),
         "set_target" => Action::Target(data["target"].as_f64()?),
         "mute" => Action::Mute(data["on"].as_bool()?),
         "group" => Action::Group(data["with"].as_str()?.into(), data["on"].as_bool()?),
@@ -458,6 +464,7 @@ impl Demo {
             step("media_player.speaker", "play", None),
         ];
         popup.settle(Tile { device: id, size: Size::Wide, name: b.name.clone(), icon: Some(b.icon.clone()), ..Default::default() }, 0, None);
+        popup.tidy();
         s.popup = popup;
         s
     }
@@ -467,7 +474,8 @@ fn made_up_weather(id: &str) -> FromHome {
     const SKY: [&str; 7] = ["partlycloudy", "sunny", "cloudy", "rainy", "snowy", "windy", "sunny"];
     let now = chrono::Local::now();
     let start = now.timestamp() / 3600 * 3600;
-    let hours = (0..24).map(|h| Hour { at: start + h * 3600, sky: SKY[h as usize / 3 % 7].into(), temp: Some(34.0 - (h as f64 - 3.0).abs() / 2.0), rain: Some((h * 3) as f64) }).collect();
+    let hours =
+        (0..24).map(|h| Hour { at: start + h * 3600, sky: SKY[h as usize / 3 % 7].into(), temp: Some(34.0 - (h as f64 - 3.0).abs() / 2.0), rain: Some((h * 3) as f64) }).collect();
     let day = |i: usize| Weekday {
         day: (now + chrono::TimeDelta::days(i as i64)).format("%Y-%m-%d").to_string(),
         sky: SKY[i].into(),
@@ -515,9 +523,7 @@ mod tests {
         let s = home.settings();
         assert!(s.paired());
         assert_eq!(s.popup.pages.len(), 2);
-        for id in
-            s.popup.tiles().map(|t| &t.device).filter(|id| !id.starts_with("pc:") && !crate::core::button::is_button(id))
-        {
+        for id in s.popup.tiles().map(|t| &t.device).filter(|id| !id.starts_with("pc:") && !id.starts_with(crate::core::tiles::CARD) && !crate::core::button::is_button(id)) {
             assert!(home.devices.contains_key(id), "{id}");
         }
         for d in home.devices.values().filter_map(|d| d.icon.as_deref()).chain(home.rooms.iter().filter_map(|r| r.icon.as_deref())) {

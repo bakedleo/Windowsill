@@ -298,6 +298,12 @@ async def test_thermostat_that_heats_and_cools(s, pc):
     try:
         now = pc.devices[ref]
         assert [m["name"] for m in now["modes"]] == ["Heat/Cool", "Heat", "Cool", "Off"]
+        assert ([m["id"] for m in now["fans"]], now["fan"]) == (["auto", "on"], "auto")
+        assert ([m["id"] for m in now["presets"]], now["preset"]) == (["none", "away"], "none")
+        assert (await pc.command(id=ref, action="set_fan", data={"mode": "on"}))["ok"]
+        assert (await pc.command(id=ref, action="set_preset", data={"mode": "away"}))["ok"]
+        assert not (await pc.command(id=ref, action="set_fan", data={"mode": "storm"}))["ok"]
+        await pc.read_until(lambda: (pc.devices[ref]["fan"], pc.devices[ref]["preset"]) == ("on", "away"))
         assert (now["mode"], now["action"], now["target"]) == ("heat", "heating", 21) and not {
             "low",
             "high",

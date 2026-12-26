@@ -8,29 +8,35 @@ the ones you use on a popup beside the clock, and arrange them as you like, on a
 
 <p>
   <img src="docs/popup.png" alt="The popup with tiles for lights, music, a thermostat and more" width="300">
-  <img src="docs/page.png" alt="The page of a light: a large slider and colors" width="300">
+  <img src="docs/cards.png" alt="A page with the cards for this PC: picture, sound and power" width="300">
 </p>
 
-- A tile's icon turns the device on or off. A click on its name, or a right click anywhere on it, opens a page
-  with everything the device can do.
-- The scroll wheel turns the pages.
-- Before a tap unlocks a door, opens a garage door or gate, or puts the PC to sleep, the popup asks.
+- A click on a tile turns the device on or off, opens or closes it, or plays and pauses.
+- Drag along a tile with a level to change it. It moves from where it is, and a fan glides to its nearest speed.
+- A right-click opens a small list with everything else, such as colors, presets, modes and speakers.
+- The scroll wheel turns the pages, and the name at the top lists them.
+- Before a click unlocks a door, opens a garage door or gate, or shuts the PC down, the popup asks.
 - Drag the popup by its top to put it anywhere: it stays there, above other windows, until you close it, also
   after a restart. Left beside the clock, it closes when you click somewhere else.
 
 <p><img src="docs/designer.png" alt="Settings, Popup: the devices on the left, the popup in the middle, the chosen tile on the right" width="700"></p>
 
 You design the popup under *Settings > Popup*: drag a device to any spot, drag it off to remove it. Pages can have
-names, tiles a name, an icon and a size of your choice, and the grid as many columns and rows as fit the screen.
-The PC itself has tiles too: the picture of each monitor (NVIDIA and Windows), sound output and input, volume, media, and lock,
-sleep and the other power buttons. Drag along a wide tile with a level, or up a tall one, to change it.
+names, tiles a name, an icon and a size of your choice, and the grid as many columns and rows as fit the screen. The
+name or the icon of a tile can be hidden. *Tidy Up* closes the gaps, and *Add Page* makes a page of a whole room.
+
+The PC itself has three cards. *Picture* has the presets, brightness, contrast, gamma and vibrance of one monitor or
+of all together, from NVIDIA or from Windows. *Sound* has the volume, the output and the microphone. *Power* has lock,
+screens off, sleep, restart and the rest. Choose what each card shows, or add a single slider, list or button as a
+tile of its own.
+
 A keyboard shortcut of your choice can open the popup. A text box for the assistant can be at its top or bottom: type into it as soon as the popup is open, and Enter
 opens the chat with the answer.
 
-What a speaker plays shows with its cover, from a small tile up to one with buttons for play and the next song. Its page
-has the volume and the speakers that can play along. A tile of a weather service shows the temperature and the sky, and its page the next hours and days. A tile of a camera shows a recent picture. Click it for
-live video in a window of its own, and click it again to close that. (A right-click on the tile opens its page, with
-the light beside it.) The video runs only while you look at it.
+What a speaker plays shows with its cover, from a small tile up to one with buttons for play and the next song. Its
+speaker button lists the volumes and the speakers that can play along. A tile of a weather service shows the
+temperature and the sky, and a click on it the next hours and days. A tile of a camera shows a recent picture. Click it
+for live video in a window of its own, and click it again to close that. The video runs only while you look at it.
 
 The window of a camera works like those of Porchlight and stacks up with them and with the notifications. Drag it
 anywhere to take it out of the stack, and next to the stack, or with *Back to Stack*, to put it back. Drag an edge to
@@ -56,7 +62,7 @@ When somebody rings, a small window can show live video of the door, with a butt
 and the camera under *Settings > Notifications*. On a PC that has Porchlight, which does the same, it is off unless you
 turn it on.
 
-The page of such a sensor (right-click its tile) has a graph of the last 24 hours, from the history that Home
+A click on the tile of a sensor opens a graph of the last 24 hours, from the history that Home
 Assistant keeps. Point at it to see the number at that time.
 
 The speech bubble at the top of the popup opens Home Assistant's assistant: type what you want

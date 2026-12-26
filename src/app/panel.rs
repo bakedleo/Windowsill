@@ -3,22 +3,22 @@
 //! What it shows is laid out as a list of `El`ements; painting, clicking and the keyboard all work from
 //! that one list. A click leaves here as an `Act`.
 
-use crate::app::camera::Lamp;
 use crate::app::cards;
 use crate::app::field;
 use crate::app::gdi::Buffer;
 use crate::app::graph::{self, Graph};
-use crate::app::weather::Forecast;
+use crate::app::lists::{List, Shown};
 use crate::app::live::Line as LiveLine;
 use crate::app::look;
 use crate::app::pictures::Art;
-use crate::app::sheet::{inside, same, Plan, Sheet};
+use crate::app::sheet::{El, inside, same, Grip, Plan, Sheet};
 pub use crate::app::sheet::{Draw, Maker, Zone};
 use crate::app::sys::{mono_ms, wide};
 use crate::app::text::{self, colorref, font, measure, Align};
 use crate::app::theme::{self, Palette};
 use crate::app::tiles::{grid_size, Mate, Now, TileView};
 use crate::app::ui_queue::{push, Cmd};
+use crate::app::weather::Forecast;
 use std::cell::RefCell;
 use std::sync::Arc;
 use windows::core::PCWSTR;
@@ -80,16 +80,29 @@ pub enum Act {
         level: u8,
         done: bool,
     },
+    /// An arrow key on a slider that is at `level`.
+    Nudge {
+        device: String,
+        level: u8,
+        up: bool,
+    },
     /// Minus or plus beside a temperature or a number.
     Step {
         device: String,
         up: bool,
     },
-    /// Opens the list of modes.
-    Choose {
-        device: String,
+    /// Opens a list beside what was clicked, or closes it.
+    List(List),
+    /// What was chosen on the card of a tile: a monitor, or whose settings.
+    Monitor {
+        tile: String,
+        id: String,
     },
-    /// The answers to a question.
+    Way {
+        tile: String,
+        way: windowsill::core::picture::Way,
+    },
+    /// The answers to a question. "NotNow" closes any list.
     Yes,
     NotNow,
     Update,
@@ -174,7 +187,6 @@ pub enum Light {
 /// Before something risky.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Question {
-    pub icon: String,
     pub text: String,
     /// What it is about, if the question itself does not say it.
     pub more: String,
@@ -193,7 +205,7 @@ pub struct State {
     pub note: Option<String>,
     /// A newer version to change to.
     pub update: Option<String>,
-    pub ask: Option<Question>,
+    pub list: Option<Shown>,
     /// The assistant can be used.
     pub assistant: bool,
     /// The text box for it among the tiles: above them, or below. None: there is none.
@@ -212,12 +224,10 @@ pub struct State {
     pub art: Vec<(String, Arc<Art>)>,
     /// How old the pictures of the cameras are.
     pub ages: Vec<(String, String)>,
-    /// The light at the door, on the page of its camera.
-    pub lamp: Option<Lamp>,
     /// The speakers that can play together with those on the screen.
     pub mates: Vec<(String, Vec<Mate>)>,
-    /// Where the song on the open page is, and how long it is.
-    pub song: Option<(u32, u32)>,
+    /// Where the songs are, and how long they are.
+    pub songs: Vec<(String, (u32, u32))>,
     /// The last day of the sensor whose page is open.
     pub graph: Option<Arc<Graph>>,
     /// What the weather service whose page is open expects.
@@ -239,7 +249,7 @@ impl State {
     }
 
     fn now(&self) -> Now<'_> {
-        Now { online: self.online, ran: self.ran.as_deref(), art: &self.art, ages: &self.ages, lamp: self.lamp.as_ref(), mates: &self.mates, song: self.song }
+        Now { online: self.online, ran: self.ran.as_deref(), art: &self.art, ages: &self.ages, mates: &self.mates, songs: &self.songs }
     }
 }
 
@@ -438,10 +448,10 @@ impl Maker {
 }
 
 impl Maker {
-    /// The same among the tiles. (A question in front of it covers it, which a real text box would not let happen.)
-    fn bar(&mut self, p: &Palette, state: &State, y: f32, typed: bool) {
+    /// The same among the tiles. (A list in front of it covers it, which a real text box would not let happen.)
+    fn ask_bar(&mut self, p: &Palette, state: &State, y: f32, typed: bool) {
         self.field(p, (Doing::Nothing, state.voice), y, typed, state.online);
-        if state.ask.is_some() {
+        if state.list.is_some() {
             self.els.retain(|e| !matches!(e.draw, Draw::Field));
         }
     }
@@ -515,17 +525,12 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
             }
             head = 58.0;
         }
-        View::Page { id, name, device } => {
+        View::Page { name, device, .. } => {
             m.tool(p, 8.0, "arrow-left", Act::Back);
-            let power = cards::switch(device).filter(|_| device.available && state.online);
             let mut right = width - 14.0;
             if floats {
                 m.tool(p, width - 44.0, "close", Act::Close);
                 right -= 36.0;
-            }
-            if let Some(on) = power {
-                right -= 52.0;
-                m.put(right, 10.0, 52.0, 36.0, Draw::Switch { on, enabled: true }, Some(Act::Do { device: id.clone(), action: if on { Action::Off } else { Action::On } }));
             }
             m.text(50.0, 8.0, right - 58.0, 22.0, name, 15.0, 600, p.text);
             m.text(50.0, 29.0, right - 58.0, 18.0, &cards::sub(device), 12.0, 400, p.text_dim);
@@ -565,7 +570,7 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
         }
         view => {
             m.put(17.0, 24.0, 9.0, 9.0, Draw::Dot { color: status_color }, None);
-            let mut tools = vec![("cog-outline", Act::Settings), if floats { ("close", Act::Close) } else { ("power", Act::Quit) }];
+            let mut tools = vec![("cog-outline", Act::Settings), if floats { ("close", Act::Close) } else { ("power", Act::List(List::Power)) }];
             let mut title = state.status.as_str();
             if let View::Empty { home: name } | View::Grid { title: name, .. } = view {
                 if state.light == Light::Ok {
@@ -588,7 +593,15 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
             let mute = state.mute.filter(|_| state.light == Light::Ok && left >= 150.0);
             let end = if mute.is_some() { left - 38.0 } else { left };
             let (size, weight) = if state.light == Light::Ok { (15.0, 600) } else { (12.0, 400) };
-            m.text(34.0, 10.0, end - 38.0, 36.0, title, size, weight, p.text);
+            // the pages by name
+            let several = state.light == Light::Ok && matches!(view, View::Grid { pages, .. } if *pages > 1);
+            let room = end - 38.0 - if several { 22.0 } else { 0.0 };
+            if several {
+                let wide = (measure(title, font(size, weight, s)) as f32 / s + 2.0).min(room);
+                m.put(29.0, 12.0, wide + 30.0, 32.0, Draw::Box { color: p.bg, border: None, radius: 8.0, hot: Some(p.hover) }, Some(Act::List(List::Pages)));
+                m.icon(34.0 + wide + 3.0, 10.0, 18.0, 37.0, "chevron-down", 17.0, p.text_dim);
+            }
+            m.text(34.0, 10.0, room, 36.0, title, size, weight, p.text);
             for (i, (icon, act)) in tools.into_iter().enumerate() {
                 m.tool(p, left + i as f32 * 38.0, icon, act);
             }
@@ -596,7 +609,7 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
                 m.mute(p, end, muted);
             }
             head = if matches!(state.view, View::Grid { .. }) && state.bar == Some(Bar::Top) {
-                m.bar(p, state, HEAD, typed);
+                m.ask_bar(p, state, HEAD, typed);
                 HEAD + BAR
             } else {
                 HEAD
@@ -605,6 +618,7 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
     }
 
     m.zone = Zone::Body;
+    let mut tips = vec![];
     let mut y = 0.0;
     match &state.view {
         View::Welcome => {
@@ -626,6 +640,7 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
         }
         View::Grid { tiles, .. } => {
             m.grid(p, &state.now(), tiles);
+            tips = crate::app::tiles::tips(tiles, s);
         }
         View::Page { id, device, .. } => {
             let now = state.now();
@@ -674,16 +689,7 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
             let room = cards::Room { name: &row.name, online: state.online, ran: state.ran.as_deref(), art: &state.art };
             y = m.devices(p, &room, devices, y);
             if devices.is_empty() {
-                m.text(
-                    16.0,
-                    y,
-                    W - 32.0,
-                    30.0,
-                    "There are no devices in this room.",
-                    13.0,
-                    400,
-                    p.text_dim,
-                );
+                m.text(16.0, y, W - 32.0, 30.0, "There are no devices in this room.", 13.0, 400, p.text_dim);
                 y += 36.0;
             }
             y += 6.0;
@@ -722,33 +728,18 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
             }
         }
         if below {
-            m.bar(p, state, BOX - 44.0, typed);
+            m.ask_bar(p, state, BOX - 44.0, typed);
         }
     }
     foot += strip;
     m.dy = 0.0;
-    let mut over = 0.0;
-    if let Some(q) = &state.ask {
+    let mut over = (0.0, 0.0);
+    if let Some(l) = &state.list {
         m.zone = Zone::Over;
-        over = 192.0;
-        let w = width.min(W);
-        m.dx = (width - w) / 2.0;
-        // (it covers everything; where it goes is worked out when the height is known)
-        m.put(-m.dx, -4000.0, width, 8000.0, Draw::Dim, Some(Act::NotNow));
-        let sheet = Draw::Box { color: p.card, border: Some(p.line), radius: 20.0, hot: None };
-        m.put(10.0, 0.0, w - 20.0, over - 10.0, sheet, None);
-        m.icon(10.0, 16.0, w - 20.0, 40.0, &q.icon, 34.0, p.warn);
-        let f = font(16.0, 600, s);
-        let top = if q.more.is_empty() { 64.0 } else { 54.0 };
-        m.put(24.0, top, w - 48.0, 26.0, Draw::Text { text: q.text.clone(), font: f, color: p.text, align: Align::Center }, None);
-        let f = font(13.0, 400, s);
-        m.put(24.0, 79.0, w - 48.0, 22.0, Draw::Text { text: q.more.clone(), font: f, color: p.text_dim, align: Align::Center }, None);
-        let bw = (w - 20.0 - 32.0 - 10.0) / 2.0;
-        m.button(p, 26.0, 112.0, bw, 46.0, "Cancel", cards::Face::Usual, 12.0, Act::NotNow);
-        m.button(p, 36.0 + bw, 112.0, bw, 46.0, &q.yes, cards::Face::Chosen, 12.0, Act::Yes);
+        over = m.list(p, l, width - 16.0);
     }
     let fixed = popup.then(|| m.px(height + strip));
-    let (w, head, body, foot, over) = (m.px(width), m.px(head), m.px(body), m.px(foot), m.px(over));
+    let (w, head, body, foot, over) = (m.px(width), m.px(head), m.px(body), m.px(foot), (m.px(over.0), m.px(over.1)));
     let lights = match &state.view {
         View::Grid { tiles, .. } => crate::app::tiles::lights(p, state.online, tiles, head as f32 / s),
         View::Page { id, device, .. } if state.online || windowsill::core::pc::is_own(id) => {
@@ -756,7 +747,7 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
         }
         _ => vec![],
     };
-    Plan { els: m.els, w, head, body, foot, fixed, over, lights }
+    Plan { els: m.els, w, head, body, foot, fixed, over, fly: RECT::default(), tips, lights }
 }
 
 struct Panel {
@@ -770,10 +761,12 @@ struct Panel {
     at: Option<(i32, i32)>,
     /// The popup itself is being dragged: from where on the screen, where it was then, and whether it moved yet.
     moving: Option<(POINT, (i32, i32), bool)>,
-    /// A wide tile that is a slider was pressed here. Until the mouse moves it is only a click.
-    tapped: Option<i32>,
-    /// And then it goes on from there: where the mouse was, and the slider.
-    grip: Option<(i32, f32)>,
+    /// The slider that is held.
+    grip: Option<Grip>,
+    /// Until the mouse moves it is only a click on the tile.
+    tapped: bool,
+    /// What was clicked last: a list opens beside it.
+    clicked: RECT,
     /// Something is typed into the text field.
     typed: bool,
     /// Turns of the wheel that were not a whole notch yet, and when it flipped last.
@@ -821,7 +814,8 @@ impl Panel {
                 self.plan = plan(&self.state, self.s, &self.pal, self.at.is_some(), self.typed);
             }
         }
-        let want = self.plan.fixed.unwrap_or(self.plan.head + self.plan.body + self.plan.foot).max(self.plan.over);
+        let list = if self.lists() { self.plan.over.1 + (16.0 * self.s) as i32 } else { 0 };
+        let want = self.plan.fixed.unwrap_or(self.plan.head + self.plan.body + self.plan.foot).max(list);
         let r = match self.at {
             // (the same place, unless it would stick out below)
             Some((x, y)) => {
@@ -832,6 +826,10 @@ impl Panel {
         };
         self.h = r.h;
         self.scroll = self.scroll.clamp(0, self.max_scroll());
+        if self.lists() {
+            let at = self.clicked;
+            self.put_list(at);
+        }
         r
     }
 
@@ -841,14 +839,32 @@ impl Panel {
             return None;
         };
         let to = if next { page + 1 } else { page.checked_sub(1)? };
-        (to < pages && self.plan.over == 0).then_some(Act::Flip(to))
+        (to < pages && !self.lists()).then_some(Act::Flip(to))
+    }
+
+    /// What moves the slider `e` is, or the one that covers this tile.
+    fn slider(&self, e: &El) -> Option<Act> {
+        let mut here = self.plan.els.iter().filter(|b| b.r == e.r && b.zone == e.zone);
+        here.find_map(|b| b.act.clone().filter(|a| matches!(a, Act::Slide { .. })))
+    }
+
+    /// Something was clicked here. (What is in a list keeps its place.)
+    fn click_at(&mut self, r: RECT) {
+        if !self.lists() {
+            self.clicked = r;
+        }
     }
 
     /// Moves the keyboard's place through everything that can be pressed.
     fn step(&mut self, back: bool) {
         let mut acts: Vec<Act> = vec![];
-        let asks = self.plan.over > 0;
-        for e in self.plan.els.iter().filter(|e| asks == (e.zone == Zone::Over) && !matches!(e.draw, Draw::Dim)) {
+        let lists = self.lists();
+        for e in self.plan.els.iter().filter(|e| lists == (e.zone == Zone::Over)) {
+            // (a tile and the slider that covers it are one stop)
+            let covers = |b: &El| b.r == e.r && b.zone == e.zone && b.act.is_some();
+            if matches!(e.act, Some(Act::Slide { .. })) && self.plan.els.iter().any(|b| covers(b) && !matches!(b.act, Some(Act::Slide { .. }))) {
+                continue;
+            }
             if let Some(a) = e.act.as_ref().filter(|a| !acts.iter().any(|b| same(a, b))) {
                 acts.push(a.clone());
             }
@@ -875,7 +891,7 @@ impl Panel {
 
 /// A picture of one tile for Settings: its size, and premultiplied pixels.
 pub fn picture(t: &TileView, now: &Now, pal: &Palette, s: f32) -> (i32, i32, Vec<u32>) {
-    let (columns, rows) = t.size.cells();
+    let (columns, rows) = t.cells;
     let (w, h) = grid_size(columns, rows);
     let mut m = Maker::new(s, Zone::Head, W);
     let (left, top) = (crate::app::tiles::LEFT, crate::app::tiles::TOP);
@@ -938,7 +954,20 @@ pub fn show(state: State, at: Option<(i32, i32)>, quiet: bool) {
     });
     let pal = look::popup(&theme::palette());
     theme_frame(hwnd, &pal);
-    let mut p = Panel { hwnd, state, sheet: Sheet::new(pal, 1.0, Plan::default(), 0), anchor, hidden_at: 0, at, moving: None, tapped: None, grip: None, typed: !field::is_empty(), wheel: (0, 0) };
+    let mut p = Panel {
+        hwnd,
+        state,
+        sheet: Sheet::new(pal, 1.0, Plan::default(), 0),
+        anchor,
+        hidden_at: 0,
+        at,
+        moving: None,
+        grip: None,
+        tapped: false,
+        clicked: RECT::default(),
+        typed: !field::is_empty(),
+        wheel: (0, 0),
+    };
     let r = p.place();
     PANEL.with(|x| *x.borrow_mut() = Some(p));
     unsafe {
@@ -997,17 +1026,12 @@ pub fn pointed_at() -> bool {
 }
 
 pub fn level(l: u8) {
-    with(|p| p.level = l);
-    again();
-}
-
-/// A picture on it has changed.
-pub fn again() {
-    if let Some(h) = with(|p| p.hwnd) {
+    with(|p| {
+        p.level = l;
         unsafe {
-            let _ = InvalidateRect(h, None, false);
+            let _ = InvalidateRect(p.hwnd, None, false);
         }
-    }
+    });
 }
 
 /// Shows something newer in the open panel.
@@ -1032,8 +1056,8 @@ pub fn update(state: State) {
             p.focus = None;
             p.flip = None;
         }
-        if state.ask.is_some() != p.state.ask.is_some() {
-            (p.hover, p.pressed, p.focus) = (None, None, None);
+        if state.list.as_ref().map(|l| &l.which) != p.state.list.as_ref().map(|l| &l.which) {
+            (p.hover, p.pressed, p.focus, p.list_scroll) = (None, None, None, 0);
         }
         if let (View::Assistant(new), old) = (&state.view, &p.state.view) {
             let same = matches!(old, View::Assistant(old) if old.lines == new.lines && old.doing == new.doing);
@@ -1136,20 +1160,6 @@ pub fn hide() {
     }
 }
 
-/// Where a menu of the button `act` goes: its lower left corner on the screen.
-pub fn below(act: &Act) -> Option<POINT> {
-    PANEL.with(|p| {
-        let p = p.borrow();
-        let p = p.as_ref()?;
-        let r = p.spot(p.find(act)?);
-        let mut pt = POINT { x: r.left, y: r.bottom };
-        unsafe {
-            let _ = ClientToScreen(p.hwnd, &mut pt);
-        }
-        Some(pt)
-    })
-}
-
 /// After a menu of its own: the panel closes if the user went elsewhere meanwhile.
 pub fn after_menu() {
     let h = PANEL.with(|p| p.borrow().as_ref().map(|p| p.hwnd));
@@ -1165,7 +1175,13 @@ pub fn point_at(x: i32) {
 
 /// Test hook: presses the n-th thing that can be pressed.
 pub fn press(n: usize) {
-    let act = PANEL.with(|p| p.borrow().as_ref().and_then(|p| p.plan.els.iter().filter_map(|e| e.act.clone()).nth(n)));
+    let act = with(|p| {
+        let lists = p.lists();
+        let (act, r) = p.plan.els.iter().filter(|e| lists == (e.zone == Zone::Over)).filter_map(|e| Some((e.act.clone()?, p.spot(e)))).nth(n)?;
+        p.click_at(r);
+        Some(act)
+    })
+    .flatten();
     if let Some(a) = act {
         push(Cmd::Panel(a));
     }
@@ -1212,23 +1228,22 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     }
                     return false;
                 }
-                if let Some(a @ Act::Slide { device, .. }) = p.pressed.clone().as_ref() {
-                    if p.tapped.is_some_and(|from| (x - from).abs() <= (5.0 * p.s) as i32) {
+                if let (Some(Act::Slide { device, .. }), Some(grip)) = (p.pressed.clone(), p.grip) {
+                    if p.tapped && (x - grip.from.0).abs().max((y - grip.from.1).abs()) <= (5.0 * p.s) as i32 {
                         return false;
                     }
-                    p.tapped = None;
-                    p.held = match p.grip {
-                        Some((from, level)) => p.find(a).and_then(|e| Some((e.r.right - e.r.left, e.low()?))).map(|(w, low)| (level + (x - from) as f32 / w as f32 * 100.0).clamp(low, 100.0)),
-                        None => p.level_at(a, x, y),
-                    };
+                    p.tapped = false;
+                    p.held = Some(grip.level(x, y));
                     slide = p.held.map(|level| Act::Slide { device: device.clone(), level: level.round() as u8, done: false });
                     return true;
                 }
                 let h = p.hit(x, y).and_then(|e| e.act.clone());
-                let on_graph = p.plan.over == 0 && p.plan.els.iter().any(|e| matches!(e.draw, Draw::Graph { .. }) && inside(&p.spot(e), x, y));
+                let on_graph = !p.lists() && p.plan.els.iter().any(|e| matches!(e.draw, Draw::Graph { .. }) && inside(&p.spot(e), x, y));
                 let over = on_graph.then_some(x);
-                let changed = h != p.hover || over != p.over;
-                (p.hover, p.over) = (h, over);
+                let (dy, in_body) = (p.plan.head - p.scroll, y >= p.plan.head && y < p.h - p.plan.foot);
+                let tip = p.plan.tips.iter().position(|t| in_body && inside(&t.0, x, y - dy));
+                let changed = h != p.hover || over != p.over || tip != p.tip;
+                (p.hover, p.over, p.tip) = (h, over, tip);
                 changed
             });
             if let Some((x, y)) = go {
@@ -1245,27 +1260,28 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             LRESULT(0)
         }
         0x02A3 /* WM_MOUSELEAVE */ => {
-            with(|p| (p.hover, p.over) = (None, None));
+            with(|p| (p.hover, p.over, p.tip) = (None, None, None));
             again();
             LRESULT(0)
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             let act = with(|p| {
                 p.focus = None;
+                if p.lists() && !inside(&p.plan.fly, x, y) {
+                    return Some(Act::NotNow);
+                }
                 p.pressed = p.hit(x, y).and_then(|e| e.act.clone());
-                if p.pressed.is_none() && p.plan.over == 0 {
+                if p.pressed.is_none() && !p.lists() {
                     // the free space of the popup is its handle
                     let (mut pt, mut r) = (POINT::default(), RECT::default());
                     let _ = GetCursorPos(&mut pt);
                     let _ = GetWindowRect(hwnd, &mut r);
                     p.moving = Some((pt, (r.left, r.top), false));
                 }
-                let pressed = p.pressed.clone();
-                let Some(a @ Act::Slide { device, .. }) = &pressed else { return None };
-                let across = p.find(a).is_some_and(|e| matches!(e.draw, Draw::Level { across: true, .. }));
-                p.grip = p.standing().get(device).filter(|_| across).map(|level| (x, *level));
-                (p.tapped, p.held) = (across.then_some(x), if across { None } else { p.level_at(a, x, y) });
-                p.held.map(|level| Act::Slide { device: device.clone(), level: level.round() as u8, done: false })
+                let Some(Act::Slide { device, .. }) = p.pressed.clone() else { return None };
+                (p.grip, p.tapped) = p.hit(x, y).map_or((None, false), |e| (p.grip(e, x, y), matches!(e.draw, Draw::Level { .. })));
+                p.held = p.grip.filter(|_| !p.tapped).map(|g| g.level(x, y));
+                p.held.map(|level| Act::Slide { device, level: level.round() as u8, done: false })
             });
             SetCapture(hwnd);
             if let Some(Some(a)) = act {
@@ -1290,16 +1306,25 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 let was = p.standing();
                 let held = p.held.take();
                 match p.pressed.take()? {
-                Act::Slide { device, .. } if p.tapped.take().is_some() => Some(Act::Open { device }),
-                Act::Slide { device, .. } => {
-                    // (from where it was let go to the step that is nearest)
-                    if moves() && p.glide(was) {
-                        unsafe { SetTimer(p.hwnd, FLIP_TIMER, 12, None) };
+                    // (a click on the tile the slider is on)
+                    Act::Slide { .. } if std::mem::take(&mut p.tapped) => {
+                        let (act, r) = p.at(x, y).find(|e| !matches!(e.act, Some(Act::Slide { .. }))).map(|e| (e.act.clone(), p.spot(e)))?;
+                        p.click_at(r);
+                        act
                     }
-                    held.map(|level| Act::Slide { device, level: level.round() as u8, done: true })
-                }
-                // (what the button does now: a report may have come since it was pressed)
-                a => p.hit(x, y).and_then(|e| e.act.clone()).filter(|b| same(&a, b)),
+                    Act::Slide { device, .. } => {
+                        // (from where it was let go to the step that is nearest)
+                        if moves() && p.glide(was) {
+                            unsafe { SetTimer(p.hwnd, FLIP_TIMER, 12, None) };
+                        }
+                        held.map(|level| Act::Slide { device, level: level.round() as u8, done: true })
+                    }
+                    // (what the button does now: a report may have come since it was pressed)
+                    a => {
+                        let (act, r) = p.hit(x, y).map(|e| (e.act.clone(), p.spot(e)))?;
+                        p.click_at(r);
+                        act.filter(|b| same(&a, b))
+                    }
                 }
             });
             let _ = ReleaseCapture();
@@ -1317,10 +1342,19 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         // everything a device can do, from any tile
         WM_RBUTTONUP => {
             let act = with(|p| match &p.state.view {
-                View::Grid { tiles, .. } if p.pressed.is_none() && p.plan.over == 0 && y >= p.plan.head && y < p.h - p.plan.foot => {
+                _ if p.lists() => Some(Act::NotNow),
+                View::Grid { tiles, .. } if p.pressed.is_none() && y >= p.plan.head && y < p.h - p.plan.foot => {
                     let i = p.plan.els.iter().find(|e| e.tile.is_some() && inside(&p.spot(e), x, y))?.tile?;
-                    let t = tiles.get(i).filter(|t| t.device.is_some())?;
-                    Some(Act::Open { device: t.id.clone() })
+                    let t = tiles.get(i)?;
+                    // (on a card: what the mouse is on)
+                    let on = p.at(x, y).find_map(|e| match &e.act {
+                        Some(Act::Slide { device, .. }) if t.card.is_some() => Some(device.clone()),
+                        Some(Act::List(List::Device(id))) if t.card.is_some() => Some(id.clone()),
+                        _ => None,
+                    });
+                    let id = on.or(t.device.is_some().then(|| t.id.clone()))?;
+                    p.click_at(RECT { left: x, top: y, right: x, bottom: y });
+                    Some(Act::List(List::Device(id)))
                 }
                 _ => None,
             });
@@ -1332,7 +1366,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_CAPTURECHANGED => {
             with(|p| {
                 (p.pressed, p.moving) = (None, None);
-                (p.tapped, p.held) = (None, None);
+                (p.tapped, p.held) = (false, None);
             });
             again();
             LRESULT(0)
@@ -1340,7 +1374,12 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_MOUSEWHEEL => {
             let delta = (wp.0 >> 16 & 0xffff) as i16 as i32;
             let act = with(|p| {
-                if p.pressed.is_some() || p.moving.is_some() || p.plan.over > 0 {
+                if p.pressed.is_some() || p.moving.is_some() {
+                    return None;
+                }
+                if p.lists() {
+                    let most = p.plan.over.1 - (p.plan.fly.bottom - p.plan.fly.top);
+                    p.list_scroll = (p.list_scroll - delta * (60.0 * p.s) as i32 / 120).clamp(0, most);
                     return None;
                 }
                 if let View::Grid { page, pages, .. } = p.state.view {
@@ -1371,7 +1410,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
             let act = with(|p| match wp.0 as u32 {
                 0x1B => Some(match p.state.view {
-                    _ if p.plan.over > 0 => Act::NotNow,
+                    _ if p.lists() => Act::NotNow,
                     View::Page { .. } | View::Room { .. } | View::Assistant(_) => Act::Back,
                     // (one that was put somewhere stays there)
                     _ if p.at.is_some() => return None,
@@ -1390,11 +1429,8 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     None
                 }
                 // (left and down a list, right and up; also for one that stands)
-                key @ (0x25 | 0x27) => match p.focus.as_ref().and_then(|f| p.find(f)).and_then(|e| e.act.clone()) {
-                    Some(Act::Slide { device, level, .. }) => {
-                        let level = if key == 0x25 { level.saturating_sub(5) } else { (level + 5).min(100) };
-                        Some(Act::Slide { device, level, done: true })
-                    }
+                key @ (0x25 | 0x27) => match p.focus.as_ref().and_then(|f| p.find(f)).and_then(|e| p.slider(e)) {
+                    Some(Act::Slide { device, level, .. }) => Some(Act::Nudge { device, level, up: key == 0x27 }),
                     _ => p.beside(key == 0x27),
                 },
                 0x21 | 0x22 if !matches!(p.state.view, View::Grid { .. }) => {
@@ -1404,11 +1440,11 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 }
                 0x21 | 0x22 => p.beside(wp.0 == 0x22),
                 0x0D if p.focus.is_none() && matches!(p.state.view, View::Assistant(_) | View::Grid { .. }) => p.typed.then(|| Act::Ask(String::new())),
-                0x0D | 0x20 => p.focus.as_ref().and_then(|f| p.find(f)).and_then(|e| match (&e.act, &e.draw) {
-                    (Some(Act::Slide { device, .. }), Draw::Level { across: true, .. }) => Some(Act::Open { device: device.clone() }),
-                    (Some(Act::Slide { .. }), _) => None,
-                    (a, _) => a.clone(),
-                }),
+                0x0D | 0x20 => {
+                    let (act, r) = p.focus.as_ref().and_then(|f| p.find(f)).map(|e| (e.act.clone(), p.spot(e)))?;
+                    p.click_at(r);
+                    act.filter(|a| !matches!(a, Act::Slide { .. }))
+                }
                 _ => None,
             });
             again();

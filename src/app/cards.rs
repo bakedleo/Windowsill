@@ -1,5 +1,6 @@
 //! What a room's panel shows for each kind of device.
 
+use crate::app::lists::List;
 use crate::app::look;
 use crate::app::panel::{Act, Draw, Maker};
 use crate::app::pictures::Art;
@@ -8,7 +9,7 @@ use crate::app::theme::Palette;
 use std::sync::Arc;
 use windowsill::core::appearance::{clear, mix};
 use windowsill::core::glyph;
-use windowsill::core::home::{number, reading, short_name, to_level, with_unit, word};
+use windowsill::core::home::{amount, number, reading, short_name, to_level, with_unit, word};
 use windowsill::core::protocol::{Action, Device};
 
 /// The colours of the mock-ups: name, colour, and the colour temperature for lights without colours.
@@ -86,6 +87,29 @@ pub fn swatches(d: &Device) -> Vec<(u32, Action, bool)> {
         .collect()
 }
 
+/// All whites and colors a light can have, and which one it shows.
+pub fn colors(d: &Device) -> [Vec<(u32, Action, bool)>; 2] {
+    const WHITES: [(u32, u32); 4] = [(0xffb454, 2700), (0xffdcae, 3400), (0xfff4e0, 4500), (0xdcebff, 6200)];
+    const COLORS: [u32; 6] = [0xff5a4f, 0xffa02e, 0x4fd16a, 0x2fc4b2, 0x4f8cff, 0xb45cff];
+    let whites = WHITES.iter().filter(|_| d.can_temp).map(|(c, k)| {
+        let k = (*k).clamp(d.min_kelvin.unwrap_or(*k), d.max_kelvin.unwrap_or(*k).max(d.min_kelvin.unwrap_or(*k)));
+        (*c, Action::Kelvin(k), d.kelvin.is_some_and(|now| now.abs_diff(k) < 300))
+    });
+    let shown = d.color.as_deref().and_then(rgb).filter(|_| d.kelvin.is_none());
+    let colors = COLORS.iter().filter(|_| d.can_color).map(|c| (*c, Action::Color(*c), shown.is_some_and(|now| close_color(now, *c))));
+    [whites.collect(), colors.collect()]
+}
+
+/// The color a light has now.
+pub fn color_now(d: &Device) -> u32 {
+    match (d.kelvin, d.color.as_deref().and_then(rgb)) {
+        (None, Some(c)) => c,
+        (Some(k), _) if k > 5500 => 0xdcebff,
+        (Some(k), _) if k > 3800 => 0xfff4e0,
+        _ => 0xffb454,
+    }
+}
+
 /// The switch of a device: on or off. None: it has no switch.
 pub fn switch(d: &Device) -> Option<bool> {
     match d.kind.as_str() {
@@ -124,7 +148,7 @@ pub fn sub(d: &Device) -> String {
         },
         "sensor" => reading(d).unwrap_or_else(|| "Unknown".into()),
         "select" | "input_select" => d.mode.as_ref().map(|m| mode_name(d, m)).unwrap_or_else(|| "Nothing chosen".into()),
-        "number" | "input_number" => d.target.map(|t| with_unit(&number(t), d.unit.as_deref())).unwrap_or_else(|| "Unknown".into()),
+        "number" | "input_number" => d.target.map(|t| amount(d, t)).unwrap_or_else(|| "Unknown".into()),
         _ => {
             let on = match d.on {
                 Some(true) => "On",
@@ -198,25 +222,10 @@ impl Maker {
         self.put(x + 37.0, y, 54.0, 36.0, Draw::Text { text: value.into(), font: f, color: p.text, align: Align::Center }, None);
     }
 
-    /// All modes side by side, or in pairs where that is too narrow. Returns where they end.
-    fn mode_buttons(&mut self, p: &Palette, id: &str, d: &Device, y: f32) -> f32 {
-        let (left, wide) = self.at;
-        let f = font(13.0, 600, self.s);
-        let most = d.modes.iter().map(|m| measure(&m.name, f)).max().unwrap_or(0) as f32 / self.s + 12.0;
-        let width = |n: usize| (wide - 6.0 * (n - 1) as f32) / n as f32;
-        let n = if width(d.modes.len()) >= most { d.modes.len() } else { 2 };
-        for (i, m) in d.modes.iter().enumerate() {
-            let face = if d.mode.as_ref() == Some(&m.id) { Face::Chosen } else { Face::Usual };
-            let (x, y) = (left + (i % n) as f32 * (width(n) + 6.0), y + (i / n) as f32 * 44.0);
-            self.button(p, x, y, width(n), 38.0, &m.name, face, 10.0, Act::Do { device: id.into(), action: Action::Mode(m.id.clone()) });
-        }
-        y + d.modes.len().div_ceil(n) as f32 * 44.0
-    }
-
     /// A button that opens the list of modes.
-    pub(super) fn dropdown(&mut self, p: &Palette, x: f32, y: f32, w: f32, id: &str, label: &str) {
+    fn dropdown(&mut self, p: &Palette, x: f32, y: f32, w: f32, id: &str, label: &str) {
         let look = Draw::Box { color: look::key(p), border: None, radius: 9.0, hot: Some(clear(p.text, 0.2)) };
-        self.put(x, y, w, 34.0, look, Some(Act::Choose { device: id.into() }));
+        self.put(x, y, w, 34.0, look, Some(Act::List(List::Device(id.into()))));
         self.text(x + 12.0, y, w - 40.0, 34.0, label, 13.0, 400, p.text);
         self.icon(x + w - 30.0, y, 24.0, 34.0, "chevron-down", 17.0, p.text_dim);
     }
@@ -338,7 +347,7 @@ impl Maker {
 
         let mut at = y + 48.0;
         if usable {
-            at = self.controls(p, id, d, on, &can, at, false);
+            at = self.controls(p, id, d, on, &can, at);
         }
         let h = if at > y + 48.0 { at - y + 2.0 } else { 52.0 };
         self.els[back].r.bottom = self.px(y + h);
@@ -368,9 +377,9 @@ impl Maker {
         self.icon(24.0, y + 14.0, 24.0, 24.0, device_icon(d), 23.0, color);
     }
 
-    /// The rows under a device's name. `page`: its level and target stand above them already.
+    /// The rows under a device's name.
     #[allow(clippy::too_many_arguments)]
-    pub fn controls(&mut self, p: &Palette, id: &str, d: &Device, on: bool, can: &dyn Fn(&str) -> bool, mut at: f32, page: bool) -> f32 {
+    fn controls(&mut self, p: &Palette, id: &str, d: &Device, on: bool, can: &dyn Fn(&str) -> bool, mut at: f32) -> f32 {
         let (left_edge, wide) = self.at;
         let right_edge = left_edge + wide;
         let (x, all) = (left_edge - 8.0, wide + 8.0);
@@ -399,15 +408,14 @@ impl Maker {
                     at += 34.0;
                 }
             }
-            // (on its page a speed also turns it on)
-            "fan" if on || page => {
+            "fan" if on => {
                 let steps = speeds(d);
                 if can("level") && !steps.is_empty() {
                     let level = d.level.unwrap_or(0);
                     let buttons = steps.into_iter().map(|(label, l)| (label, Action::Level(l), chosen(on && l.abs_diff(level) <= 1))).collect();
                     self.row(p, at, id, buttons);
                     at += 40.0;
-                } else if can("level") && !page {
+                } else if can("level") {
                     let level = d.level.unwrap_or(0);
                     self.slider(p, x, at - 2.0, all, id, level, 0, Some(format!("{level}%")));
                     at += 30.0;
@@ -417,14 +425,12 @@ impl Maker {
                 }
             }
             "climate" => {
-                if page && (2..=6).contains(&d.modes.len()) {
-                    at = self.mode_buttons(p, id, d, at + 6.0) + 4.0;
-                } else if d.modes.len() > 1 {
+                if d.modes.len() > 1 {
                     at = choice(self, at, "Mode");
                 }
             }
             "humidifier" if on => {
-                if let Some(t) = d.target.filter(|_| !page) {
+                if let Some(t) = d.target {
                     self.text(left_edge, at, 100.0, 36.0, "Humidity", 13.0, 400, p.text);
                     self.stepper(p, right_edge - 128.0, at, id, &with_unit(&number(t), Some("%")), true);
                     at += 42.0;
@@ -480,7 +486,7 @@ impl Maker {
                     self.row(p, at, id, buttons);
                     at += 38.0;
                 }
-                if let Some(level) = d.level.filter(|_| can("level") && !page) {
+                if let Some(level) = d.level.filter(|_| can("level")) {
                     self.slider(p, x, at, all, id, level, 0, Some(format!("{level}%")));
                     at += 30.0;
                 }
@@ -507,7 +513,7 @@ impl Maker {
                 }
             }
             "select" | "input_select" if !d.modes.is_empty() => at = choice(self, at, ""),
-            "number" | "input_number" if by_slider(d) && !page => {
+            "number" | "input_number" if by_slider(d) => {
                 self.slider(p, x, at - 2.0, all + 8.0, id, to_level(d).unwrap_or(0), 0, None);
                 at += 30.0;
             }

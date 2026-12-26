@@ -1,12 +1,12 @@
 import { Button, CheckBox, LineEdit, Switch, ScrollView, Palette } from "std-widgets.slint";
 import { Pick } from "pick.slint";
 import { Look, Icon, Hint, PageTitle, SectionTitle, ShortcutBox } from "look.slint";
-import { PopupPage, DesignRow, DesignTile, IconTile } from "popup.slint";
+import { PopupPage, DesignRow, DesignTile, IconTile, PartRow } from "popup.slint";
 import { StepRow } from "button.slint";
 import { Slide, PictureLevels } from "slide.slint";
 import { AutoPage, AutoRow, AutoPart, AutoField, AutoGroup, AutoKind } from "auto.slint";
 export { PictureLevels, AutoRow, AutoPart, AutoField, AutoGroup, AutoKind }
-export { Look, DesignRow, DesignTile, IconTile, StepRow }
+export { Look, DesignRow, DesignTile, IconTile, PartRow, StepRow }
 
 // a room, or a device whose changes can be reported
 export struct WatchRow { header: bool, id: string, name: string, kind: string, icon: image, choices: [string], index: int }
@@ -282,6 +282,18 @@ export component SettingsWindow inherits Window {
     in property <string> d-risk;
     in property <bool> d-asks;
     callback d-set-asks(bool);
+    in property <bool> d-has-name;
+    in property <bool> d-named;
+    in property <bool> d-has-icon;
+    in property <bool> d-show-name;
+    in property <bool> d-show-icon;
+    in property <bool> d-is-card;
+    in property <[string]> d-monitors;
+    in property <int> d-monitor;
+    in property <int> d-way;
+    in property <[PartRow]> d-parts;
+    callback d-option(string, int);
+    callback d-room-page(string);
     in-out property <bool> d-picking;
     in-out property <string> d-icon-filter;
     in property <[IconTile]> d-found;
@@ -689,6 +701,18 @@ export component SettingsWindow inherits Window {
                 risk: root.d-risk;
                 asks: root.d-asks;
                 set-asks(a) => { root.d-set-asks(a); }
+                has-name: root.d-has-name;
+                named: root.d-named;
+                has-icon: root.d-has-icon;
+                show-name: root.d-show-name;
+                show-icon: root.d-show-icon;
+                is-card: root.d-is-card;
+                monitors: root.d-monitors;
+                monitor: root.d-monitor;
+                way: root.d-way;
+                parts: root.d-parts;
+                option(a, b) => { root.d-option(a, b); }
+                room-page(a) => { root.d-room-page(a); }
                 picking <=> root.d-picking;
                 icon-filter <=> root.d-icon-filter;
                 found: root.d-found;

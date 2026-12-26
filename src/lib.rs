@@ -6,6 +6,7 @@ pub mod core {
     pub mod auto;
     pub mod button;
     pub mod camwin;
+    pub mod card;
     pub mod chat;
     pub mod demo;
     pub mod film;

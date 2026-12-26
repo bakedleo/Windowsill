@@ -89,10 +89,6 @@ impl Art {
         self.now.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.lock().whole.is_none()
-    }
-
     /// How large it was shown last.
     pub fn wanted(&self) -> (u32, u32) {
         self.lock().ready.iter().map(|r| (r.0 .0, r.0 .1)).reduce(|a, b| (a.0.max(b.0), a.1.max(b.1))).unwrap_or((640, 360))

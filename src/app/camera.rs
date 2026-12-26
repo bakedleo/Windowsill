@@ -131,11 +131,6 @@ fn is_camera(d: &Device) -> bool {
 }
 
 impl App {
-    /// The camera whose page is open.
-    fn page_camera(&self) -> Option<String> {
-        self.page_device().filter(|id| panel::is_open() && self.home.device(id).is_some_and(|d| is_camera(&d)))
-    }
-
     /// Looks at the cameras that are shown live, and at no other.
     pub(super) fn look_at_cameras(&mut self) {
         let now = sys::mono_ms();
@@ -145,7 +140,7 @@ impl App {
         let mut want: Vec<String> = vec![];
         if self.is_online() && !self.locked() {
             let door = notes::has(DOOR).then(|| self.settings.door.camera.clone());
-            for id in door.into_iter().chain(self.cameras.open.iter().rev().cloned()).chain(self.page_camera()) {
+            for id in door.into_iter().chain(self.cameras.open.iter().rev().cloned()) {
                 if !want.contains(&id) && self.home.device(&id).is_some_and(|d| is_camera(&d) && d.available) {
                     want.push(id);
                 }
@@ -247,9 +242,6 @@ impl App {
         if !std::mem::replace(&mut w.live, true) | (std::mem::replace(&mut w.shape, new) != new) {
             return self.refresh();
         }
-        if self.page_camera().is_some_and(|id| self.cameras.watches.iter().any(|w| w.id == id && w.art == art)) {
-            panel::again();
-        }
         notes::again(&art);
     }
 
@@ -295,10 +287,6 @@ impl App {
         }
         let now = sys::mono_ms();
         for id in self.still_cameras() {
-            // (it is live already)
-            if self.page_camera().as_ref() == Some(&id) && self.cameras.watches.iter().any(|w| w.id == id && w.live) {
-                continue;
-            }
             let still = self.cameras.stills.entry(id.clone()).or_default();
             if now >= still.next {
                 still.next = now + LATE_MS;
@@ -319,14 +307,9 @@ impl App {
     /// What there is of the cameras on the screen, and how old it is.
     pub(super) fn camera_views(&self) -> Vec<(String, Arc<Art>, String)> {
         let now = sys::mono_ms();
-        let page = self.page_camera();
         let view = |id: String| {
-            let w = self.cameras.watches.iter().find(|w| w.id == id && page.as_ref() == Some(&id) && !w.art.is_empty());
-            let (art, age) = match w {
-                Some(w) => (w.art.clone(), if w.live { "Live".to_string() } else { "Not live".into() }),
-                None => self.cameras.stills.get(&id)?.art.as_ref().map(|(a, at)| (a.clone(), ago(now.saturating_sub(*at))))?,
-            };
-            Some((id, art, age))
+            let (art, at) = self.cameras.stills.get(&id)?.art.clone()?;
+            Some((id, art, ago(now.saturating_sub(at))))
         };
         self.still_cameras().into_iter().filter_map(view).collect()
     }

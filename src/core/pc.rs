@@ -2,6 +2,7 @@
 //! lets it (Settings > This PC). The program in front and what plays are told only once that is turned on.
 //! Never told, whatever the settings: window titles, and whether microphone or camera are in use.
 
+use crate::core::card::ALL;
 use crate::core::picture::{matching, named, names, Levels, Preset, Way, GAMMA, STANDARD};
 use crate::core::protocol::{Action, Device, Mode};
 use serde::{Deserialize, Serialize};
@@ -153,6 +154,14 @@ pub struct Screen {
 }
 
 impl Screen {
+    pub fn levels(&self, way: Way) -> Option<Levels> {
+        if way == Way::Nvidia {
+            self.nvidia
+        } else {
+            self.windows
+        }
+    }
+
     /// The preset that is set now.
     pub fn preset(&self, all: &[Preset], way: Way) -> Option<String> {
         let (now, chosen) = match way {
@@ -368,6 +377,12 @@ const OWN: [&str; 14] = [
 const LEVELS: [(&str, &str, &str); 4] =
     [("brightness", "Brightness", "brightness-6"), ("contrast", "Contrast", "contrast-circle"), ("gamma", "Gamma", "gamma"), ("vibrance", "Vibrance", "palette")];
 
+/// Where a number of the picture usually is.
+pub fn usual(id: &str) -> Option<f64> {
+    let (_, what, _) = of_monitor(id)?;
+    LEVELS.iter().any(|l| l.0 == what).then_some(if what == "gamma" { 1.0 } else { 50.0 })
+}
+
 pub fn is_own(device: &str) -> bool {
     device.starts_with("pc:")
 }
@@ -405,7 +420,9 @@ pub fn own_device(id: &str, facts: Option<&Facts>) -> Option<Device> {
     if let Some((way, what, screen)) = of_monitor(id) {
         // (not looked up yet: it is only away for a moment)
         let Some(f) = facts else { return Some(Device { kind: "pc".into(), ..Default::default() }) };
-        return picture_device(f, f.screens.iter().find(|s| s.id == screen)?, way, what);
+        // (all of them: as the first that can be set)
+        let of = |s: &&Screen| if screen == ALL { way.is_none_or(|w| s.levels(w).is_some()) } else { s.id == screen };
+        return picture_device(f, f.screens.iter().find(of)?, way, what);
     }
     let base = |kind: &str, name: &str, icon: &str| Device { kind: kind.into(), name: name.into(), icon: Some(icon.into()), available: true, ..Default::default() };
     let button = |name: &str, icon: &str| base("button", name, icon);
@@ -449,7 +466,7 @@ pub fn own_device(id: &str, facts: Option<&Facts>) -> Option<Device> {
                 ..base("media_player", "Media", "music")
             }
         }
-        "pc:monitors" => button("Monitors Off", "monitor-off"),
+        "pc:monitors" => button("Screens Off", "monitor-off"),
         "pc:lock" => button("Lock", "monitor-lock"),
         "pc:sleep" => power("Sleep", "power-sleep", "sleep"),
         "pc:hibernate" => power("Hibernate", "snowflake", "hibernating"),
@@ -469,7 +486,7 @@ fn picture_device(f: &Facts, s: &Screen, way: Option<Way>, what: &str) -> Option
     let Some(way) = way else {
         return (what == "normal").then(|| base("button", "Reset Picture", "restore"));
     };
-    let now = if way == Way::Nvidia { s.nvidia } else { s.windows }?;
+    let now = s.levels(way)?;
     if what == "preset" {
         let modes: Vec<Mode> = ids(&f.presets, way).map(|(id, name)| Mode { id: id.to_string(), name: name.to_string() }).collect();
         let mode = s.preset(&f.presets, way).and_then(|n| modes.iter().find(|m| m.name == n)).map(|m| m.id.clone());
@@ -503,7 +520,7 @@ pub enum Own {
 
 pub fn own_action(id: &str, action: &Action, facts: Option<&Facts>) -> Option<Own> {
     if let Some((way, what, screen)) = of_monitor(id) {
-        let screen = Some(screen.to_string());
+        let screen = (screen != ALL).then(|| screen.to_string());
         return Some(Own::Wish(match (way, what, action) {
             (None, "normal", Action::Press("run")) => Wish::PictureNormal(screen, None),
             (Some(way), "preset", Action::Mode(m)) => {
@@ -568,14 +585,14 @@ impl Facts {
                     m.playing = !m.playing;
                 }
             }
-            Own::Wish(Wish::Picture(Some(id), way, data)) => {
-                if let Some(s) = self.screens.iter_mut().find(|s| s.id == *id) {
+            Own::Wish(Wish::Picture(id, way, data)) => {
+                for s in self.screens.iter_mut().filter(|s| id.as_ref().is_none_or(|id| s.id == *id)) {
                     let l = if *way == Way::Nvidia { &mut s.nvidia } else { &mut s.windows };
                     *l = l.and_then(|l| l.changed(data)).or(*l);
                 }
             }
-            Own::Wish(Wish::Preset(Some(id), way, name, Some(levels))) => {
-                if let Some(s) = self.screens.iter_mut().find(|s| s.id == *id) {
+            Own::Wish(Wish::Preset(id, way, name, Some(levels))) => {
+                for s in self.screens.iter_mut().filter(|s| id.as_ref().is_none_or(|id| s.id == *id) && s.levels(*way).is_some()) {
                     let nvidia = *way == Way::Nvidia;
                     *(if nvidia { &mut s.nvidia } else { &mut s.windows }) = Some(*levels);
                     s.chosen[!nvidia as usize] = Some(name.clone());
@@ -657,7 +674,14 @@ impl Shared {
             ("volume", PcAction::Muted(true)),
         ];
         let mut can: Vec<&str> = can.into_iter().filter(|(_, a)| self.allows(*a)).map(|(n, _)| n).collect();
-        let more = [("sound", self.do_sound), ("media", self.do_media), ("picture", self.do_picture), ("show_camera", self.do_camera), ("cancel", self.counts_down()), ("wake", self.wake)];
+        let more = [
+            ("sound", self.do_sound),
+            ("media", self.do_media),
+            ("picture", self.do_picture),
+            ("show_camera", self.do_camera),
+            ("cancel", self.counts_down()),
+            ("wake", self.wake),
+        ];
         can.extend(more.iter().filter(|m| m.1).map(|m| m.0));
         if self.notify && self.speak {
             can.push("speak");
@@ -690,7 +714,14 @@ mod tests {
         let screen = |id: &str, nvidia| Screen { id: id.into(), name: id.to_uppercase(), nvidia, windows: Some(Levels::default()), ..Default::default() };
         let sound = Sound { outputs: vec!["Speakers".into(), "Headset".into()], output: Some("Speakers".into()), ..Default::default() };
         let presets = vec![Preset { id: 7, name: "Dark Game".into(), way: Way::Nvidia, levels: Levels { gamma: 1.3, ..Default::default() } }];
-        let mut f = Facts { volume: Some(40), muted: Some(false), screens: vec![screen("a:1", Some(Levels::default())), screen("b", None)], sound: Some(sound), presets, ..Default::default() };
+        let mut f = Facts {
+            volume: Some(40),
+            muted: Some(false),
+            screens: vec![screen("a:1", Some(Levels::default())), screen("b", None)],
+            sound: Some(sound),
+            presets,
+            ..Default::default()
+        };
         let all = own_devices(Some(&f));
         assert_eq!(all.iter().map(|g| (g.0.as_str(), g.1.len())).collect::<Vec<_>>(), [("This PC", 14), ("A:1", 10), ("B", 5)]);
         for (id, d) in all.iter().flat_map(|g| &g.1) {
@@ -768,7 +799,10 @@ mod tests {
         let f = Facts { program: Some("Game".into()), media: Some(media), screens, ..Default::default() };
         let quiet = told(&Shared::default(), &f);
         assert!(!quiet.to_string().contains("Game") && !quiet.to_string().contains("Song"));
-        assert_eq!(quiet["facts"]["screens"][0], json!({"id": "a", "name": "Left", "nvidia": null, "followed": false, "windows": {"brightness": 50, "contrast": 50, "gamma": 1.0, "vibrance": 50}, "presets": {"nvidia": null, "windows": "Standard"}}));
+        assert_eq!(
+            quiet["facts"]["screens"][0],
+            json!({"id": "a", "name": "Left", "nvidia": null, "followed": false, "windows": {"brightness": 50, "contrast": 50, "gamma": 1.0, "vibrance": 50}, "presets": {"nvidia": null, "windows": "Standard"}})
+        );
         assert_eq!(quiet["facts"]["presets"], json!({"nvidia": ["Standard"], "windows": ["Standard"]}));
         let open = told(&Shared { see_program: true, see_media: true, ..Default::default() }, &f);
         assert_eq!((&open["facts"]["program"], &open["facts"]["media"]["title"]), (&json!("Game"), &json!("Song")));

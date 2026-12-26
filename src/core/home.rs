@@ -28,6 +28,8 @@ fn sort(a: &Action) -> u8 {
         Action::Target(_) => 5,
         Action::Mute(_) => 6,
         Action::Group(..) => 8,
+        Action::Fan(_) => 9,
+        Action::Preset(_) => 10,
         Action::Press(_) => 7,
     }
 }
@@ -65,6 +67,8 @@ pub(crate) fn apply(a: &Action, d: &mut Device) {
             }
             d.mode = Some(m.clone());
         }
+        Action::Fan(m) => d.fan = Some(m.clone()),
+        Action::Preset(m) => d.preset = Some(m.clone()),
         Action::Target(t) => d.target = Some(*t),
         Action::Mute(on) => d.muted = Some(*on),
         Action::Group(with, on) => {
@@ -98,6 +102,8 @@ fn met(a: &Action, d: &Device) -> bool {
         Action::Kelvin(k) => d.kelvin.is_some_and(|now| now.abs_diff(*k) <= 60),
         Action::Level(p) => d.level.is_some_and(|l| l.abs_diff(*p) <= 1),
         Action::Mode(m) => d.mode.as_ref() == Some(m),
+        Action::Fan(m) => d.fan.as_ref() == Some(m),
+        Action::Preset(m) => d.preset.as_ref() == Some(m),
         Action::Target(t) => near(d.target, *t),
         Action::Mute(on) => d.muted == Some(*on),
         Action::Group(with, on) => d.group.contains(with) == *on,
@@ -254,16 +260,6 @@ pub fn song_at(d: &Device, now: u64) -> Option<(u32, u32)> {
     Some(((at as f64 + since).min(length as f64) as u32, length))
 }
 
-/// 3:07, or 1:02:09.
-pub fn clock(seconds: u32) -> String {
-    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    }
-}
-
 /// The volumes of a group when its common one goes from what it was to `to`: all by the same amount.
 pub fn group_volumes(start: &[(String, u8)], to: u8) -> Vec<(String, u8)> {
     let by = to as i32 - middle(start) as i32;
@@ -290,6 +286,13 @@ pub fn with_unit(value: &str, unit: Option<&str>) -> String {
 pub fn number(v: f64) -> String {
     let text = format!("{v:.2}");
     text.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// What something is set to: a gamma of 1.00, 70°.
+pub fn amount(d: &Device, v: f64) -> String {
+    let unit = if d.kind == "humidifier" { Some("%") } else { d.unit.as_deref() };
+    let fine = d.step.is_some_and(|s| s < 0.1) && unit.is_none();
+    with_unit(&if fine { format!("{v:.2}") } else { number(v) }, unit)
 }
 
 /// What a sensor shows.
@@ -343,6 +346,12 @@ pub fn at_step(level: u8, steps: Option<u32>) -> u8 {
     }
 }
 
+/// The next level up or down: the next speed of a fan with a few.
+pub fn nudged(level: u8, steps: Option<u32>, up: bool) -> u8 {
+    let far = steps.filter(|n| *n > 0).map_or(5, |n| (100 / n).clamp(5, 100) as u8);
+    at_step(if up { (level + far).min(100) } else { level.saturating_sub(far) }, steps)
+}
+
 pub fn from_level(d: &Device, level: u8) -> Option<f64> {
     let (min, max, step) = (d.min?, d.max?, step_of(d));
     let v = min + (max - min) * level.min(100) as f64 / 100.0;
@@ -389,6 +398,9 @@ mod tests {
         let three = [0, 16, 17, 40, 50, 83, 84, 100].map(|l| at_step(l, Some(3)));
         assert_eq!(three, [0, 0, 33, 33, 66, 66, 100, 100]);
         assert_eq!((at_step(41, None), at_step(41, Some(100))), (41, 41));
+        assert_eq!([0, 33, 66, 100].map(|l| nudged(l, Some(3), true)), [33, 66, 100, 100]);
+        assert_eq!([0, 33, 66, 100].map(|l| nudged(l, Some(3), false)), [0, 0, 33, 66]);
+        assert_eq!((nudged(98, None, true), nudged(41, None, false)), (100, 36));
     }
 
     #[test]

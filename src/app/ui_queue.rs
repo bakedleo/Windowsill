@@ -17,11 +17,6 @@ pub enum Cmd {
     TrayClick,
     /// The app has started.
     Connect,
-    /// Chosen in the list of a device's modes.
-    Mode {
-        device: String,
-        mode: String,
-    },
     MenuClosed,
     /// A keyboard shortcut (its number).
     Shortcut(u32),
