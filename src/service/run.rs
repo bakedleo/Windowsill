@@ -84,7 +84,7 @@ impl Service {
     fn connect(&mut self) {
         self.run += 1;
         self.connected = false;
-        self.state = if self.config.is_some() { "Connecting" } else { "Waiting for Windowsill to be connected to Home Assistant" }.into();
+        self.state = if self.config.is_some() { service::CONNECTING } else { "Waiting for Windowsill to be connected to Home Assistant" }.into();
         self.link = self.config.clone().map(|c| net::open(self.run, c, self.tell.clone()));
     }
 

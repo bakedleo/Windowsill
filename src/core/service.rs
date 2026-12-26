@@ -21,6 +21,8 @@ pub const PIPE: &str = r"\\.\pipe\WindowsillService";
 pub const ENTRY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\WindowsillService";
 /// What may be done through its pipe: read and write, but not make another pipe of that name.
 pub const PIPE_RIGHTS: u32 = 0x12019b;
+/// What it says of itself until it is connected.
+pub const CONNECTING: &str = "Connecting";
 /// No message is longer.
 pub const LONGEST: usize = 32 * 1024;
 
