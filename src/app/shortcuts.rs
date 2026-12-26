@@ -131,20 +131,23 @@ unsafe fn point_at(lnk: &Path, exe: &Path, ico: &Path, ours: &Path) -> windows::
     Ok(true)
 }
 
-/// An update brings the uninstaller along as `uninstaller.bin`: puts it in place of the one the
-/// installer left, which the update itself does not touch.
-pub fn update_uninstaller() {
+/// An update brings `uninstaller.bin` along, a setup program that copies nothing (installer/windowsill.iss). Run over
+/// the installed copy, it teaches the uninstaller what this version has to remove. Takes a few seconds.
+pub fn update_uninstaller(icon: &'static IconStyle) {
     let new = sys::exe_dir().join("uninstaller.bin");
-    if !new.exists() || !sys::is_installed_copy() {
+    if !new.exists() || !sys::is_installed_copy() || sys::installed_uninstaller().is_none_or(|p| p.parent() != new.parent()) {
         return;
     }
-    let Some(old) = sys::installed_uninstaller().filter(|p| p.parent() == new.parent() && p.exists()) else { return };
-    // a rename replaces the old file in one step; when that fails, the next start tries again
-    match std::fs::rename(&new, &old) {
-        Ok(()) => {
-            refresh(&old);
-            log::info!("uninstaller updated");
+    let dir = format!("/DIR={}", sys::exe_dir().display());
+    let ran = std::process::Command::new(&new).args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", &dir]).status();
+    match ran {
+        Ok(s) if s.success() => {
+            let gone = std::fs::remove_file(&new);
+            log::info!("uninstaller updated: {gone:?}");
+            // (it has written the installer's entry anew, with the icon of the installer)
+            sync(icon);
         }
-        Err(e) => log::warn!("cannot update the uninstaller: {e}"),
+        // (the next start tries again)
+        other => log::warn!("cannot update the uninstaller: {other:?}"),
     }
 }

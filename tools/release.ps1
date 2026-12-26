@@ -54,15 +54,15 @@ Set-CodeSignature $service
 & (Join-Path $PSScriptRoot "release-key.ps1") -Sign $service -Version $version
 if (-not (Test-Path "$service.minisig")) { throw "signing the service failed" }
 Copy-Item README.md, LICENSE, THIRD-PARTY.md, assets\mdi-license.txt $stage
-# The uninstaller program goes into the zip too, so that an in-app update can replace the installed one
+# What teaches the installed uninstaller about this version goes into the zip too, for in-app updates
 $iscc = Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"
 if (-not (Test-Path $iscc)) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
 $numeric = ($version -split "-")[0]
 $un = Join-Path $dist "uninstaller"
-& $iscc /Qp "/DAppVer=$version" "/DFileVer=$numeric" "/DOutDir=$un" (Join-Path $repo "installer\uninstaller.iss")
+& $iscc /Qp "/DUninstallerOnly" "/DAppVer=$version" "/DFileVer=$numeric" "/DOutDir=$un" (Join-Path $repo "installer\windowsill.iss")
 if ($LASTEXITCODE) { throw "uninstaller build failed" }
-Start-Process (Join-Path $un "uninstaller-build.exe") -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$un\app`"" -Wait
-Copy-Item (Join-Path $un "app\unins000.exe") (Join-Path $stage "uninstaller.bin")
+Set-CodeSignature (Join-Path $un "uninstaller.exe")
+Copy-Item (Join-Path $un "uninstaller.exe") (Join-Path $stage "uninstaller.bin")
 
 $zipName = "windowsill-windows-x64.zip"
 $zip = Join-Path $dist $zipName
