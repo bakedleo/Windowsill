@@ -1,6 +1,6 @@
 [package]
 name = "windowsill"
-version = "0.18.1"
+version = "0.18.2"
 edition = "2021"
 description = "Rooms from Home Assistant in the Windows notification area"
 license = "MIT"
