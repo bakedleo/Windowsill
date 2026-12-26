@@ -13,7 +13,7 @@ use windows::core::HSTRING;
 use windows::Win32::Foundation::{ERROR_PIPE_BUSY, HANDLE};
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Pipes::{GetNamedPipeServerProcessId, WaitNamedPipeW};
-use windowsill::core::service::{explain, Answer, Config, Order, DONE, EXE, LONGEST, PIPE, PIPE_RIGHTS, REFUSED, VERSION};
+use windowsill::core::service::{explain, Answer, Config, Order, CONNECTING, DONE, EXE, LONGEST, PIPE, PIPE_RIGHTS, REFUSED, VERSION};
 
 #[derive(Debug)]
 pub enum Msg {
@@ -140,6 +140,10 @@ impl App {
                         b.told = None;
                     }
                 }
+                // (it is just connecting: look again soon)
+                if matches!(&said, Ok(a) if a.set && !a.connected) {
+                    b.ask_at = b.ask_at.min(sys::mono_ms() + 2_000);
+                }
                 b.answer = Some(said);
             }
             Msg::Turned(on, code) => {
@@ -198,6 +202,7 @@ impl App {
             (_, None) => "On".into(),
             (_, Some(Err(_))) => "On, but it does not answer. Turn it off and on again if that stays".into(),
             (_, Some(Ok(a))) if a.connected => "On, and connected to Home Assistant. It takes over whenever Windowsill is not running".into(),
+            (_, Some(Ok(a))) if a.state == CONNECTING => "On, and connecting to Home Assistant".into(),
             (_, Some(Ok(a))) => format!("On, but not connected. {}", a.state),
         };
         w.set_service_on(b.installed.is_some());

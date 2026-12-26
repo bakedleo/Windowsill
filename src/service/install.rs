@@ -169,21 +169,31 @@ unsafe fn open(rights: u32) -> windows::core::Result<Sc> {
     Ok(Sc(OpenServiceW(all.0, &HSTRING::from(NAME), rights)?))
 }
 
-/// Stops it if it is there, and waits until its program has ended.
+/// Stops it if it is there.
 unsafe fn stop() -> Result<()> {
     let s = match open(SERVICE_STOP | SERVICE_QUERY_STATUS) {
         Err(e) if e.code() == ERROR_SERVICE_DOES_NOT_EXIST.to_hresult() => return Ok(()),
         s => s?,
     };
-    let pid = status_of(&s)?.dwProcessId;
-    let process = (pid != 0).then(|| OpenProcess(PROCESS_SYNCHRONIZE, false, pid).ok()).flatten();
     let _ = ControlService(s.0, SERVICE_CONTROL_STOP, &mut SERVICE_STATUS::default());
-    if let Some(p) = process {
-        WaitForSingleObject(p, 15_000);
-        let _ = CloseHandle(p);
+    let until = Instant::now() + Duration::from_secs(15);
+    while status_of(&s)?.dwCurrentState != SERVICE_STOPPED {
+        ensure!(Instant::now() < until, "it does not stop");
+        std::thread::sleep(Duration::from_millis(100));
     }
-    ensure!(status_of(&s)?.dwCurrentState == SERVICE_STOPPED, "it does not stop");
     Ok(())
+}
+
+/// Its program ends a moment after the service has stopped, and its files are in use until then. (Windows does not
+/// let an administrator wait for that program itself.)
+fn once_free(what: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        match what() {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound && Instant::now() < until => std::thread::sleep(Duration::from_millis(100)),
+            r => return r,
+        }
+    }
 }
 
 fn put(exe: &[u8], owner: &str) -> Result<()> {
@@ -194,7 +204,7 @@ fn put(exe: &[u8], owner: &str) -> Result<()> {
     std::fs::create_dir_all(&folder)?;
     let new = folder.join("windowsill-service.new");
     std::fs::write(&new, exe)?;
-    std::fs::rename(&new, &place)?;
+    once_free(|| std::fs::rename(&new, &place))?;
     unsafe {
         let all = Sc(OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE)?);
         let (name, title) = (HSTRING::from(NAME), HSTRING::from(TITLE));
@@ -311,13 +321,13 @@ fn take_away() -> Result<()> {
         let mut buf = [0u16; 260];
         let n = unsafe { GetSystemWindowsDirectoryW(Some(&mut buf)) } as usize;
         let away = PathBuf::from(String::from_utf16_lossy(&buf[..n])).join("Temp").join(format!("windowsill-service-{}.exe", std::process::id()));
-        std::fs::rename(folder.join(EXE), &away)?;
+        once_free(|| std::fs::rename(folder.join(EXE), &away))?;
         unsafe {
             let _ = MoveFileExW(&text(&away), PCWSTR::null(), MOVEFILE_DELAY_UNTIL_REBOOT);
         }
     }
     if folder.exists() {
-        std::fs::remove_dir_all(&folder)?;
+        once_free(|| std::fs::remove_dir_all(&folder))?;
     }
     unsafe { RegDeleteKeyW(HKEY_LOCAL_MACHINE, &HSTRING::from(ENTRY)) }.ok()?;
     Ok(())
