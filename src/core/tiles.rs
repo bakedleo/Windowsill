@@ -400,6 +400,17 @@ pub fn level(d: &Device) -> Option<(u8, u8)> {
     }
 }
 
+/// The pixel that `v` is at when everything is `s` times as large. Many places are exactly between two pixels at a
+/// size like 75%, and would go to either of them with how they were added up: a little before the middle none are.
+pub fn whole(v: f32, s: f32) -> i32 {
+    (v * s + 0.5137).floor() as i32
+}
+
+/// How wide a thin line is, and the gap that shows one: always the same number of whole pixels, at least one.
+pub fn thin(s: f32) -> f32 {
+    s.max(1.0).floor() / s
+}
+
 /// The level `far` from where a slider begins. A click on a fan with a few speeds never turns it off.
 pub fn level_there(far: f32, long: f32, end: f32, low: u8, steps: u32) -> u8 {
     let level = ((far - end) / (long - 2.0 * end).max(1.0) * 100.0).round().clamp(0.0, 100.0) as u8;
@@ -676,5 +687,24 @@ mod tests {
         assert_eq!(grid_step(8, true, &ROWS, 6), 8);
         assert_eq!(grid_step(8, false, &ROWS, 6), 7);
         assert_eq!(grid_step(3, false, &ROWS, 6), 3);
+    }
+
+    #[test]
+    fn thin_lines_are_as_wide_everywhere() {
+        for screen in [1.0, 1.25, 1.5, 1.75, 2.0, 2.5] {
+            for percent in (60..=130).step_by(5) {
+                let s = screen * (percent as f32 / 100.0);
+                let line = s.max(1.0).floor() as i32;
+                // (the places as tiles have them: after other lines, in halves and quarters)
+                for part in [1.0, 0.5, 0.25] {
+                    for lines in 0..4 {
+                        for i in 0..1200 {
+                            let at = 14.0 + i as f32 * part + lines as f32 * super::thin(s);
+                            assert_eq!(super::whole(at + super::thin(s), s) - super::whole(at, s), line, "{at} at {s}");
+                        }
+                    }
+                }
+            }
+        }
     }
 }

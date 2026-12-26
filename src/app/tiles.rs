@@ -276,7 +276,7 @@ pub fn lights(p: &Palette, online: bool, all: &[TileView], top: f32) -> Vec<Ligh
 
 /// The names of the tiles that do not show them, and where they are on the page.
 pub fn tips(all: &[TileView], s: f32) -> Vec<(RECT, String)> {
-    let px = |v: f32| (v * s).round() as i32;
+    let px = |v: f32| tiles::whole(v, s);
     let hidden = all.iter().filter(|t| !t.show_name && t.card.is_none());
     let place = |t: &TileView| {
         let (x, y) = (LEFT + t.at.0 as f32 * (CELL + GAP), TOP + t.at.1 as f32 * (CELL + GAP));

@@ -17,6 +17,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windowsill::core::appearance::{clear, mix};
 use windowsill::core::glyph;
 use windowsill::core::protocol::Action;
+use windowsill::core::tiles;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Zone {
@@ -331,17 +332,11 @@ impl Maker {
         Maker { els: vec![], s, zone, tile: None, at: (60.0, w - 84.0), w, dx: 0.0, dy: 0.0 }
     }
     pub fn px(&self, v: f32) -> i32 {
-        (v * self.s).round() as i32
+        tiles::whole(v, self.s)
     }
     /// How wide a thin line is, and the gap that shows one: whole pixels, never none, at any size of the popup.
     pub fn hair(&self) -> f32 {
-        let line = self.s.max(1.0).floor();
-        // (a little more, so that rounding cannot take it away)
-        if self.s == line {
-            1.0
-        } else {
-            (line + 0.001) / self.s
-        }
+        tiles::thin(self.s)
     }
     pub fn put(&mut self, x: f32, y: f32, w: f32, h: f32, draw: Draw, act: Option<Act>) {
         let r = RECT { left: self.px(x + self.dx), top: self.px(y + self.dy), right: self.px(x + self.dx + w), bottom: self.px(y + self.dy + h) };
@@ -609,7 +604,7 @@ impl Sheet {
             _ => 0.0,
         };
         let (long, far) = if across { (at.right - at.left, x - at.left) } else { (at.bottom - at.top, at.bottom - 1 - y) };
-        Some(windowsill::core::tiles::level_there(far as f32 + 0.5, long as f32, end, low, steps))
+        Some(tiles::level_there(far as f32 + 0.5, long as f32, end, low, steps))
     }
 
     pub fn find(&self, act: &Act) -> Option<&El> {
