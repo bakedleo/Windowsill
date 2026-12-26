@@ -3,7 +3,7 @@
 use crate::core::button::Step;
 use crate::core::chat::News;
 use crate::core::home::apply;
-use crate::core::protocol::{Action, Device, FromHome, Hour, Mode, Room, Weekday};
+use crate::core::protocol::{Action, Device, FromHome, Hour, Mode, Room, Tilt, Weekday};
 use crate::core::settings::{Door, Settings};
 use crate::core::tiles::{first_size, Layout, Page, Size, Tile};
 use crate::core::timers::Told;
@@ -114,6 +114,16 @@ fn house() -> Vec<(&'static str, &'static str, Vec<(&'static str, Device)>)> {
                     },
                 ),
                 ("cover.blinds", Device { state: s("open"), level: Some(100), can: all(&["open", "close", "stop", "level"]), ..d("cover", "Blinds") }),
+                (
+                    "cover.shutter",
+                    Device {
+                        state: s("open"),
+                        level: Some(100),
+                        tilt: Some(Tilt { open: 100, closed: vec![0], now: Some(50), set: true, only: false }),
+                        can: all(&["open", "close", "stop", "level"]),
+                        ..d("cover", "Patio shutter")
+                    },
+                ),
                 ("scene.movie", Device { icon: s("mdi:movie-open"), ..d("scene", "Movie night") }),
             ],
         ),
@@ -131,6 +141,16 @@ fn house() -> Vec<(&'static str, &'static str, Vec<(&'static str, Device)>)> {
             "Bedroom",
             "mdi:bed",
             vec![
+                (
+                    "cover.office_blinds",
+                    Device {
+                        state: s("closed"),
+                        level: Some(0),
+                        tilt: Some(Tilt { open: 50, closed: vec![0, 100], now: Some(0), set: true, only: true }),
+                        can: all(&["open", "close", "stop", "level"]),
+                        ..d("cover", "Office Blinds")
+                    },
+                ),
                 ("light.bedside", Device { icon: s("mdi:lamp"), ..light("Bedside lamp", false, 0) }),
                 ("fan.ceiling", Device { on: Some(true), icon: s("mdi:ceiling-fan"), level: Some(66), steps: Some(3), can: all(&["level"]), ..d("fan", "Ceiling fan") }),
                 ("binary_sensor.window", Device { class: s("window"), state: s("off"), ..d("binary_sensor", "Bedroom window") }),
@@ -226,6 +246,7 @@ fn read(name: &str, data: &Value) -> Option<Action> {
         },
         "turn_off" => Action::Off,
         "set_level" => Action::Level(whole("level")?),
+        "set_tilt" => Action::Tilt(whole("level")?),
         "set_mode" => Action::Mode(data["mode"].as_str()?.into()),
         "set_fan" => Action::Fan(data["mode"].as_str()?.into()),
         "set_preset" => Action::Preset(data["mode"].as_str()?.into()),
@@ -278,6 +299,11 @@ impl Demo {
         }
         let state = |d: &mut Device, to: &str| d.state = s(to);
         match name {
+            "open" | "close" if d.only_tilt().is_some() => {
+                let tilt = d.tilt.clone().unwrap_or_default();
+                let to = if name == "open" { tilt.open } else { tilt.nearest_closed(d.level.unwrap_or(0)) };
+                apply(&Action::Level(to), d);
+            }
             "open" => (state(d, "open"), d.level = d.level.map(|_| 100)).0,
             "close" => (state(d, "closed"), d.level = d.level.map(|_| 0)).0,
             "lock" => state(d, "locked"),
@@ -312,7 +338,7 @@ impl Demo {
                 }
                 apply(&action, d);
                 match (d.kind.as_str(), &action) {
-                    ("cover", Action::Level(l)) => state(d, if *l > 0 { "open" } else { "closed" }),
+                    ("cover", Action::Level(l)) if d.tilt.is_none() => state(d, if *l > 0 { "open" } else { "closed" }),
                     ("light", Action::On) => d.brightness = d.brightness.or(Some(80)),
                     ("fan", Action::On) => d.level = d.level.filter(|l| *l > 0).or(Some(33)),
                     _ => {}
@@ -504,6 +530,13 @@ mod tests {
         let lock = after("lock.front_door", Action::Press("unlock"));
         assert_eq!((word(&lock).as_str(), lock.icon.as_deref()), ("Unlocked", Some("mdi:lock-open-variant")));
         assert_eq!(word(&after("cover.blinds", Action::Level(0))), "Closed");
+        // blinds that only tilt: open in the middle, closed at both ends
+        let mut blinds = |a| Some(after("cover.office_blinds", a)).map(|d| (crate::core::home::cover_word(&d), d.level.unwrap())).unwrap();
+        assert_eq!(blinds(Action::Press("open")), ("Open".into(), 50));
+        assert_eq!(blinds(Action::Level(70)), ("Tilted 70%".into(), 70));
+        assert_eq!(blinds(Action::Press("close")), ("Closed".into(), 100));
+        let shutter = after("cover.shutter", Action::Tilt(20));
+        assert_eq!((word(&shutter).as_str(), shutter.level, shutter.tilt.unwrap().now), ("Open", Some(100), Some(20)));
         assert_eq!(word(&after("climate.thermostat", Action::Mode("cool".into()))), "Idle");
         assert_eq!(word(&after("climate.thermostat", Action::Target(60.0))), "Cooling");
         assert_eq!(after("media_player.speaker", Action::Press("previous")).title.as_deref(), Some(SONGS[2]));

@@ -118,6 +118,7 @@ impl Step {
             "off" => Action::Off,
             "brightness" => Action::Brightness(percent()?.max(1)),
             "level" => Action::Level(percent()?),
+            "tilt" => Action::Tilt(percent()?),
             "target" => Action::Target(self.value?),
             "mute" => Action::Mute(true),
             "unmute" => Action::Mute(false),
@@ -163,7 +164,11 @@ pub fn titled(text: &str) -> String {
 impl Choice {
     /// For a list. (A mode has its name from Home Assistant, and keeps it.)
     pub fn title(&self) -> String {
-        if self.does.starts_with("mode:") { self.label.clone() } else { titled(&self.label) }
+        if self.does.starts_with("mode:") {
+            self.label.clone()
+        } else {
+            titled(&self.label)
+        }
     }
 }
 
@@ -193,10 +198,14 @@ pub fn choices(d: &Device) -> Vec<Choice> {
     if can("level") {
         let label = match kind {
             "fan" => "Set speed",
+            "cover" if d.only_tilt().is_some() => "Set tilt",
             "cover" | "valve" => "Set position",
             _ => "Set volume",
         };
         add("level", label, percent(0.0, 50.0));
+    }
+    if d.tilt.as_ref().is_some_and(|t| t.set && !t.only) {
+        add("tilt", "Set tilt", percent(0.0, 50.0));
     }
     if can("mute") {
         add("mute", "Mute", None);

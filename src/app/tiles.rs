@@ -24,6 +24,10 @@ pub const CELL: f32 = 76.0;
 const ROUND: f32 = 18.0;
 /// Behind the picture of a camera.
 const DARK: u32 = 0x1a2328;
+/// Around what is on a large tile.
+const EDGE: f32 = 12.0;
+/// Between its buttons.
+const SPACE: f32 = 6.0;
 /// Above the first row.
 pub const TOP: f32 = 4.0;
 
@@ -176,7 +180,7 @@ fn brief(d: &Device) -> String {
             cards::speeds(d).into_iter().find(|s| s.1.abs_diff(level) <= 1).map(|s| s.0).unwrap_or_else(|| format!("{level}%"))
         }
         "media_player" => d.title.clone().unwrap_or_else(|| word(d)),
-        "cover" | "valve" if d.state.as_deref() == Some("open") => match d.level {
+        "cover" | "valve" if d.state.as_deref() == Some("open") && d.only_tilt().is_none() => match d.level {
             Some(l) if l < 100 => format!("Open {l}%"),
             _ => word(d),
         },
@@ -395,6 +399,7 @@ impl Maker {
                 let usable = usable && level.is_some();
                 let (level, low) = level.unwrap_or((0, 0));
                 let shown = if usable { level } else { 0 };
+                let middle = tiles::middle(d).filter(|_| usable);
                 let rest = look(p, hue, false, usable);
                 let fill = look(p, hue, true, true).back;
                 self.put(x, y, w, h, plain(&rest), tap);
@@ -403,13 +408,14 @@ impl Maker {
                     y,
                     w,
                     h,
-                    Draw::Level { across: false, level: shown, low, back: rest.back, fill, radius: ROUND },
+                    Draw::Level { across: false, level: shown, low, middle, back: rest.back, fill, radius: ROUND },
                     usable.then(|| Act::Slide { device: id.into(), level, done: true }),
                 );
                 self.marks(d, &rest, (x, y, w, h), false);
                 // what the slider has reached is a deep color
+                let open = middle.is_some_and(|m| shown.abs_diff(m) < 25);
                 let over = |from_bottom: f32| {
-                    if shown as f32 / 100.0 * h > from_bottom {
+                    if if middle.is_some() { open } else { shown as f32 / 100.0 * h > from_bottom } {
                         0xffffff
                     } else if usable {
                         p.text
@@ -459,10 +465,10 @@ impl Maker {
                 self.text(x + 12.0, y + h - 29.0, w - 24.0, 17.0, below, 12.0, 400, 0xe2e6e8);
                 if let Some(a) = tap {
                     let icon = if a == (Act::Do { device: id.into(), action: Action::Press("pause") }) { "pause" } else { "play" };
-                    self.disc(x + w - 52.0, y + 8.0, 44.0, 0xffffff, icon, 26.0, INK, Some(a));
+                    self.disc(x + w - 54.0, y + 10.0, 44.0, 0xffffff, icon, 26.0, INK, Some(a));
                 }
                 if let Some(m) = &more {
-                    self.disc(x + 10.0, y + 12.0, 36.0, 0xffffff, m.0, 21.0, INK, Some(m.2.clone()));
+                    self.disc(x + 10.0, y + 14.0, 36.0, 0xffffff, m.0, 21.0, INK, Some(m.2.clone()));
                 }
             }
             Size::Wide | Size::Row if d.kind == "climate" && usable => {
@@ -493,7 +499,14 @@ impl Maker {
                 self.put(x, y, w, h, plain(&l), tap.clone());
                 if let Some((level, low)) = slider {
                     let fill = look(p, hue, true, true).back;
-                    self.put(x, y, w, h, Draw::Level { across: true, level, low, back: l.back, fill, radius: ROUND }, Some(Act::Slide { device: id.into(), level, done: true }));
+                    self.put(
+                        x,
+                        y,
+                        w,
+                        h,
+                        Draw::Level { across: true, level, low, middle: tiles::middle(d), back: l.back, fill, radius: ROUND },
+                        Some(Act::Slide { device: id.into(), level, done: true }),
+                    );
                     self.marks(d, &l, (x, y, w, h), true);
                 }
                 let words = self.els.len();
@@ -502,13 +515,14 @@ impl Maker {
                 if name.is_none() && state.is_empty() {
                     return self.disc(x + (w - 48.0) / 2.0, y + (h - 48.0) / 2.0, 48.0, on.disc, &icon, 48.0 * ICON, on.icon, None);
                 }
+                let edge = if large { EDGE } else { 10.0 };
                 let mut tx = x + 14.0;
                 if let Some(a) = art.filter(|_| t.show_icon) {
                     self.put(x + 10.0, y + (h - 44.0) / 2.0, 44.0, 44.0, Draw::Picture { art: a, radius: 10.0, shade: false }, None);
                     tx = x + 62.0;
                 } else if t.show_icon {
-                    self.disc(x + 10.0, top, 40.0, on.disc, &icon, 40.0 * ICON, on.icon, None);
-                    tx = x + 58.0;
+                    self.disc(x + edge, top, 40.0, on.disc, &icon, 40.0 * ICON, on.icon, None);
+                    tx = x + edge + 48.0;
                 }
                 let choice = matches!(d.kind.as_str(), "select" | "input_select");
                 let media = d.kind == "media_player";
@@ -520,7 +534,7 @@ impl Maker {
                 } else if let Some(m) = &more {
                     // (what plays is long: there the button is only beside the second line)
                     let (side, by) = if media && !large { (28.0, y + h - 36.0) } else { (32.0, top + 4.0) };
-                    self.more(&on, m, x + w - 8.0 - side, by, side);
+                    self.more(&on, m, x + w - (if large { EDGE } else { 8.0 }) - side, by, side);
                     tw -= if media && !large { 0.0 } else { side + 4.0 };
                 }
                 let area = (tx, top - (CELL - 40.0) / 2.0, tw, CELL);
@@ -552,7 +566,7 @@ impl Maker {
                     self.progress(&l, tx, y + h - 12.0, w - 14.0 - (tx - x), d.level.unwrap_or(0));
                 }
                 if large && usable {
-                    self.large(p, &l, id, d, x, y);
+                    self.large(p, &l, id, d, (x + EDGE, y + 62.0, w - 2.0 * EDGE, h - 62.0 - EDGE));
                 }
             }
         }
@@ -739,33 +753,67 @@ impl Maker {
 
     /// Name and state one above the other. Without a name the state is larger.
     pub fn words(&mut self, (x, y, w, h): (f32, f32, f32, f32), name: Option<&str>, state: &str, (color, dim): (u32, u32)) {
-        let lines = name.map_or(vec![], |n| self.lines(n, 13.0, 600, w));
+        // a name goes on one line if it can, and only a long word makes it smaller than that
+        let fits = |m: &Maker, line: &str, size: f32| measure(line, font(size, 600, m.s)) as f32 / m.s <= w;
+        let (lines, size) = match name {
+            None => (vec![], 13.0),
+            Some(n) => match [13.0, 12.0].into_iter().find(|z| fits(self, n, *z)) {
+                Some(z) => (vec![n.to_string()], z),
+                None => {
+                    let size = [13.0, 12.0, 11.0].into_iter().find(|z| self.lines(n, *z, 600, w).iter().all(|l| fits(self, l, *z))).unwrap_or(12.0);
+                    (self.lines(n, size, 600, w), size)
+                }
+            },
+        };
         if lines.is_empty() {
-            let size = [17.0, 15.0, 13.0].into_iter().find(|z| measure(state, font(*z, 600, self.s)) as f32 / self.s <= w).unwrap_or(12.0);
-            return self.text(x, y + (h - 24.0) / 2.0, w, 24.0, state, size, 600, color);
+            if let Some(size) = [17.0, 15.0, 13.0].into_iter().find(|z| fits(self, state, *z)) {
+                return self.text(x, y + (h - 24.0) / 2.0, w, 24.0, state, size, 600, color);
+            }
+            let lines = self.lines(state, 13.0, 600, w);
+            for (i, line) in lines.iter().enumerate() {
+                self.text(x, y + (h - 17.0 * lines.len() as f32) / 2.0 + 17.0 * i as f32, w, 17.0, line, 13.0, 600, color);
+            }
+            return;
         }
         let mut at = y + (h - 17.0 * (lines.len() + !state.is_empty() as usize) as f32) / 2.0;
         for l in lines.iter() {
-            self.text(x, at, w, 17.0, l, 13.0, 600, color);
+            self.text(x, at, w, 17.0, l, size, 600, color);
             at += 17.0;
         }
         self.text(x, at, w, 17.0, state, 12.0, 400, dim);
     }
 
-    /// The lower half of a large tile: the controls of its kind.
-    #[allow(clippy::too_many_arguments)]
-    fn large(&mut self, p: &Palette, l: &Look, id: &str, d: &Device, x: f32, y: f32) {
-        let w = 2.0 * CELL + GAP;
+    /// Buttons with an icon, as many as there are, side by side over the whole area.
+    fn icon_keys(&mut self, l: &Look, (x, y, w, h): (f32, f32, f32, f32), all: Vec<(&str, Option<Act>)>) {
+        let n = all.len().max(1) as f32;
+        let bw = (w - SPACE * (n - 1.0)) / n;
+        for (i, (icon, act)) in all.into_iter().enumerate() {
+            let left = x + i as f32 * (bw + SPACE);
+            // (what cannot be pressed now)
+            let ink = if act.is_some() { l.text } else { mix(l.text, l.back, 0.6) };
+            self.put(left, y, bw, h, Draw::Tile { color: l.key, radius: 12.0, raised: true, glow: None }, act);
+            self.icon(left, y, bw, h, icon, if h > 60.0 { 28.0 } else { 23.0 }, ink);
+        }
+    }
+
+    /// The lower part of a large tile: the controls of its kind, which fill it.
+    fn large(&mut self, p: &Palette, l: &Look, id: &str, d: &Device, all: (f32, f32, f32, f32)) {
+        let (x, y, w, h) = all;
         let on = d.on == Some(true);
-        // (what cannot be pressed now)
-        let ink = |a: &Option<Act>| if a.is_some() { l.text } else { mix(l.text, l.back, 0.45) };
         let act = |ok: bool, name: &'static str| ok.then(|| Act::Do { device: id.into(), action: Action::Press(name) });
         let state = d.state.as_deref().unwrap_or("");
         let hue = hues(p, id, d);
-        // (a slider like the tiles themselves, with a button for more below it)
-        let slider = |m: &mut Maker, y: f32, h: f32, name: &str| {
+        // two rows, or one that takes all of it
+        let row = (h - SPACE) / 2.0;
+        let (first, second) = ((x, y, w, row), (x, y + row + SPACE, w, row));
+        let slider = |m: &mut Maker, r: (f32, f32, f32, f32)| {
             if let Some(at) = tiles::level(d) {
-                m.bar(p, l, (x + 10.0, y, w - 20.0, h), name, &format!("{}%", at.0), id, at, hue);
+                let from = m.els.len();
+                let value = if d.only_tilt().is_some() { brief(d) } else { format!("{}%", at.0) };
+                m.bar(p, l, r, "", &value, id, at, hue);
+                if let (Some(open), Some(Draw::Level { middle, back, .. })) = (tiles::middle(d), m.els.get_mut(from).map(|e| &mut e.draw)) {
+                    (*middle, *back) = (Some(open), mix(l.back, l.text, 0.1));
+                }
             }
         };
         let list = Some(Act::List(List::Device(id.into())));
@@ -778,81 +826,64 @@ impl Maker {
                     false => ("play", act(can(d, "play") && !matches!(state, "off" | "standby" | ""), "play")),
                 };
                 let live = !matches!(state, "off" | "standby" | "");
-                for (dx, side, icon, size, a) in [
-                    (14.0, 36.0, "skip-previous", 24.0, act(live && can(d, "previous"), "previous")),
-                    (w / 2.0 - 23.0, 46.0, icon, 34.0, main),
-                    (w - 50.0, 36.0, "skip-next", 24.0, act(live && can(d, "next"), "next")),
-                ] {
-                    self.disc(x + dx, y + 85.0 - side / 2.0 + 1.0, side, clear(l.text, 0.0), icon, size, ink(&a), a);
-                }
-                if live && can(d, "level") {
-                    slider(self, y + 118.0, 34.0, "");
+                let volume = live && can(d, "level");
+                let keys = vec![("skip-previous", act(live && can(d, "previous"), "previous")), (icon, main), ("skip-next", act(live && can(d, "next"), "next"))];
+                self.icon_keys(l, if volume { first } else { all }, keys);
+                if volume {
+                    slider(self, second);
                 }
             }
             "light" => {
                 let colors = d.can_color || d.can_temp;
                 if d.can_dim {
-                    slider(self, y + 66.0, if colors { 40.0 } else { 60.0 }, "");
+                    slider(self, if colors { first } else { all });
                 }
                 if colors {
-                    self.drop(l, (x + 10.0, y + 114.0, w - 20.0, 36.0), "", "Color", list);
-                    self.put(x + w - 54.0, y + 125.0, 14.0, 14.0, Draw::Dot { color: cards::color_now(d) }, None);
+                    let (_, top, _, high) = second;
+                    self.drop(l, second, "", "Color", list);
+                    self.put(x + w - 45.0, top + (high - 14.0) / 2.0, 14.0, 14.0, Draw::Dot { color: cards::color_now(d) }, None);
                 }
             }
             "fan" => {
                 let steps = cards::speeds(d);
-                let (top, bh) = if d.modes.is_empty() { (90.0, 38.0) } else { (66.0, 38.0) };
+                let area = if d.modes.is_empty() { all } else { first };
                 if !d.modes.is_empty() {
-                    self.drop(l, (x + 10.0, y + 114.0, w - 20.0, 36.0), "", &d.mode.as_ref().map_or_else(|| "Mode".into(), |_| crate::app::pctiles::chosen(d)), list);
+                    self.drop(l, second, "", &d.mode.as_ref().map_or_else(|| "Mode".into(), |_| crate::app::pctiles::chosen(d)), list);
                 }
                 if steps.is_empty() {
-                    slider(self, y + top, bh, "");
+                    slider(self, area);
                 } else {
                     let level = if on { d.level.unwrap_or(0) } else { 0 };
-                    let bw = (w - 20.0 - 5.0 * (steps.len() as f32 - 1.0)) / steps.len() as f32;
+                    let bw = (w - SPACE * (steps.len() as f32 - 1.0)) / steps.len() as f32;
                     for (i, (label, speed)) in steps.into_iter().enumerate() {
                         let label = if label == "Medium" { "Med" } else { &label };
-                        self.key(
-                            l,
-                            x + 10.0 + i as f32 * (bw + 5.0),
-                            y + top,
-                            bw,
-                            bh,
-                            label,
-                            12.0,
-                            speed.abs_diff(level) <= 1,
-                            Act::Do { device: id.into(), action: Action::Level(speed) },
-                        );
+                        let act = Act::Do { device: id.into(), action: Action::Level(speed) };
+                        self.key(l, x + i as f32 * (bw + SPACE), area.1, bw, area.3, label, 12.5, speed.abs_diff(level) <= 1, act);
                     }
                 }
             }
             "cover" | "valve" => {
-                let bw = (w - 20.0 - 10.0) / 3.0;
-                for (i, (icon, name)) in [("arrow-up", "open"), ("stop", "stop"), ("arrow-down", "close")].into_iter().enumerate() {
-                    let (xx, a) = (x + 10.0 + i as f32 * (bw + 5.0), act(can(d, name), name));
-                    let color = ink(&a);
-                    self.put(xx, y + 72.0, bw, 38.0, Draw::Tile { color: l.key, radius: 10.0, raised: true, glow: None }, a);
-                    self.icon(xx, y + 72.0, bw, 38.0, icon, 20.0, color);
-                }
-                if can(d, "level") {
-                    slider(self, y + 117.0, 34.0, "");
+                let names = [("arrow-up", "open"), ("stop", "stop"), ("arrow-down", "close")];
+                let keys = names.into_iter().filter(|k| can(d, k.1)).map(|(icon, name)| (icon, act(true, name))).collect();
+                let level = can(d, "level");
+                self.icon_keys(l, if level { first } else { all }, keys);
+                if level {
+                    slider(self, second);
                 }
             }
             "vacuum" => {
                 let run = if state == "cleaning" { act(can(d, "pause"), "pause").or(act(can(d, "stop"), "stop")) } else { act(can(d, "start"), "start") };
                 let icon = if state == "cleaning" { "pause" } else { "play" };
-                for (dx, icon, a) in [(w / 2.0 - 56.0, icon, run), (w / 2.0 + 10.0, "home-import-outline", act(can(d, "dock") && state != "docked", "dock"))] {
-                    self.disc(x + dx, y + 84.0, 46.0, l.key, icon, 24.0, ink(&a), a);
-                }
+                self.icon_keys(l, all, vec![(icon, run), ("home-import-outline", act(can(d, "dock") && state != "docked", "dock"))]);
             }
             "climate" => {
-                self.set_point(l, id, d, x + 10.0, y + 71.0, w - 20.0, 38.0, 27.0);
-                self.modes(l, id, d, (x + 8.0, y + 124.0, w - 16.0, 29.0));
+                self.set_point(l, id, d, x, y + 3.0, w, 42.0, 27.0);
+                self.modes(l, id, d, (x, y + h - 34.0, w, 34.0));
             }
             _ => {
                 if let Some(t) = d.target {
                     let unit = if d.kind == "humidifier" { Some("%") } else { d.unit.as_deref() };
-                    self.big_stepper(l, id, x + 10.0, y + 86.0, w - 20.0, 38.0, 25.0, &with_unit(&number(t), unit));
+                    self.big_stepper(l, id, x, y + (h - 46.0) / 2.0, w, 46.0, 25.0, &with_unit(&number(t), unit));
                 }
             }
         }

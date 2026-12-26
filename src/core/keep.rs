@@ -104,12 +104,17 @@ fn of_device(id: &str, d: &Device) -> Vec<Part> {
             Some(false) => to.push(one("off")),
             None => {}
         },
-        "cover" | "valve" => match (state, level) {
-            ("closed", _) => to.push(one("close")),
-            (_, Some(l)) if d.can.iter().any(|c| c == "level") => to.push(("level".into(), Some(l))),
-            ("open", _) => to.push(one("open")),
-            _ => {}
-        },
+        "cover" | "valve" => {
+            match (state, level) {
+                // (one that only tilts may be closed two ways)
+                ("closed", _) if d.only_tilt().is_none() => to.push(one("close")),
+                (_, Some(l)) if d.can.iter().any(|c| c == "level") => to.push(("level".into(), Some(l))),
+                ("closed", _) => to.push(one("close")),
+                ("open", _) => to.push(one("open")),
+                _ => {}
+            }
+            to.extend(d.tilt.as_ref().filter(|t| !t.only).and_then(|t| t.now).map(|l| ("tilt".into(), Some(l.into()))));
+        }
         "lock" => match state {
             "locked" => to.push(one("lock")),
             "unlocked" => to.push(one("unlock")),
@@ -181,6 +186,12 @@ mod tests {
         assert_eq!(device(garage("open")), []);
         assert_eq!(device(garage("closed")), one("close", None));
         assert_eq!(device(Device { level: Some(30), ..d("cover", "open", &["open", "close", "level"]) }), one("level", Some(30.0)));
+        // blinds go back the way they were closed, and shutters get their slats back too
+        let tilt = |only| Some(crate::core::protocol::Tilt { open: 50, closed: vec![0, 100], now: Some(100), set: true, only });
+        let blinds = Device { level: Some(100), tilt: tilt(true), ..d("cover", "closed", &["open", "close", "level"]) };
+        assert_eq!(device(blinds), one("level", Some(100.0)));
+        let shutter = Device { level: Some(0), tilt: tilt(false), ..d("cover", "closed", &["open", "close", "level"]) };
+        assert_eq!(device(shutter), [("close".to_string(), None), ("tilt".to_string(), Some(100.0))]);
     }
 
     #[test]

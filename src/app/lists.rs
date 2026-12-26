@@ -125,9 +125,13 @@ pub fn of_device(id: &str, d: &Device, mates: &[Mate], together: Option<u8>) -> 
         }
         "cover" | "valve" => {
             out.extend(press(&[("Open", "open"), ("Stop", "stop"), ("Close", "close")]));
-            if can(d, "level") {
+            if can(d, "level") && d.only_tilt().is_none() {
                 out.push(head("Position"));
                 out.push(levels(id, quarters(), d.level, Action::Level));
+            }
+            if let Some(t) = d.tilt.as_ref().filter(|t| t.set || !t.only) {
+                out.push(head("Tilt"));
+                out.push(levels(id, t.places(), if t.only { d.level } else { t.now }, if t.only { Action::Level } else { Action::Tilt }));
             }
         }
         "climate" | "humidifier" => {
@@ -351,7 +355,7 @@ impl Maker {
         let slide = Act::Slide { device: device.into(), level, done: true };
         // (on a tile that has the same color it has to stand out)
         let fill = if l.back == full.back { mix(full.back, l.disc, 0.45) } else { full.back };
-        self.put(x, y, w, h, Draw::Level { across: true, level, low, back: l.key, fill, radius: 11.0 }, Some(slide));
+        self.put(x, y, w, h, Draw::Level { across: true, level, low, middle: None, back: l.key, fill, radius: 11.0 }, Some(slide));
         let words = self.els.len();
         let f = font(12.5, 600, self.s);
         let room = measure(value, f) as f32 / self.s + 4.0;

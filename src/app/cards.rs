@@ -9,8 +9,9 @@ use crate::app::theme::Palette;
 use std::sync::Arc;
 use windowsill::core::appearance::{clear, mix};
 use windowsill::core::glyph;
-use windowsill::core::home::{amount, number, reading, short_name, to_level, with_unit, word};
+use windowsill::core::home::{amount, cover_word, number, reading, short_name, to_level, with_unit, word};
 use windowsill::core::protocol::{Action, Device};
+use windowsill::core::tiles;
 
 /// The colours of the mock-ups: name, colour, and the colour temperature for lights without colours.
 const SWATCHES: [(u32, Option<u32>); 5] = [(0xffb454, Some(2700)), (0xfff4e0, Some(4000)), (0x4f8cff, None), (0x2fc4b2, None), (0xff6fa8, None)];
@@ -140,7 +141,8 @@ pub fn sub(d: &Device) -> String {
         },
         "volume" if d.muted == Some(true) => "Muted".into(),
         "volume" => format!("{}%", d.level.unwrap_or(0)),
-        "cover" | "valve" | "lock" | "vacuum" | "binary_sensor" | "event" | MACRO => word(d),
+        "cover" => cover_word(d),
+        "valve" | "lock" | "vacuum" | "binary_sensor" | "event" | MACRO => word(d),
         "camera" => "Camera".into(),
         "weather" => match now {
             Some(t) => format!("{t}, {}", word(d)),
@@ -487,7 +489,14 @@ impl Maker {
                     at += 38.0;
                 }
                 if let Some(level) = d.level.filter(|_| can("level")) {
-                    self.slider(p, x, at, all, id, level, 0, Some(format!("{level}%")));
+                    if let Some(open) = tiles::middle(d) {
+                        // (a mark where it is open)
+                        let mark = x + 8.0 + (all - 48.0 - 16.0) * open as f32 / 100.0;
+                        self.put(mark - 1.0, at + 5.0, 2.0, 18.0, Draw::Box { color: p.text_dim, border: None, radius: 1.0, hot: None }, None);
+                    }
+                    // (the line under its name says it better than a number)
+                    let label = if d.only_tilt().is_some() { String::new() } else { format!("{level}%") };
+                    self.slider(p, x, at, all, id, level, 0, Some(label));
                     at += 30.0;
                 }
             }

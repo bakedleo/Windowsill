@@ -73,6 +73,8 @@ pub enum Draw {
         across: bool,
         level: u8,
         low: u8,
+        /// Where blinds are open that close both ways: the nearer to it, the more of `fill` is seen.
+        middle: Option<u8>,
         back: u32,
         fill: u32,
         radius: f32,
@@ -308,6 +310,14 @@ impl Sheet {
         }
     }
 
+    /// How near blinds are to where they are open, 0 to 1. None: a slider that only fills.
+    fn nearness(&self, e: &El) -> Option<f32> {
+        let Draw::Level { middle: Some(open), .. } = e.draw else { return None };
+        let (at, open) = (self.stands(e), open as f32);
+        let side = if at > open { 100.0 - open } else { open };
+        Some(if side > 0.0 { (1.0 - (at - open).abs() / side).clamp(0.0, 1.0) } else { 1.0 })
+    }
+
     /// Where all of them are now, for `glide`.
     pub fn standing(&self) -> HashMap<String, f32> {
         self.plan.els.iter().filter_map(|e| Some((slider(e)?.0.to_string(), self.stands(e)))).collect()
@@ -491,6 +501,10 @@ impl Sheet {
                         match l {
                             // (where the slider is behind it, in the other color)
                             Some((over, l)) => {
+                                if let Some(near) = self.nearness(l) {
+                                    text::draw(dc, r, text, *font, if near > 0.5 { over } else { *color }, *align);
+                                    continue;
+                                }
                                 let at = self.spot(l);
                                 let end = (at.left + dx + ((at.right - at.left) as f32 * self.stands(l) / 100.0).round() as i32).clamp(r.left, r.right);
                                 for (left, right, c) in [(r.left, end, over), (end, r.right, *color)].into_iter().filter(|p| p.0 < p.1) {
@@ -584,10 +598,44 @@ impl Sheet {
                         g.circle(x, cy, if hot { 9.0 * s } else { k }, 0xffffff);
                         g.ring(x, cy, if hot { 9.0 * s } else { k }, clear(0x000000, 0.25), s);
                     }
-                    Draw::Level { across, back, fill, radius, .. } => {
+                    Draw::Level { across, back, fill, radius, middle, .. } => {
                         let level = self.stands(e);
-                        g.round_level(r.left, r.top, w, h, radius * s, *back, *fill, level / 100.0, *across);
-                        if level < 100.0 {
+                        let near = self.nearness(e);
+                        match (near, middle) {
+                            (Some(near), Some(open)) => {
+                                g.round_rect(r.left, r.top, w, h, radius * s, mix(*back, *fill, near), 255);
+                                // a mark where it is open, and a handle where it is
+                                let ink = mix(p.text, 0xffffff, near);
+                                let (long, thick) = (if *across { w } else { h } as f32, if *across { h } else { w } as f32);
+                                let pad = 5.5 * s;
+                                let place = |at: f32| {
+                                    let k = pad + (long - 2.0 * pad) * at / 100.0;
+                                    if *across {
+                                        k
+                                    } else {
+                                        long - k
+                                    }
+                                };
+                                let bar = |at: f32, from: f32, len: f32, wide: f32, alpha: u8| {
+                                    let (a, wide) = ((place(at) - wide / 2.0).round() as i32, (wide.round() as i32).max(1));
+                                    let (x, y, bw, bh) = if *across { (a, from as i32, wide, len as i32) } else { (from as i32, a, len as i32, wide) };
+                                    g.round_rect(r.left + x, r.top + y, bw, bh, wide as f32 / 2.0, ink, alpha);
+                                };
+                                let tick = (thick * 0.12).max(5.0 * s);
+                                bar(*open as f32, 0.0, tick, 2.0 * s, 150);
+                                bar(*open as f32, thick - tick, tick, 2.0 * s, 150);
+                                if *across && thick > 60.0 * s {
+                                    // (between its two ends there are words)
+                                    bar(level, 4.0 * s, 14.0 * s, 5.0 * s, 200);
+                                    bar(level, thick - 18.0 * s, 14.0 * s, 5.0 * s, 200);
+                                } else {
+                                    let inset = (thick * 0.2).max(7.0 * s);
+                                    bar(level, inset, thick - 2.0 * inset, 5.0 * s, 140);
+                                }
+                            }
+                            _ => g.round_level(r.left, r.top, w, h, radius * s, *back, *fill, level / 100.0, *across),
+                        }
+                        if level < 100.0 || near.is_some() {
                             g.round_outline(r.left, r.top, w, h, radius * s, if hot { p.text_faint } else { p.line }, s.max(1.0).floor());
                         }
                     }

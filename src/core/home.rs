@@ -31,6 +31,7 @@ fn sort(a: &Action) -> u8 {
         Action::Fan(_) => 9,
         Action::Preset(_) => 10,
         Action::Press(_) => 7,
+        Action::Tilt(_) => 11,
     }
 }
 
@@ -55,9 +56,18 @@ pub(crate) fn apply(a: &Action, d: &mut Device) {
         Action::Color(c) => (d.on, d.color, d.kelvin) = (Some(true), Some(format!("#{c:06x}")), None),
         Action::Kelvin(k) => (d.on, d.color, d.kelvin) = (Some(true), None, Some(*k)),
         Action::Level(p) => {
+            if let Some(tilt) = d.only_tilt() {
+                let to = if tilt.is_closed(*p) { "closed" } else { "open" };
+                (d.state, d.text) = (Some(to.into()), None);
+            }
             d.level = Some(*p);
             if d.kind == "fan" {
                 d.on = Some(*p > 0);
+            }
+        }
+        Action::Tilt(p) => {
+            if let Some(tilt) = &mut d.tilt {
+                tilt.now = Some(*p);
             }
         }
         Action::Mode(m) => {
@@ -101,6 +111,7 @@ fn met(a: &Action, d: &Device) -> bool {
         Action::Color(c) => d.color == Some(format!("#{c:06x}")),
         Action::Kelvin(k) => d.kelvin.is_some_and(|now| now.abs_diff(*k) <= 60),
         Action::Level(p) => d.level.is_some_and(|l| l.abs_diff(*p) <= 1),
+        Action::Tilt(p) => d.tilt.as_ref().and_then(|t| t.now).is_some_and(|l| l.abs_diff(*p) <= 1),
         Action::Mode(m) => d.mode.as_ref() == Some(m),
         Action::Fan(m) => d.fan.as_ref() == Some(m),
         Action::Preset(m) => d.preset.as_ref() == Some(m),
@@ -176,6 +187,10 @@ impl Home {
     /// Shows a change that request `seq` asks for.
     pub fn wish(&mut self, id: &str, action: &Action, seq: u64, now: u64) {
         if matches!(action, Action::Press(p) if !matches!(*p, "play" | "pause")) {
+            // (opened or closed now: where its slider was pulled to no longer counts)
+            if let Some(w) = self.wishes.get_mut(id).filter(|_| matches!(action, Action::Press("open" | "close"))) {
+                w.asked.retain(|a| !matches!(a, Action::Level(_)));
+            }
             return;
         }
         // (from here on the song stands still, or goes on)
@@ -317,6 +332,14 @@ pub fn word(d: &Device) -> String {
     let text = d.text.clone().or_else(|| d.state.as_ref().map(|s| s.replace('_', " "))).unwrap_or_else(|| "Unknown".into());
     let mut c = text.chars();
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// The state of a cover. One that only tilts says how far while it is neither open nor closed.
+pub fn cover_word(d: &Device) -> String {
+    match (d.only_tilt(), d.level) {
+        (Some(t), Some(l)) if d.state.as_deref() == Some("open") && !t.is_open(l) => format!("Tilted {l}%"),
+        _ => word(d),
+    }
 }
 
 fn step_of(d: &Device) -> f64 {

@@ -357,6 +357,11 @@ pub fn level(d: &Device) -> Option<(u8, u8)> {
     }
 }
 
+/// Where on its slider a cover is open, if that is not at the end: it closes both ways from there.
+pub fn middle(d: &Device) -> Option<u8> {
+    d.only_tilt().map(|t| t.open).filter(|at| *at < 100)
+}
+
 /// The sizes a device can have on so many columns, from small to large.
 pub fn sizes(d: &Device, columns: usize) -> Vec<Size> {
     let mut out = vec![Size::Small, Size::Wide];

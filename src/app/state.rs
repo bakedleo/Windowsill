@@ -1265,6 +1265,7 @@ impl App {
             "media_player" | "volume" => (Action::Level(level), true),
             "number" | "input_number" => (Action::Target(from_level(&d, level)?), pc_core::is_own(device)),
             // (a motor should not start and stop on the way)
+            _ if d.only_tilt().is_some() => (Action::Level(d.only_tilt()?.snap(level)), false),
             _ => (Action::Level(at_step(level, d.steps)), false),
         })
     }

@@ -133,6 +133,20 @@ pub struct Mode {
 
 /// What Home Assistant tells about a device (custom_components/windowsill/kinds.py). Which of it there is
 /// depends on the kind.
+/// How a cover is tilted, from version 0.22 of the integration on. All in percent.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Tilt {
+    /// Where the slats let the light in, and where they are closed. Some close both ways.
+    pub open: u8,
+    pub closed: Vec<u8>,
+    pub now: Option<u8>,
+    /// It can stop anywhere between.
+    pub set: bool,
+    /// It does not go up and down: its level is the tilt.
+    pub only: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default)]
 pub struct Device {
@@ -163,6 +177,7 @@ pub struct Device {
     pub unit: Option<String>,
     /// Percent: a fan's speed, a cover's position, a volume.
     pub level: Option<u8>,
+    pub tilt: Option<Tilt>,
     /// How many speeds a fan has.
     pub steps: Option<u32>,
     pub current: Option<f64>,
@@ -207,6 +222,44 @@ pub struct Device {
     pub picture: Option<String>,
 }
 
+impl Device {
+    /// The tilt of a cover that does nothing else.
+    pub fn only_tilt(&self) -> Option<&Tilt> {
+        self.tilt.as_ref().filter(|t| t.only)
+    }
+}
+
+impl Tilt {
+    pub fn is_open(&self, at: u8) -> bool {
+        at.abs_diff(self.open) <= 2
+    }
+
+    pub fn is_closed(&self, at: u8) -> bool {
+        self.closed.iter().any(|c| at.abs_diff(*c) <= 2)
+    }
+
+    /// Open or closed, if it is nearly there.
+    pub fn snap(&self, at: u8) -> u8 {
+        self.closed.iter().chain([&self.open]).copied().find(|c| at.abs_diff(*c) <= 4).unwrap_or(at)
+    }
+
+    /// The nearest place where it is closed.
+    pub fn nearest_closed(&self, at: u8) -> u8 {
+        self.closed.iter().copied().min_by_key(|c| at.abs_diff(*c)).unwrap_or(0)
+    }
+
+    /// The places to choose from, in order: where it is open or closed, and between two of them halfway.
+    pub fn places(&self) -> Vec<(String, u8)> {
+        let mut all: Vec<(String, u8)> = self.closed.iter().filter(|c| **c != self.open).map(|c| ("Closed".to_string(), *c)).chain([("Open".to_string(), self.open)]).collect();
+        all.sort_by_key(|p| p.1);
+        if let (true, [a, b]) = (self.set, &all[..]) {
+            let half = ((a.1 as u32 + b.1 as u32) / 2) as u8;
+            all.insert(1, (format!("{half}%"), half));
+        }
+        all
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Paired {
     pub key: String,
@@ -245,6 +298,8 @@ pub enum Action {
     Kelvin(u32),
     /// Percent, 0 to 100.
     Level(u8),
+    /// The same for the slats of a cover that goes up and down as well.
+    Tilt(u8),
     Mode(String),
     /// The same for the fan and the presets of a thermostat.
     Fan(String),
@@ -266,6 +321,7 @@ pub fn command(seq: u64, id: &str, action: &Action) -> String {
         Action::Color(c) => ("turn_on", json!({"color": format!("#{c:06x}")})),
         Action::Kelvin(k) => ("turn_on", json!({"kelvin": k})),
         Action::Level(p) => ("set_level", json!({"level": (*p).min(100)})),
+        Action::Tilt(p) => ("set_tilt", json!({"level": (*p).min(100)})),
         Action::Mode(m) => ("set_mode", json!({"mode": m})),
         Action::Fan(m) => ("set_fan", json!({"mode": m})),
         Action::Preset(m) => ("set_preset", json!({"mode": m})),
@@ -369,6 +425,19 @@ pub fn clean_code(typed: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn places_of_a_tilt() {
+        let tilt = |open, closed: &[u8], set| Tilt { open, closed: closed.to_vec(), set, ..Default::default() };
+        let places = |t: &Tilt| t.places().into_iter().map(|p| format!("{} {}", p.0, p.1)).collect::<Vec<_>>();
+        let both = tilt(50, &[0, 100], true);
+        assert_eq!(places(&both), ["Closed 0", "Open 50", "Closed 100"]);
+        assert_eq!(places(&tilt(100, &[0], true)), ["Closed 0", "50% 50", "Open 100"]);
+        assert_eq!(places(&tilt(100, &[0], false)), ["Closed 0", "Open 100"]);
+        assert_eq!([0, 3, 30, 47, 54, 55, 98].map(|l| both.snap(l)), [0, 0, 30, 50, 50, 55, 100]);
+        assert_eq!([10, 50, 70].map(|l| both.nearest_closed(l)), [0, 0, 100]);
+        assert_eq!(command(1, "a", &Action::Tilt(40)), r#"{"action":"set_tilt","data":{"level":40},"id":"a","seq":1,"type":"command"}"#);
+    }
 
     #[test]
     fn messages_are_read() {
