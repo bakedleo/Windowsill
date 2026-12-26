@@ -178,7 +178,7 @@ fn draw(whole: &RgbaImage, (w, h, radius, round, shade): Cut) -> Vec<u32> {
                 (false, false) => 2,
                 (true, false) => 3,
             };
-            let edge = if round[corner] { (radius + 0.5 - far(x, w).hypot(far(y, h))).clamp(0.0, 1.0) } else { 1.0 };
+            let edge = if round[corner] && radius > 0.0 { (radius + 0.5 - far(x, w).hypot(far(y, h))).clamp(0.0, 1.0) } else { 1.0 };
             let a = (p[3] as f32 * edge).round() as u32;
             let down = (y as f32 / h as f32 - 0.35).max(0.0) / 0.65;
             let light = if shade { 1.0 - 0.82 * down.min(1.0).powf(0.8) } else { 1.0 };

@@ -13,6 +13,8 @@ pub struct Font {
     /// Cell height in pixels.
     pub px: i32,
     pub weight: u16,
+    /// Each letter as wide as the others, as on a small screen.
+    pub mono: bool,
 }
 
 /// The smallest letters that can still be read.
@@ -22,7 +24,7 @@ const LEAST: f32 = 10.0;
 pub fn font(size: f32, weight: u16, s: f32) -> Font {
     let px = (size * 1.33 * s).round().max(LEAST);
     // (so small, bold letters run into each other)
-    Font { px: px as i32, weight: if px <= LEAST { weight.min(400) } else { weight } }
+    Font { px: px as i32, weight: if px <= LEAST { weight.min(400) } else { weight }, mono: false }
 }
 
 /// Fonts for what lies over video: `smooth`, as a video has no colored edges.
@@ -32,6 +34,18 @@ enum Face {
     Smooth,
     /// Windows' own symbols, as Porchlight has them.
     Symbols,
+}
+
+/// "Cascadia Mono" is part of Windows 11, "Consolas" of all of them.
+fn mono() -> &'static str {
+    static CASCADIA: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    const FONTS: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts";
+    let there = || crate::app::sys::reg_string(windows::Win32::System::Registry::HKEY_LOCAL_MACHINE, FONTS, "Cascadia Mono Regular (TrueType)").is_some();
+    if *CASCADIA.get_or_init(there) {
+        "Cascadia Mono"
+    } else {
+        "Consolas"
+    }
 }
 
 /// "Segoe Fluent Icons" is part of Windows 11, "Segoe MDL2 Assets" of Windows 10. Both have the same symbols.
@@ -58,7 +72,11 @@ fn handle_of(f: Font, kind: Face) -> HFONT {
     thread_local!(static FONTS: RefCell<HashMap<(Font, Face), HFONT>> = RefCell::new(HashMap::new()));
     FONTS.with(|m| {
         *m.borrow_mut().entry((f, kind)).or_insert_with(|| {
-            let face = wide(if kind == Face::Symbols { symbols() } else { "Segoe UI" });
+            let face = wide(match kind {
+                Face::Symbols => symbols(),
+                _ if f.mono => mono(),
+                _ => "Segoe UI",
+            });
             let quality = if kind == Face::Plain { CLEARTYPE_QUALITY } else { ANTIALIASED_QUALITY };
             unsafe {
                 CreateFontW(
@@ -134,7 +152,7 @@ pub fn over(g: &G, r: RECT, text: &str, f: Font, color: u32, align: Align, shado
 
 /// One of Windows' symbols in the middle of `r`, `px` high.
 pub fn symbol(g: &G, r: RECT, sign: &str, px: i32, color: u32) {
-    draw_over(g, r, sign, Font { px, weight: 400 }, Face::Symbols, color, Align::Center, false);
+    draw_over(g, r, sign, Font { px, weight: 400, mono: false }, Face::Symbols, color, Align::Center, false);
 }
 
 #[allow(clippy::too_many_arguments)]

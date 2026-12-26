@@ -55,6 +55,10 @@ pub enum Style {
     Ambient,
     Ruler,
     Keys,
+    Cells,
+    Display,
+    Line,
+    SideKeys,
     /// The first one there was. (Also for a style of a later version.)
     #[default]
     #[serde(other)]
@@ -62,7 +66,7 @@ pub enum Style {
 }
 
 /// All of them with their names, in the order they are offered in.
-pub const STYLES: [(Style, &str); 8] = [
+pub const STYLES: [(Style, &str); 12] = [
     (Style::Classic, "Classic"),
     (Style::Fill, "Fill"),
     (Style::Number, "Big Number"),
@@ -71,6 +75,10 @@ pub const STYLES: [(Style, &str); 8] = [
     (Style::Ambient, "Ambient"),
     (Style::Ruler, "Ruler"),
     (Style::Keys, "Keys"),
+    (Style::Cells, "Cells"),
+    (Style::Display, "Display"),
+    (Style::Line, "Line"),
+    (Style::SideKeys, "Side Keys"),
 ];
 
 /// Before the number of a card, in place of the id of a device.

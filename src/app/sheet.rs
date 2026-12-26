@@ -87,6 +87,13 @@ pub enum Draw {
         /// With a soft shadow.
         lifted: bool,
     },
+    /// A key that can be pressed, or what it is part of: lighter at the top, with a dark edge below.
+    Raised {
+        color: u32,
+        radius: f32,
+        /// With a soft shadow.
+        lifted: bool,
+    },
     /// Only its edge.
     Outline {
         color: u32,
@@ -100,6 +107,8 @@ pub enum Draw {
         strength: f32,
     },
     Bar(Bar),
+    /// Not seen: a part of the slider above it, a click there goes to it.
+    Spot,
     /// The last day of a sensor, without any words.
     Curve {
         graph: Arc<Graph>,
@@ -161,8 +170,39 @@ pub enum Face {
     Line,
     /// Marks like those of a ruler.
     Ticks,
+    /// Marks with little space between them, as on a small screen.
+    Stripes,
+    /// Ten cells, or one for each speed, in this many rows.
+    Cells(usize),
     /// Along the lower edge of a tile with round corners.
     Edge,
+}
+
+/// How many cells a slider has.
+pub fn cell_count(steps: u32) -> usize {
+    if steps > 0 {
+        steps as usize
+    } else {
+        10
+    }
+}
+
+/// The cells of a slider this large, from the least to the most. `across`: from left to right, else from bottom to top.
+pub fn cells(n: usize, rows: usize, across: bool, (w, h): (f32, f32), gap: f32) -> Vec<(f32, f32, f32, f32)> {
+    let (rows, per) = (rows.max(1), n.div_ceil(rows.max(1)).max(1));
+    let (long, thick) = if across { (w, h) } else { (h, w) };
+    let one = (long - gap * (per as f32 - 1.0)) / per as f32;
+    let high = (thick - gap * (rows as f32 - 1.0)) / rows as f32;
+    (0..n)
+        .map(|i| {
+            let (at, row) = ((i % per) as f32 * (one + gap), (i / per) as f32 * (high + gap));
+            if across {
+                (at, row, one, high)
+            } else {
+                (row, h - at - one, high, one)
+            }
+        })
+        .collect()
 }
 
 pub struct El {
@@ -482,7 +522,7 @@ impl Sheet {
 
     pub fn find(&self, act: &Act) -> Option<&El> {
         let lists = self.lists();
-        self.plan.els.iter().find(|e| lists == (e.zone == Zone::Over) && e.act.as_ref().is_some_and(|a| same(a, act)))
+        self.plan.els.iter().find(|e| lists == (e.zone == Zone::Over) && !matches!(e.draw, Draw::Spot) && e.act.as_ref().is_some_and(|a| same(a, act)))
     }
 
     /// Takes hold of a slider at a place in the window.
@@ -612,8 +652,27 @@ impl Sheet {
                 g.light(cx, cy + s, knob + 3.0 * s, 0x000000, 0.75);
                 g.circle(cx, cy, knob, 0xffffff);
             }
-            Face::Ticks => {
-                let (step, wide) = (6.0 * s, (2.0 * s).round().max(1.0));
+            Face::Cells(rows) => {
+                let n = cell_count(b.steps);
+                let at = (k * n as f32).round() as usize;
+                for (i, c) in cells(n, rows, b.across, (w as f32, h as f32), (3.0 * s).round()).into_iter().enumerate() {
+                    // (to whole pixels where they begin and end, so that all of them are as far apart)
+                    let (cx, cy) = (c.0.round() as i32, c.1.round() as i32);
+                    let (cw, ch) = ((c.0 + c.2).round() as i32 - cx, (c.1 + c.3).round() as i32 - cy);
+                    let on = near.is_some() || k > 0.0 && i < at;
+                    let mark = near.is_some() && i == at.clamp(1, n) - 1;
+                    let color = if mark {
+                        b.ink
+                    } else if on {
+                        fill.1
+                    } else {
+                        track
+                    };
+                    g.round_rect(x + cx, y + cy, cw.max(1), ch.max(1), (b.radius * s).min(cw.min(ch) as f32 / 2.0), color, 255);
+                }
+            }
+            Face::Ticks | Face::Stripes => {
+                let (step, wide) = if b.face == Face::Stripes { (5.0 * s, (3.0 * s).round()) } else { (6.0 * s, (2.0 * s).round().max(1.0)) };
                 let n = (((long as f32 - wide) / step).floor() as i32).max(1);
                 // (they end where the slider ends)
                 let step = (long as f32 - wide) / n as f32;
@@ -623,7 +682,13 @@ impl Sheet {
                     let mark = near.is_some() && i == at;
                     let open = b.middle.is_some_and(|m| i == (m as f32 / 100.0 * n as f32).round() as i32);
                     let inset = if near.is_some() && !mark && !open { thick as f32 * 0.18 } else { 0.0 };
-                    let c = if mark { b.ink } else if on { fill.1 } else { track };
+                    let c = if mark {
+                        b.ink
+                    } else if on {
+                        fill.1
+                    } else {
+                        track
+                    };
                     put(part(i as f32 * step, if mark { wide * 2.0 } else { wide }, inset, thick as f32 - 2.0 * inset), 0.0, c, 255);
                 }
             }
@@ -788,6 +853,21 @@ impl Sheet {
                             g.round_some(r.left, r.top, w, h, rs, *round, if p.dark { 0xffffff } else { 0x000000 }, if is(&self.pressed, e) { 34 } else { 16 });
                         }
                     }
+                    Draw::Raised { color, radius, lifted } => {
+                        let (rs, down) = (radius * s, (1.5 * s).round().max(1.0) as i32);
+                        if *lifted {
+                            g.round_soft(r.left, r.top + s.round() as i32, w, h, rs, 0x000000, 4.0 * s, if p.dark { 0.34 } else { 0.2 });
+                        }
+                        let pressed = hot && is(&self.pressed, e);
+                        let color = if hot { mix(*color, if p.dark { 0xffffff } else { 0x000000 }, 0.07) } else { *color };
+                        g.round_rect(r.left, r.top + down, w, h - down, rs, mix(color, 0x000000, if p.dark { 0.55 } else { 0.28 }), 255);
+                        // (it goes down when it is pressed)
+                        let y = r.top + if pressed { down } else { 0 };
+                        // (a light key can be much lighter at the top, one with a color cannot)
+                        let pale = color & 0xff > 200 && color >> 8 & 0xff > 200 && color >> 16 & 0xff > 200;
+                        g.round_blend(r.left, y, w, h - down, rs, mix(color, 0xffffff, if pale { 0.4 } else { 0.05 }), mix(color, 0x000000, if pale { 0.05 } else { 0.12 }));
+                    }
+                    Draw::Spot => {}
                     Draw::Outline { color, radius, width } => g.round_outline(r.left, r.top, w, h, radius * s, *color, (width * s).max(1.0)),
                     Draw::Shine { color, radius, strength } => g.round_light(r.left, r.top, w, h, radius * s, *color, *strength),
                     Draw::Bar(b) => self.bar(&g, e, b, r, hot),

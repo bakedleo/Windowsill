@@ -867,7 +867,7 @@ impl Panel {
     fn step(&mut self, back: bool) {
         let mut acts: Vec<Act> = vec![];
         let lists = self.lists();
-        for e in self.plan.els.iter().filter(|e| lists == (e.zone == Zone::Over)) {
+        for e in self.plan.els.iter().filter(|e| lists == (e.zone == Zone::Over) && !matches!(e.draw, Draw::Spot)) {
             // (a tile and the slider that covers it are one stop)
             let covers = |b: &El| b.r == e.r && b.zone == e.zone && b.act.is_some();
             if matches!(e.act, Some(Act::Slide { .. })) && self.plan.els.iter().any(|b| covers(b) && !matches!(b.act, Some(Act::Slide { .. }))) {
@@ -1324,7 +1324,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 match p.pressed.take()? {
                     // (a click on the tile the slider is on)
                     Act::Slide { .. } if std::mem::take(&mut p.tapped) => {
-                        let (act, r) = p.at(x, y).find(|e| !matches!(e.act, Some(Act::Slide { .. }))).map(|e| (e.act.clone(), p.spot(e)))?;
+                        let (act, r) = p.at(x, y).find(|e| matches!(e.draw, Draw::Spot) || !matches!(e.act, Some(Act::Slide { .. }))).map(|e| (e.act.clone(), p.spot(e)))?;
                         p.click_at(r);
                         act
                     }

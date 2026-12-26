@@ -26,10 +26,10 @@ names, tiles a name, an icon and a size of your choice, and the grid as many col
 name or the icon of a tile can be hidden. *Size* makes the whole popup smaller or larger, for this PC. *Tidy Up* closes
 the gaps, and *Add Page* makes a page of a whole room.
 
-Tiles come in eight styles: Classic, Fill, Big Number, Rail, Split, Ambient, Ruler and Keys. *Style* under *Popup* is
-the one all tiles have, and *Style* of a single tile or card gives it one of its own.
+Tiles come in twelve styles: Classic, Fill, Big Number, Rail, Split, Ambient, Ruler, Keys, Cells, Display, Line and
+Side Keys. *Style* under *Popup* is the one all tiles have, and *Style* of a single tile or card gives it one of its own.
 
-<p><img src="docs/styles.png" alt="The same tiles in all eight styles" width="900"></p>
+<p><img src="docs/styles.png" alt="The same tiles in all twelve styles" width="900"></p>
 
 A large sensor shows the graph of its last day, large weather the days to come, and a large list of scenes a button for
 each.

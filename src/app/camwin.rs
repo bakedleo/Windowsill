@@ -179,7 +179,7 @@ fn chrome() -> Chrome {
 
 /// Of this height, as Porchlight counts it: with the room above and below the letters.
 fn letters(px: f32, weight: u16) -> Font {
-    Font { px: px.round().max(6.0) as i32, weight }
+    Font { px: px.round().max(6.0) as i32, weight, mono: false }
 }
 
 fn alpha(v: f32) -> u8 {
