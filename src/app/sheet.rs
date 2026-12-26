@@ -75,6 +75,8 @@ pub enum Draw {
         low: u8,
         /// Where blinds are open that close both ways: the nearer to it, the more of `fill` is seen.
         middle: Option<u8>,
+        /// The speeds of a fan, if there are only a few.
+        steps: u32,
         back: u32,
         fill: u32,
         radius: f32,
@@ -109,6 +111,11 @@ pub enum Draw {
     Bar(Bar),
     /// Not seen: a part of the slider above it, a click there goes to it.
     Spot,
+    /// The part of a tile that is not for the slider below it: the icon, or the name. Only seen under the mouse.
+    Zone {
+        radius: f32,
+        round: Corners,
+    },
     /// The last day of a sensor, without any words.
     Curve {
         graph: Arc<Graph>,
@@ -158,6 +165,8 @@ pub struct Bar {
     pub round: Corners,
     /// Where it is drawn, seen from the element.
     pub at: RECT,
+    /// Where a click sets it, seen from the element too. Beside that a click is one on the tile.
+    pub reach: RECT,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -280,7 +289,22 @@ pub struct Grip {
     low: f32,
 }
 
+/// What a click does there: `act`, and the slider that can be dragged from there.
+pub struct Click {
+    pub act: Option<Act>,
+    pub r: RECT,
+    pub slide: Option<(Act, Grip)>,
+}
+
 impl Grip {
+    /// How far the mouse went along the slider: across it, it is still a click.
+    pub fn moved(&self, x: i32, y: i32) -> i32 {
+        if self.far.0 == 0.0 {
+            (y - self.from.1).abs()
+        } else {
+            (x - self.from.0).abs()
+        }
+    }
     pub fn level(&self, x: i32, y: i32) -> f32 {
         let part = |now: i32, from: i32, far: f32| if far == 0.0 { 0.0 } else { (now - from) as f32 / far * 100.0 };
         (self.level + part(x, self.from.0, self.far.0) + part(y, self.from.1, self.far.1)).clamp(self.low, 100.0)
@@ -308,6 +332,16 @@ impl Maker {
     }
     pub fn px(&self, v: f32) -> i32 {
         (v * self.s).round() as i32
+    }
+    /// How wide a thin line is, and the gap that shows one: whole pixels, never none, at any size of the popup.
+    pub fn hair(&self) -> f32 {
+        let line = self.s.max(1.0).floor();
+        // (a little more, so that rounding cannot take it away)
+        if self.s == line {
+            1.0
+        } else {
+            (line + 0.001) / self.s
+        }
     }
     pub fn put(&mut self, x: f32, y: f32, w: f32, h: f32, draw: Draw, act: Option<Act>) {
         let r = RECT { left: self.px(x + self.dx), top: self.px(y + self.dy), right: self.px(x + self.dx + w), bottom: self.px(y + self.dy + h) };
@@ -520,6 +554,64 @@ impl Sheet {
         self.at(x, y).next()
     }
 
+    /// What a click there does.
+    pub fn click(&self, x: i32, y: i32) -> Option<Click> {
+        let bar = |e: &El| matches!(e.draw, Draw::Level { .. } | Draw::Bar(_));
+        let e = self.at(x, y).find(|e| !matches!(e.draw, Draw::Spot))?;
+        let on = if bar(e) {
+            Some(e)
+        } else if matches!(e.draw, Draw::Zone { .. }) {
+            self.at(x, y).find(|b| bar(b) && b.tile == e.tile)
+        } else {
+            None
+        };
+        let slide = on.and_then(|s| Some((s.act.clone()?, self.grip(s, x, y)?)));
+        if !bar(e) {
+            return Some(Click { act: e.act.clone(), r: self.spot(e), slide });
+        }
+        if let Some(level) = self.level_at(e, x, y) {
+            let act = match &e.act {
+                Some(Act::Slide { device, .. }) => Some(Act::Slide { device: device.clone(), level, done: true }),
+                _ => None,
+            };
+            return Some(Click { act, r: self.spot(e), slide });
+        }
+        // (beside the slider: the tile)
+        let below = self.at(x, y).find(|b| !matches!(b.act, Some(Act::Slide { .. })) && b.tile == e.tile);
+        Some(Click { act: below.and_then(|b| b.act.clone()), r: self.spot(below.unwrap_or(e)), slide })
+    }
+
+    /// The level a slider has at this place of the window. None: it is beside the slider.
+    fn level_at(&self, e: &El, x: i32, y: i32) -> Option<u8> {
+        let r = self.spot(e);
+        let from = |b: &RECT| RECT { left: r.left + b.left, top: r.top + b.top, right: r.left + b.right, bottom: r.top + b.bottom };
+        let (at, across, low, middle, steps, face) = match &e.draw {
+            Draw::Bar(b) => {
+                if !inside(&from(&b.reach), x, y) {
+                    return None;
+                }
+                (from(&b.at), b.across, b.low, b.middle, b.steps, b.face)
+            }
+            Draw::Level { across, low, middle, steps, .. } => (r, *across, *low, *middle, *steps, Face::Plain),
+            _ => return None,
+        };
+        let (x, y) = (x.clamp(at.left, at.right - 1), y.clamp(at.top, at.bottom - 1));
+        if let Face::Cells(_) = face {
+            let cell = self.at(x, y).find(|b| matches!(b.draw, Draw::Spot) && b.tile == e.tile);
+            if let Some(Act::Slide { level, .. }) = cell.and_then(|c| c.act.as_ref()) {
+                return Some(*level);
+            }
+        }
+        // (the knob and the handle do not go all the way to the ends)
+        let end = match face {
+            Face::Line => 9.0 * self.s,
+            Face::Plain if middle.is_some() => 5.5 * self.s,
+            _ => 0.0,
+        };
+        let (long, far) = if across { (at.right - at.left, x - at.left) } else { (at.bottom - at.top, at.bottom - 1 - y) };
+        Some(windowsill::core::tiles::level_there(far as f32 + 0.5, long as f32, end, low, steps))
+    }
+
     pub fn find(&self, act: &Act) -> Option<&El> {
         let lists = self.lists();
         self.plan.els.iter().find(|e| lists == (e.zone == Zone::Over) && !matches!(e.draw, Draw::Spot) && e.act.as_ref().is_some_and(|a| same(a, act)))
@@ -598,7 +690,8 @@ impl Sheet {
         let (level, near) = (self.stands(e), self.nearness(e));
         let k = (level / 100.0).clamp(0.0, 1.0);
         let track = if hot { mix(b.track, b.ink, 0.1) } else { b.track };
-        let fill = near.map_or(b.fill, |n| (mix(track & 0xffffff, b.fill.0, n), mix(track & 0xffffff, b.fill.1, n)));
+        let full = if hot { (mix(b.fill.0, b.ink, 0.1), mix(b.fill.1, b.ink, 0.1)) } else { b.fill };
+        let fill = near.map_or(full, |n| (mix(track & 0xffffff, full.0, n), mix(track & 0xffffff, full.1, n)));
         let (long, thick) = if b.across { (w, h) } else { (h, w) };
         // from `a` to `b` along it, and across it from `c`, `d` wide
         let part = |a: f32, len: f32, c: f32, d: f32| -> (i32, i32, i32, i32) {
@@ -752,12 +845,15 @@ impl Sheet {
             };
             let side = flip.map_or(0, |f| f.1);
             let all = gone.iter().map(|e| (e, dx - side * self.plan.w)).chain(self.plan.els.iter().filter(|e| e.zone == zone).map(|e| (e, dx)));
+            // (over the icon of a tile that is a slider only the icon lights up)
+            let spot = |e: &El| matches!(e.draw, Draw::Zone { .. });
+            let zoned = self.plan.els.iter().any(|e| spot(e) && is(&self.hover, e));
             for (e, dx) in all {
                 let mut r = self.spot(e);
                 (r.left, r.right) = (r.left + dx, r.right + dx);
                 let (w, h) = (r.right - r.left, r.bottom - r.top);
                 let (cx, cy) = ((r.left + r.right) as f32 / 2.0, (r.top + r.bottom) as f32 / 2.0);
-                let hot = is(&self.hover, e) && (self.pressed.is_none() || is(&self.pressed, e));
+                let hot = is(&self.hover, e) && (self.pressed.is_none() || is(&self.pressed, e)) && (!zoned || spot(e));
                 match &e.draw {
                     Draw::Text { text, font, color, align } => {
                         let l = e.over.and_then(|over| self.plan.els.iter().find(|s| behind(s, e)).map(|s| (over, s)));
@@ -868,6 +964,11 @@ impl Sheet {
                         g.round_blend(r.left, y, w, h - down, rs, mix(color, 0xffffff, if pale { 0.4 } else { 0.05 }), mix(color, 0x000000, if pale { 0.05 } else { 0.12 }));
                     }
                     Draw::Spot => {}
+                    Draw::Zone { radius, round } => {
+                        if hot {
+                            g.round_some(r.left, r.top, w, h, radius * s, *round, if p.dark { 0xffffff } else { 0x000000 }, if is(&self.pressed, e) { 62 } else { 34 });
+                        }
+                    }
                     Draw::Outline { color, radius, width } => g.round_outline(r.left, r.top, w, h, radius * s, *color, (width * s).max(1.0)),
                     Draw::Shine { color, radius, strength } => g.round_light(r.left, r.top, w, h, radius * s, *color, *strength),
                     Draw::Bar(b) => self.bar(&g, e, b, r, hot),
@@ -893,6 +994,8 @@ impl Sheet {
                     Draw::Level { across, back, fill, radius, middle, .. } => {
                         let level = self.stands(e);
                         let near = self.nearness(e);
+                        let lit = |c: &u32| if hot { mix(*c, p.text, 0.07) } else { *c };
+                        let (back, fill) = (&lit(back), &lit(fill));
                         match (near, middle) {
                             (Some(near), Some(open)) => {
                                 g.round_rect(r.left, r.top, w, h, radius * s, mix(*back, *fill, near), 255);

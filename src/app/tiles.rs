@@ -155,6 +155,11 @@ pub fn has_page(d: &Device) -> bool {
     matches!(d.kind.as_str(), "sensor" | "weather" | cards::MACRO)
 }
 
+/// The speeds of a fan, if there are only a few of them. 0: any level will do.
+pub fn few(d: &Device) -> u32 {
+    d.steps.filter(|n| d.kind == "fan" && (2..=6).contains(n)).unwrap_or(0)
+}
+
 /// The button of a tile for what a click does not do: its icon or color, and what it does.
 pub type More = (&'static str, Option<u32>, Act);
 
@@ -414,13 +419,13 @@ impl Maker {
                 let middle = tiles::middle(d).filter(|_| usable);
                 let rest = look(p, hue, false, usable);
                 let fill = look(p, hue, true, true).back;
-                self.put(x, y, w, h, plain(&rest), tap);
+                self.put(x, y, w, h, plain(&rest), tap.clone());
                 self.put(
                     x,
                     y,
                     w,
                     h,
-                    Draw::Level { across: false, level: shown, low, middle, back: rest.back, fill, radius: ROUND },
+                    Draw::Level { across: false, level: shown, low, middle, steps: few(d), back: rest.back, fill, radius: ROUND },
                     usable.then(|| Act::Slide { device: id.into(), level, done: true }),
                 );
                 self.marks(d, &rest, (x, y, w, h), false);
@@ -438,9 +443,13 @@ impl Maker {
                 if t.show_icon {
                     let up = if t.show_name { 68.0 } else { 46.0 };
                     self.icon(x, y + h - up, w, 28.0, &icon, 25.0, over(up - 14.0));
+                    self.zone((x, y, w, h), (x + (w - 28.0) / 2.0, y + h - up, 28.0, 28.0), ROUND, tap.clone());
                 }
                 if t.show_name {
                     self.label(x, y + h - 36.0, w, &t.short, over(24.0));
+                    if !t.show_icon {
+                        self.zone((x, y, w, h), (x + 8.0, y + h - 36.0, w - 16.0, 30.0), ROUND, tap.clone());
+                    }
                 }
                 if let Some(m) = &more {
                     self.more(&l, m, x + (w - 32.0) / 2.0, y + 9.0, 32.0);
@@ -516,11 +525,12 @@ impl Maker {
                         y,
                         w,
                         h,
-                        Draw::Level { across: true, level, low, middle: tiles::middle(d), back: l.back, fill, radius: ROUND },
+                        Draw::Level { across: true, level, low, middle: tiles::middle(d), steps: few(d), back: l.back, fill, radius: ROUND },
                         Some(Act::Slide { device: id.into(), level, done: true }),
                     );
                     self.marks(d, &l, (x, y, w, h), true);
                 }
+                let zone = tap.filter(|_| slider.is_some());
                 let words = self.els.len();
                 let top = if large { y + 12.0 } else { y + (h - 40.0) / 2.0 };
                 // a scene or the like of which only the icon is left
@@ -534,6 +544,7 @@ impl Maker {
                     tx = x + 62.0;
                 } else if t.show_icon {
                     self.disc(x + edge, top, 40.0, on.disc, &icon, 40.0 * ICON, on.icon, None);
+                    self.zone((x, y, w, h), (x + edge, top, 40.0, 40.0), ROUND, zone.clone());
                     tx = x + edge + 48.0;
                 }
                 let choice = matches!(d.kind.as_str(), "select" | "input_select");
@@ -569,6 +580,10 @@ impl Maker {
                     self.text(tx, top + 21.0, tw, 18.0, &t.short, 12.0, 400, l.dim);
                 } else {
                     self.words(area, name, &state, colors);
+                }
+                if let (false, Some(name)) = (t.show_icon, name) {
+                    let wide = (measure(name, font(13.0, 600, self.s)) as f32 / self.s).min(tw);
+                    self.zone((x, y, w, h), (tx, top + 2.0, wide, 36.0), ROUND, zone);
                 }
                 if slider.is_some() {
                     let over = look(p, hue, true, true).text;
@@ -643,16 +658,31 @@ impl Maker {
         }
     }
 
+    /// The part of a tile with a slider on all of it where a click is one on the tile: `r` and a little around it,
+    /// also in a small popup.
+    pub fn zone(&mut self, tile: (f32, f32, f32, f32), r: (f32, f32, f32, f32), round: f32, tap: Option<Act>) {
+        if tap.is_none() {
+            return;
+        }
+        let grown = |at: f32, long: f32, from: f32, all: f32| {
+            let wide = (long + 8.0).max(34.0 / self.s).min(all);
+            ((at + (long - wide) / 2.0).clamp(from, from + all - wide), wide)
+        };
+        let ((x, w), (y, h)) = (grown(r.0, r.2, tile.0, tile.2), grown(r.1, r.3, tile.1, tile.3));
+        let radius = if (w - h).abs() < 1.0 { w / 2.0 } else { round };
+        self.put(x, y, w, h, Draw::Zone { radius: radius.min(h / 2.0), round: ALL }, tap);
+    }
+
     /// Thin lines where the speeds of a fan are.
     fn marks(&mut self, d: &Device, l: &Look, (x, y, w, h): (f32, f32, f32, f32), across: bool) {
-        let Some(n) = d.steps.filter(|n| d.kind == "fan" && (2..=6).contains(n)) else { return };
+        let n = few(d);
         for i in 1..n {
             let k = i as f32 / n as f32;
             let line = Draw::Box { color: clear(l.text, 0.22), border: None, radius: 0.0, hot: None };
             if across {
-                self.put(x + w * k, y + 8.0, 1.0, h - 16.0, line, None);
+                self.put(x + w * k, y + 8.0, self.hair(), h - 16.0, line, None);
             } else {
-                self.put(x + 10.0, y + h * (1.0 - k), w - 20.0, 1.0, line, None);
+                self.put(x + 10.0, y + h * (1.0 - k), w - 20.0, self.hair(), line, None);
             }
         }
     }

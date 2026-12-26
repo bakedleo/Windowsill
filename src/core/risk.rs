@@ -21,7 +21,7 @@ pub fn risk(d: &Device) -> Option<&'static str> {
 pub fn question(d: &Device, name: &str, action: &Action) -> Option<(String, &'static str)> {
     match (risk(d)?, action) {
         ("unlocking", Action::Press("unlock" | "open")) => Some((format!("Unlock {name}?"), "Unlock")),
-        ("opening", Action::Press("open")) => Some((format!("Open {name}?"), "Open")),
+        ("opening", Action::Press("open") | Action::Level(1..)) => Some((format!("Open {name}?"), "Open")),
         ("sleep", Action::Press("run")) => Some(("Put this PC to sleep?".into(), "Sleep")),
         ("hibernating", Action::Press("run")) => Some(("Hibernate this PC?".into(), "Hibernate")),
         ("restarting", Action::Press("run")) => Some(("Restart this PC?".into(), "Restart")),
@@ -44,6 +44,9 @@ mod tests {
         assert_eq!(q(&d("cover", "garage"), "open").as_deref(), Some("Open X?"));
         assert_eq!(q(&d("cover", "garage"), "close"), None);
         assert_eq!(q(&d("cover", "blind"), "open"), None);
+        // its slider opens it too
+        let to = |class: &str, l: u8| question(&d("cover", class), "X", &Action::Level(l)).is_some();
+        assert_eq!((to("garage", 40), to("garage", 0), to("blind", 40)), (true, false, false));
         assert_eq!(q(&d("button", "restart"), "run"), None);
     }
 }

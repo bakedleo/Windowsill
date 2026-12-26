@@ -11,8 +11,10 @@ the ones you use on a popup beside the clock, and arrange them as you like, on a
   <img src="docs/cards.png" alt="A page with the cards for this PC: picture, sound and power" width="300">
 </p>
 
-- A click on a tile turns the device on or off, opens or closes it, or plays and pauses.
-- Drag along a tile with a level to change it. It moves from where it is, and a fan glides to its nearest speed.
+- A click on a tile turns the device on or off, opens or closes it, or plays and pauses. On a tile with a slider,
+  click its icon for that, or its name if the icon is hidden.
+- A click on a slider sets the level at that spot, and a fan goes to its nearest speed. Dragging moves it from where
+  it is.
 - A right-click opens a small list with everything else, such as colors, presets, modes and speakers.
 - The scroll wheel turns the pages, and the name at the top lists them.
 - Before a click unlocks a door, opens a garage door or gate, or shuts the PC down, the popup asks.

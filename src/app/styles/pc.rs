@@ -102,7 +102,7 @@ impl Maker {
         };
         let (x, y, w, h) = tile;
         let (pad, gap) = match k.style {
-            _ if split => (0.0, 1.0),
+            _ if split => (0.0, self.hair()),
             Style::Line => (0.0, 7.0),
             Style::Display => (10.0, 7.0),
             _ => (12.0, 7.0),
@@ -252,7 +252,7 @@ impl Maker {
             }
             return;
         }
-        let gap = if k.fields() { 1.0 } else { 5.0 };
+        let gap = if k.fields() { self.hair() } else { 5.0 };
         let high = (r.3 - gap * (n - 1.0)) / n;
         let high = if k.fields() { high } else { high.min(46.0) };
         let top = r.1 + (r.3 - n * high - gap * (n - 1.0)) / 2.0;
@@ -327,7 +327,7 @@ impl Maker {
                 // filled from side to side, with the words on it
                 let split = k.fields();
                 let (radius, round) = if split { (k.round, corners(tile, r)) } else { (11.0, ALL) };
-                self.pane(r, k.key, radius, round, c.list());
+                self.pane(r, k.key, radius, round, None);
                 self.level(k, c, r, false, Face::Plain, (radius, round));
                 self.aligned((r.0 + 11.0, r.1, r.2 - 22.0, r.3), name, 12.5, 400, k.ink, Align::Left);
                 self.aligned((r.0 + 11.0, r.1, r.2 - 22.0, r.3), value, 13.5, 600, k.ink, Align::Right);
@@ -344,13 +344,9 @@ impl Maker {
             return;
         };
         let more = if up { 0.0 } else { ((24.0 - r.3) / 2.0).max(0.0) };
-        // (a click without a drag offers the usual values)
         let hold = (r.0, r.1 - more, r.2, r.3 + 2.0 * more);
-        if face != Face::Plain || shape.0 < 5.0 {
-            self.pane(hold, clear(k.ink, 0.0), 8.0, ALL, c.list());
-        }
         let shown = if c.muted { 0 } else { at };
-        self.bar_in(k, hold, r, up, face, shape, (shown, low, None, 0), Act::Slide { device: c.id.into(), level: at, done: true });
+        self.bar_in(k, (hold, hold), r, up, face, shape, (shown, low, None, 0), Act::Slide { device: c.id.into(), level: at, done: true });
     }
 
     fn styled_sound(&mut self, k: &Skin, t: &TileView, c: &CardView, tile: Area) {
@@ -369,18 +365,19 @@ impl Maker {
         if k.fields() {
             let high = if volume.is_none() { h } else { 44.0 * lists.len() as f32 };
             if let Some(v) = volume {
-                let row = (x, y, w, h - high - if lists.is_empty() { 0.0 } else { 1.0 });
+                let row = (x, y, w, h - high - if lists.is_empty() { 0.0 } else { self.hair() });
                 // (the keys are at the right in the style that is named after it)
                 let aside = k.style == Style::SideKeys;
                 let icon = (if aside { x + w - 62.0 } else { x }, y, 62.0, row.3);
                 self.pane(icon, k.key, k.round, corners(tile, icon), v.mute());
                 self.icon(icon.0, icon.1, icon.2, icon.3, v.icon(), 28.0, k.icon);
-                self.level_row(k, v, tile, (if aside { x } else { x + 63.0 }, y, w - 63.0, row.3), t.show_name);
+                self.level_row(k, v, tile, (if aside { x } else { x + 62.0 + self.hair() }, y, w - 62.0 - self.hair(), row.3), t.show_name);
             }
             let n = lists.len() as f32;
-            let each = (high - (n - 1.0)) / n.max(1.0);
+            let hair = self.hair();
+            let each = (high - hair * (n - 1.0)) / n.max(1.0);
             for (i, (about, now, act)) in lists.iter().enumerate() {
-                let r = (x, y + h - high + i as f32 * (each + 1.0), w, each);
+                let r = (x, y + h - high + i as f32 * (each + hair), w, each);
                 self.dropdown_in(k, tile, r, about, now, act.clone());
             }
             return;
@@ -482,7 +479,7 @@ impl Maker {
         let rows = if h > 100.0 { 2 } else { 1 };
         let per = n.div_ceil(rows).max(1);
         let (pad, gap) = match k.style {
-            Style::Split | Style::SideKeys => (0.0, 1.0),
+            Style::Split | Style::SideKeys => (0.0, self.hair()),
             Style::Keys => (8.0, 6.0),
             Style::Display => (6.0, 5.0),
             _ => (4.0, 2.0),

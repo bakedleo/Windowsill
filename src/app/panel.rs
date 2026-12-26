@@ -11,7 +11,7 @@ use crate::app::lists::{List, Shown};
 use crate::app::live::Line as LiveLine;
 use crate::app::look;
 use crate::app::pictures::Art;
-use crate::app::sheet::{El, inside, same, Grip, Plan, Sheet};
+use crate::app::sheet::{inside, same, El, Grip, Plan, Sheet};
 pub use crate::app::sheet::{Draw, Maker, Zone};
 use crate::app::sys::{mono_ms, wide};
 use crate::app::text::{self, colorref, font, measure, Align};
@@ -767,8 +767,8 @@ struct Panel {
     moving: Option<(POINT, (i32, i32), bool)>,
     /// The slider that is held.
     grip: Option<Grip>,
-    /// Until the mouse moves it is only a click on the tile.
-    tapped: bool,
+    /// The slider below the mouse: until the mouse moves it is only a click, and may be one on the icon.
+    tapped: Option<Act>,
     /// What was clicked last: a list opens beside it.
     clicked: RECT,
     /// Something is typed into the text field.
@@ -867,7 +867,7 @@ impl Panel {
     fn step(&mut self, back: bool) {
         let mut acts: Vec<Act> = vec![];
         let lists = self.lists();
-        for e in self.plan.els.iter().filter(|e| lists == (e.zone == Zone::Over) && !matches!(e.draw, Draw::Spot)) {
+        for e in self.plan.els.iter().filter(|e| lists == (e.zone == Zone::Over) && !matches!(e.draw, Draw::Spot | Draw::Zone { .. })) {
             // (a tile and the slider that covers it are one stop)
             let covers = |b: &El| b.r == e.r && b.zone == e.zone && b.act.is_some();
             if matches!(e.act, Some(Act::Slide { .. })) && self.plan.els.iter().any(|b| covers(b) && !matches!(b.act, Some(Act::Slide { .. }))) {
@@ -971,7 +971,7 @@ pub fn show(state: State, at: Option<(i32, i32)>, quiet: bool) {
         at,
         moving: None,
         grip: None,
-        tapped: false,
+        tapped: None,
         clicked: RECT::default(),
         typed: !field::is_empty(),
         wheel: (0, 0),
@@ -1244,16 +1244,18 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     }
                     return false;
                 }
-                if let (Some(Act::Slide { device, .. }), Some(grip)) = (p.pressed.clone(), p.grip) {
-                    if p.tapped && (x - grip.from.0).abs().max((y - grip.from.1).abs()) <= (5.0 * p.s) as i32 {
+                if let (Some(slide), Some(grip)) = (p.tapped.clone(), p.grip) {
+                    if grip.moved(x, y) <= (5.0 * p.s) as i32 {
                         return false;
                     }
-                    p.tapped = false;
+                    (p.pressed, p.tapped) = (Some(slide), None);
+                }
+                if let (Some(Act::Slide { device, .. }), Some(grip)) = (p.pressed.clone(), p.grip) {
                     p.held = Some(grip.level(x, y));
                     slide = p.held.map(|level| Act::Slide { device: device.clone(), level: level.round() as u8, done: false });
                     return true;
                 }
-                let h = p.hit(x, y).and_then(|e| e.act.clone());
+                let h = p.click(x, y).and_then(|c| c.act);
                 let on_graph = !p.lists() && p.plan.els.iter().any(|e| matches!(e.draw, Draw::Graph { .. }) && inside(&p.spot(e), x, y));
                 let over = on_graph.then_some(x);
                 let (dy, in_body) = (p.plan.head - p.scroll, y >= p.plan.head && y < p.h - p.plan.foot);
@@ -1286,7 +1288,16 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 if p.lists() && !inside(&p.plan.fly, x, y) {
                     return Some(Act::NotNow);
                 }
-                p.pressed = p.hit(x, y).and_then(|e| e.act.clone());
+                p.grip = None;
+                if let Some(c) = p.click(x, y) {
+                    if let Some((slide, grip)) = c.slide {
+                        // (a click beside a slider may be none at all)
+                        p.pressed = c.act.or_else(|| Some(slide.clone()));
+                        (p.grip, p.tapped) = (Some(grip), Some(slide));
+                        return None;
+                    }
+                    p.pressed = c.act;
+                }
                 if p.pressed.is_none() && !p.lists() {
                     // the free space of the popup is its handle
                     let (mut pt, mut r) = (POINT::default(), RECT::default());
@@ -1295,8 +1306,8 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     p.moving = Some((pt, (r.left, r.top), false));
                 }
                 let Some(Act::Slide { device, .. }) = p.pressed.clone() else { return None };
-                (p.grip, p.tapped) = p.hit(x, y).map_or((None, false), |e| (p.grip(e, x, y), matches!(e.draw, Draw::Level { .. } | Draw::Bar(_))));
-                p.held = p.grip.filter(|_| !p.tapped).map(|g| g.level(x, y));
+                p.grip = p.hit(x, y).and_then(|e| p.grip(e, x, y));
+                p.held = p.grip.map(|g| g.level(x, y));
                 p.held.map(|level| Act::Slide { device, level: level.round() as u8, done: false })
             });
             SetCapture(hwnd);
@@ -1322,11 +1333,11 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 let was = p.standing();
                 let held = p.held.take();
                 match p.pressed.take()? {
-                    // (a click on the tile the slider is on)
-                    Act::Slide { .. } if std::mem::take(&mut p.tapped) => {
-                        let (act, r) = p.at(x, y).find(|e| matches!(e.draw, Draw::Spot) || !matches!(e.act, Some(Act::Slide { .. }))).map(|e| (e.act.clone(), p.spot(e)))?;
-                        p.click_at(r);
-                        act
+                    // (no drag: the slider goes there, or the icon of its tile was clicked)
+                    a if p.tapped.take().is_some() => {
+                        let c = p.click(x, y)?;
+                        p.click_at(c.r);
+                        c.act.filter(|b| same(&a, b))
                     }
                     Act::Slide { device, .. } => {
                         // (from where it was let go to the step that is nearest)
@@ -1382,7 +1393,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_CAPTURECHANGED => {
             with(|p| {
                 (p.pressed, p.moving) = (None, None);
-                (p.tapped, p.held) = (false, None);
+                (p.tapped, p.held) = (None, None);
             });
             again();
             LRESULT(0)

@@ -64,7 +64,15 @@ component Box inherits Rectangle {
     border-color: Look.card-border;
 }
 
-export component PopupPage inherits Rectangle {
+export component PopupPage inherits FocusScope {
+    // (it is only asked for the keys that nothing on it wants)
+    focus-on-click: false;
+    focus-on-tab-navigation: false;
+    key-pressed(e) => {
+        if (e.text == Key.Escape && root.chosen != "" && !root.picking && !root.b-editing) { root.choose(""); return accept; }
+        return reject;
+    }
+
     // the list
     in property <[DesignRow]> rows;
     in-out property <string> filter;
@@ -93,6 +101,8 @@ export component PopupPage inherits Rectangle {
     callback page-renamed();
     in property <[DesignTile]> tiles;
     callback tile-at(int, int) -> int;
+    // the cells of the page, row by row: whether there is no tile
+    in property <[bool]> free;
     // how large the preview is against the real one
     out property <float> zoom: min(1, min((phone-room.height - 44px) / full-h, phone-room.width / full-w));
     callback zoomed();
@@ -246,6 +256,8 @@ export component PopupPage inherits Rectangle {
         triggered => { root.show-page(root.page + root.side); }
     }
 
+    // a click on nothing leaves the chosen tile
+    TouchArea { clicked => { keys.focus(); root.choose(""); } }
     PageTitle { x: 28px; y: 18px; text: "Popup"; }
     HorizontalLayout {
         x: root.width - self.width - 24px;
@@ -401,9 +413,13 @@ export component PopupPage inherits Rectangle {
                     background: Look.accent;
                     Icon { text: "\u{E724}"; font-size: 16px * root.zoom; color: Look.dark ? #101010 : #ffffff; }
                 }
-                for i in root.columns * root.lines: Rectangle {
-                    x: root.grid-x + mod(i, root.columns) * root.step;
-                    y: root.grid-y + floor(i / root.columns) * root.step;
+                for free[i] in root.free: Rectangle {
+                    property <int> across: mod(i, root.columns);
+                    property <int> down: floor(i / root.columns);
+                    // (nor through the place where a tile would go)
+                    visible: free && !(root.moving && root.over && self.across >= root.to-col && self.across < root.to-col + root.held-w && self.down >= root.to-row && self.down < root.to-row + root.held-h);
+                    x: root.grid-x + self.across * root.step;
+                    y: root.grid-y + self.down * root.step;
                     width: root.cell;
                     height: root.cell;
                     border-radius: 18px * root.zoom;
@@ -425,7 +441,8 @@ export component PopupPage inherits Rectangle {
                     y: root.grid-y + t.row * root.step;
                     width: t.w * root.step - 10px * root.zoom;
                     height: t.h * root.step - 10px * root.zoom;
-                    Image { width: parent.width; height: parent.height; source: t.picture; image-fit: fill; opacity: root.moving && root.drag == t.id ? 0.25 : 1; }
+                    // (pixel for pixel: scaled, thin lines would be lost)
+                    Image { x: round(parent.absolute-position.x / 1phx) * 1phx - parent.absolute-position.x; y: round(parent.absolute-position.y / 1phx) * 1phx - parent.absolute-position.y; width: t.picture.width * 1phx; height: t.picture.height * 1phx; source: t.picture; image-fit: fill; opacity: root.moving && root.drag == t.id ? 0.25 : 1; }
                     if t.id == root.chosen && !root.moving: Rectangle {
                         x: -3px; y: -3px;
                         width: parent.width + 6px;
@@ -521,56 +538,59 @@ export component PopupPage inherits Rectangle {
                 alignment: start;
                 spacing: 5px;
                 padding-right: 6px;
-                if root.chosen != "": VerticalLayout {
-                    spacing: 5px;
-                    SectionTitle { text: root.tile-usual; overflow: elide; }
-                    if root.is-button: Button { text: "Edit Steps"; clicked => { root.edit-button(); } }
-                    if root.monitors.length > 0: Text { text: "Monitor"; color: Look.text; }
-                    if root.monitors.length > 0: Pick { model: root.monitors; current-index: root.monitor; accessible-label: "Monitor"; selected => { root.option("monitor", self.current-index); } }
-                    if root.monitors.length > 0: Text { text: "Settings From"; color: Look.text; }
-                    if root.monitors.length > 0: Pick { model: ["Choose on the Tile", "NVIDIA", "Windows"]; current-index: root.way; accessible-label: "Settings From"; selected => { root.option("way", self.current-index); } }
-                    if root.is-card: Text { text: "Show"; color: Look.text; }
-                    if root.is-card: Rectangle {
-                        height: ceil(root.parts.length / 2) * 34px;
-                        for part[i] in root.parts: Chip {
-                            x: mod(i, 2) * (parent.width / 2 + 2px);
-                            y: floor(i / 2) * 34px;
-                            width: parent.width / 2 - 2px;
-                            text: part.name;
-                            choice: true;
-                            on: part.on;
-                            clicked => { root.option("part", i); }
+                // (a click beside its options is not one on nothing)
+                if root.chosen != "": TouchArea {
+                    VerticalLayout {
+                        spacing: 5px;
+                        SectionTitle { text: root.tile-usual; overflow: elide; }
+                        if root.is-button: Button { text: "Edit Steps"; clicked => { root.edit-button(); } }
+                        if root.monitors.length > 0: Text { text: "Monitor"; color: Look.text; }
+                        if root.monitors.length > 0: Pick { model: root.monitors; current-index: root.monitor; accessible-label: "Monitor"; selected => { root.option("monitor", self.current-index); } }
+                        if root.monitors.length > 0: Text { text: "Settings From"; color: Look.text; }
+                        if root.monitors.length > 0: Pick { model: ["Choose on the Tile", "NVIDIA", "Windows"]; current-index: root.way; accessible-label: "Settings From"; selected => { root.option("way", self.current-index); } }
+                        if root.is-card: Text { text: "Show"; color: Look.text; }
+                        if root.is-card: Rectangle {
+                            height: ceil(root.parts.length / 2) * 34px;
+                            for part[i] in root.parts: Chip {
+                                x: mod(i, 2) * (parent.width / 2 + 2px);
+                                y: floor(i / 2) * 34px;
+                                width: parent.width / 2 - 2px;
+                                text: part.name;
+                                choice: true;
+                                on: part.on;
+                                clicked => { root.option("part", i); }
+                            }
                         }
-                    }
-                    if root.named && !root.is-button: LineEdit { text <=> root.tile-name; placeholder-text: root.tile-usual; accessible-label: "Name of the Tile"; edited => { root.tile-renamed(); } }
-                    if root.has-name: Choice { text: "Show Name"; on: root.show-name; toggled(on) => { root.option("name", on ? 1 : 0); } }
-                    if root.has-icon: Choice { text: "Show Icon"; on: root.show-icon; toggled(on) => { root.option("icon", on ? 1 : 0); } }
-                    if root.named && !root.is-button: HorizontalLayout {
-                        height: 38px;
-                        spacing: 10px;
-                        Text { text: "Icon"; color: Look.text; vertical-alignment: center; horizontal-stretch: 1; }
-                        IconButton { image: root.tile-icon; clicked => { root.icon-filter = ""; root.icons-filtered(); root.picking = true; } }
-                    }
-                    if root.sizes.length > 1: Text { text: "Size"; color: Look.text; }
-                    if root.sizes.length > 1: Rectangle {
-                        height: ceil(root.sizes.length / 3) * 34px;
-                        for name[i] in root.sizes: Chip {
-                            x: mod(i, 3) * (parent.width + 4px) / 3;
-                            y: floor(i / 3) * 34px;
-                            width: (parent.width - 8px) / 3;
-                            text: name;
-                            choice: true;
-                            on: i == root.size-index;
-                            clicked => { root.set-size(i); }
+                        if root.named && !root.is-button: LineEdit { text <=> root.tile-name; placeholder-text: root.tile-usual; accessible-label: "Name of the Tile"; edited => { root.tile-renamed(); } }
+                        if root.has-name: Choice { text: "Show Name"; on: root.show-name; toggled(on) => { root.option("name", on ? 1 : 0); } }
+                        if root.has-icon: Choice { text: "Show Icon"; on: root.show-icon; toggled(on) => { root.option("icon", on ? 1 : 0); } }
+                        if root.named && !root.is-button: HorizontalLayout {
+                            height: 38px;
+                            spacing: 10px;
+                            Text { text: "Icon"; color: Look.text; vertical-alignment: center; horizontal-stretch: 1; }
+                            IconButton { image: root.tile-icon; clicked => { root.icon-filter = ""; root.icons-filtered(); root.picking = true; } }
                         }
+                        if root.sizes.length > 1: Text { text: "Size"; color: Look.text; }
+                        if root.sizes.length > 1: Rectangle {
+                            height: ceil(root.sizes.length / 3) * 34px;
+                            for name[i] in root.sizes: Chip {
+                                x: mod(i, 3) * (parent.width + 4px) / 3;
+                                y: floor(i / 3) * 34px;
+                                width: (parent.width - 8px) / 3;
+                                text: name;
+                                choice: true;
+                                on: i == root.size-index;
+                                clicked => { root.set-size(i); }
+                            }
+                        }
+                        Text { text: "Style"; color: Look.text; }
+                        Pick { model: root.tile-styles; current-index: root.tile-style; accessible-label: "Style of the Tile"; selected => { root.option("style", self.current-index); } }
+                        if root.risk != "": Choice { text: "Ask Before " + root.risk; on: root.asks; toggled(on) => { root.set-asks(on); } }
+                        Rectangle { height: 2px; }
+                        if root.is-card: Button { text: "Duplicate"; clicked => { root.option("copy", 0); } }
+                        Button { text: "Remove"; clicked => { root.take-off(root.chosen); } }
+                        Rectangle { height: 10px; }
                     }
-                    Text { text: "Style"; color: Look.text; }
-                    Pick { model: root.tile-styles; current-index: root.tile-style; accessible-label: "Style of the Tile"; selected => { root.option("style", self.current-index); } }
-                    if root.risk != "": Choice { text: "Ask Before " + root.risk; on: root.asks; toggled(on) => { root.set-asks(on); } }
-                    Rectangle { height: 2px; }
-                    if root.is-card: Button { text: "Duplicate"; clicked => { root.option("copy", 0); } }
-                    Button { text: "Remove"; clicked => { root.take-off(root.chosen); } }
-                    Rectangle { height: 10px; }
                 }
                 SectionTitle { text: "Popup"; }
                 Stepper { label: "Columns"; value: root.columns; step(up) => { root.grid-step(true, up); } }
@@ -608,10 +628,10 @@ export component PopupPage inherits Rectangle {
 
     // what is held
     if root.moving: Image {
-        x: root.mx - root.hx;
-        y: root.my - root.hy;
-        width: root.held-width;
-        height: root.held-height;
+        x: round((root.mx - root.hx) / 1phx) * 1phx;
+        y: round((root.my - root.hy) / 1phx) * 1phx;
+        width: root.held.width * 1phx;
+        height: root.held.height * 1phx;
         source: root.held;
         image-fit: fill;
         opacity: root.over ? 0.92 : 0.55;

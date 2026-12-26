@@ -641,6 +641,9 @@ impl App {
                 DesignTile { id: s(&t.device), picture: self.picture(w, &self.tile_view(t)), col: t.col as i32, row: t.row as i32, w: cw as i32, h: ch as i32 }
             })
             .collect();
+        let taken = |c: usize, r: usize| tiles.iter().any(|t: &DesignTile| (t.col..t.col + t.w).contains(&(c as i32)) && (t.row..t.row + t.h).contains(&(r as i32)));
+        let free = (0..popup.rows).flat_map(|r| (0..popup.columns).map(move |c| (c, r))).map(|(c, r)| !taken(c, r)).collect();
+        renew(w.get_d_free(), free, |m| w.set_d_free(m));
         renew(w.get_d_tiles(), tiles, |m| w.set_d_tiles(m));
         w.set_d_can_undo(!self.design.undo.is_empty());
         w.set_d_can_redo(!self.design.redo.is_empty());

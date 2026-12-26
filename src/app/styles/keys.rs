@@ -95,7 +95,7 @@ impl Maker {
             Size::Row if w.list() && w.usable => self.row_options(k, w),
             _ => keys.into_iter().map(|x| (x, if screen { 42.0 } else { 48.0 })).collect(),
         };
-        let (edge, gap) = if screen { (if size == Size::Small { 4.0 } else { 5.0 }, 5.0) } else { (0.0, 1.0) };
+        let (edge, gap) = if screen { (if size == Size::Small { 4.0 } else { 5.0 }, 5.0) } else { (0.0, self.hair()) };
         let inner = (tile.0 + edge, tile.1 + edge, tile.2 - 2.0 * edge, tile.3 - 2.0 * edge);
         let n = keys.len() as f32;
         let across: f32 = keys.iter().map(|x| x.1).sum::<f32>() + gap * (n - 1.0);
@@ -144,7 +144,7 @@ impl Maker {
             };
             self.button_in(k, one, x, if screen { k.key_round } else { k.round }, if screen { ALL } else { corners(tile, one) }, false);
             if !screen {
-                let line = if down { (one.0, one.1 + one.3, one.2, 1.0) } else { (one.0 + one.2, one.1, 1.0, one.3) };
+                let line = if down { (one.0, one.1 + one.3, one.2, gap) } else { (one.0 + one.2, one.1, gap, one.3) };
                 if i + 1 < keys.len() {
                     self.pane(line, k.line, 0.0, ALL, None);
                 }
@@ -152,7 +152,7 @@ impl Maker {
             at += gap + if down { one.3 } else { one.2 };
         }
         if !screen {
-            let line = if size == Size::Tall { (area.0, area.1 - 1.0, area.2, 1.0) } else { (area.0 - 1.0, area.1, 1.0, area.3) };
+            let line = if size == Size::Tall { (area.0, area.1 - gap, area.2, gap) } else { (area.0 - gap, area.1, gap, area.3) };
             self.pane(line, k.line, 0.0, ALL, None);
         }
         body
@@ -166,7 +166,18 @@ impl Maker {
         let r = if up { (x + bw - THICK - 1.0, y, THICK + 1.0, h) } else { (x, y, bw, THICK) };
         if is_slider(w, k.style) {
             let steps = w.slide.as_ref().map_or(0, |s| s.steps);
-            return self.slide_on(k, w, tile, r, up, if steps > 0 || w.slide.as_ref().is_some_and(|s| s.middle.is_some()) { Face::Cells(1) } else { Face::Plain }, (0.0, ALL));
+            // (it is thin: a click near it will do)
+            let near = 18.0f32.max(15.0 / self.s);
+            let reach = if up { (x + bw - near - 8.0, y, near + 8.0, h) } else { (x, y, bw, near) };
+            return self.slide_on(
+                k,
+                w,
+                (tile, reach),
+                r,
+                up,
+                if steps > 0 || w.slide.as_ref().is_some_and(|s| s.middle.is_some()) { Face::Cells(1) } else { Face::Plain },
+                (0.0, ALL),
+            );
         }
         self.pane(r, k.track, 0.0, ALL, None);
         let part = match &w.slide {

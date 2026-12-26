@@ -400,6 +400,13 @@ pub fn level(d: &Device) -> Option<(u8, u8)> {
     }
 }
 
+/// The level `far` from where a slider begins. A click on a fan with a few speeds never turns it off.
+pub fn level_there(far: f32, long: f32, end: f32, low: u8, steps: u32) -> u8 {
+    let level = ((far - end) / (long - 2.0 * end).max(1.0) * 100.0).round().clamp(0.0, 100.0) as u8;
+    let least = if steps > 0 { (100.0 / steps as f32).round() as u8 } else { low };
+    level.max(least)
+}
+
 /// Where on its slider a cover is open, if that is not at the end: it closes both ways from there.
 pub fn middle(d: &Device) -> Option<u8> {
     d.only_tilt().map(|t| t.open).filter(|at| *at < 100)
@@ -645,6 +652,21 @@ mod tests {
         // each once, the usual one first
         assert_eq!(STYLES[0].0, Style::default());
         assert!((1..STYLES.len()).all(|i| !STYLES[..i].iter().any(|s| s.0 == STYLES[i].0)));
+    }
+
+    #[test]
+    fn a_click_sets_the_level_that_is_there() {
+        assert_eq!(level_there(50.0, 100.0, 0.0, 1, 0), 50);
+        assert_eq!(level_there(0.5, 162.0, 0.0, 1, 0), 1);
+        assert_eq!(level_there(0.5, 162.0, 0.0, 0, 0), 0);
+        assert_eq!(level_there(161.5, 162.0, 0.0, 0, 0), 100);
+        // a knob does not go all the way
+        assert_eq!(level_there(5.0, 100.0, 9.0, 0, 0), 0);
+        assert_eq!(level_there(50.0, 100.0, 9.0, 0, 0), 50);
+        assert_eq!(level_there(95.0, 100.0, 9.0, 0, 0), 100);
+        // and a fan stays on
+        assert_eq!(level_there(2.0, 100.0, 0.0, 0, 3), 33);
+        assert_eq!(level_there(60.0, 100.0, 0.0, 0, 3), 60);
     }
 
     #[test]

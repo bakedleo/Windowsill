@@ -1306,6 +1306,20 @@ impl App {
         })
     }
 
+    /// A slider can open a garage door too: then the question comes first, and the slider goes back.
+    fn asks_to_open(&mut self, device: &str, level: u8) -> bool {
+        let stands = self.home.known().find(|k| k.0 == device).and_then(|k| k.1.level).unwrap_or(0);
+        let Some((action, _)) = self.level(device, level).filter(|_| level > stands) else { return false };
+        if !self.asks(device, &action) {
+            return false;
+        }
+        let (seq, now) = (self.next_seq(), sys::mono_ms());
+        self.home.wish(device, &action, seq, now);
+        self.home.answered(seq, false, now);
+        self.list = Some(List::Ask(device.into(), action));
+        true
+    }
+
     /// While a slider moves, only some of its steps are sent, and always the last one.
     fn slide(&mut self, device: String, level: u8, done: bool) {
         let now = sys::mono_ms();
@@ -1445,10 +1459,19 @@ impl App {
                 panel::dismiss();
                 self.open_settings(Some(PAGE_UPDATES));
             }
-            Act::Slide { device, level, done } => self.slide(device, level, done),
+            Act::Slide { device, level, done } => {
+                if done && self.asks_to_open(&device, level) {
+                    return self.refresh();
+                }
+                self.slide(device, level, done);
+            }
             Act::Nudge { device, level, up } => {
                 let steps = self.device(&device).and_then(|d| d.steps);
-                self.slide(device, nudged(level, steps, up), true);
+                let level = nudged(level, steps, up);
+                if self.asks_to_open(&device, level) {
+                    return self.refresh();
+                }
+                self.slide(device, level, true);
             }
             Act::TryAgain => self.try_now(),
             Act::Close => self.close_panel(),

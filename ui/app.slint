@@ -242,6 +242,7 @@ export component SettingsWindow inherits Window {
     in property <string> d-nothing;
     callback d-filtered();
     in property <int> d-columns: 4;
+    in property <[bool]> d-free;
     in property <bool> d-ask;
     in property <int> d-bar;
     callback d-set-bar(int);
@@ -676,6 +677,7 @@ export component SettingsWindow inherits Window {
                 conn-state: root.conn-state;
                 filtered => { root.d-filtered(); }
                 columns: root.d-columns;
+                free: root.d-free;
                 ask: root.d-ask;
                 bar: root.d-bar;
                 set-bar(a) => { root.d-set-bar(a); }

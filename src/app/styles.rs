@@ -1258,11 +1258,13 @@ impl Maker {
         // the keys have a part of it for themselves
         let whole = tile;
         let tile = self.keys_aside(&k, &w, whole);
+        // (then a click on its icon is one on the tile, or one on its name)
+        let filled = is_slider(&w, k.style) && k.style != Style::Line;
         if k.style == Style::Line {
             self.edge_line(&k, &w, tile);
-        } else if is_slider(&w, k.style) {
+        } else if filled {
             // the tile itself is the slider
-            self.slide_on(&k, &w, tile, tile, matches!(t.size, Size::Tall | Size::Large), Face::Plain, (k.round, corners(whole, tile)));
+            self.slide_on(&k, &w, (tile, tile), tile, matches!(t.size, Size::Tall | Size::Large), Face::Plain, (k.round, corners(whole, tile)));
         }
         // (its cover is behind the words)
         let covered = k.style == Style::SideKeys && t.size == Size::Large && w.media() && w.usable && t.show_icon;
@@ -1271,9 +1273,12 @@ impl Maker {
         }
         let edge = k.style == Style::Number && t.size == Size::Wide && main == Main::Slide;
         if edge {
-            self.slide_on(&k, &w, tile, (tile.0, tile.1 + tile.3 - 5.0, tile.2, 5.0), false, Face::Edge, (k.round, ALL));
+            let high = 18.0f32.max(15.0 / self.s);
+            self.slide_on(&k, &w, (tile, (tile.0, tile.1 + tile.3 - high, tile.2, high)), (tile.0, tile.1 + tile.3 - 5.0, tile.2, 5.0), false, Face::Edge, (k.round, ALL));
         }
+        let hair = self.hair();
         let (plan, (pad, gap)) = plan(k.style, &w, main, side);
+        let gap = if k.style == Style::Split { (hair, hair) } else { gap };
         let inner = (tile.0 + pad.3, tile.1 + pad.0, tile.2 - pad.1 - pad.3, tile.3 - pad.0 - pad.2);
         // a name on two lines of a small tile: the icon makes room
         let mut lines = k.words(&w);
@@ -1322,6 +1327,7 @@ impl Maker {
         };
         let named = |name: &str| plan.split([' ', ':', '/', '|']).any(|n| n == name);
         // (nothing would be left in a style that shows no icon)
+        let on_name = filled && w.name.is_some() && !(t.show_icon && (named("ic") || named("ar")));
         let bare = lines.is_empty() && k.value_size(&w).is_none() && main == Main::None;
         let (plan, inner) = if bare && !named("ic") && t.show_icon { ("ic: 1fr", inner) } else { (plan, inner) };
         // (without a name the value stands beside the icon)
@@ -1373,6 +1379,9 @@ impl Maker {
             if split && !matches!(name, "ar") {
                 let back = if name == "ic" || lit && name == "tx" { k.disc.unwrap_or(k.key) } else { k.key };
                 self.pane(r, back, k.round, round, if matches!(name, "ic" | "tx") && !held { w.tap.clone() } else { None });
+                if held && matches!(name, "ic" | "tx" | "vl") {
+                    self.put(r.0, r.1, r.2, r.3, Draw::Zone { radius: k.round, round }, w.tap.clone());
+                }
             }
             match name {
                 "ic" => {
@@ -1389,8 +1398,16 @@ impl Maker {
                     }
                     let size = if k.disc.is_none() { spot.2 * 0.7 } else { spot.2 * ICON };
                     self.icon(spot.0, spot.1, spot.2, spot.3, &w.icon, size, k.icon);
+                    if filled {
+                        self.zone(tile, spot, 12.0, w.tap.clone());
+                    }
                 }
-                "ar" => self.art(&k, &w, whole, r),
+                "ar" => {
+                    self.art(&k, &w, whole, r);
+                    if filled {
+                        self.zone(tile, r, 12.0, w.tap.clone());
+                    }
+                }
                 "tx" => {
                     let edge = if small {
                         (3.0, 6.0)
@@ -1404,7 +1421,10 @@ impl Maker {
                     let aside = if t.size == Size::Wide { (24.0, 48.0) } else { (6.0, 36.0) };
                     let r =
                         if k.style == Style::Ambient && ac && (t.size == Size::Wide || w.media() && t.size == Size::Large) { (r.0 + aside.0, r.1, r.2 - aside.1, r.3) } else { r };
-                    self.put_words(&k, &w, &lines, r);
+                    let words = self.put_words(&k, &w, &lines, r);
+                    if on_name {
+                        self.zone(tile, words, 10.0, w.tap.clone());
+                    }
                 }
                 "vl" => self.value(&k, &w, r),
                 "pr" => self.main(&k, &w, main, tile, r),
@@ -1449,7 +1469,8 @@ impl Maker {
             (Style::Display, Some(back)) => self.put(x, y, bw, h, Draw::Raised { color: back, radius: k.round, lifted: true }, tap),
             (Style::Split | Style::SideKeys, _) => {
                 self.pane((x, y, bw, h), clear(k.line, 0.0), k.round, ALL, tap);
-                self.pane((x + 1.0, y + 1.0, bw - 2.0, h - 2.0), k.line, k.round - 1.0, ALL, None);
+                let hair = self.hair();
+                self.pane((x + hair, y + hair, bw - 2.0 * hair, h - 2.0 * hair), k.line, k.round - hair, ALL, None);
             }
             (_, back) => {
                 let lifted = matches!(k.style, Style::Fill | Style::Rail);
@@ -1489,7 +1510,8 @@ impl Maker {
         out
     }
 
-    fn put_words(&mut self, k: &Skin, w: &What, lines: &[Phrase], r: Area) {
+    /// Returns where they are.
+    fn put_words(&mut self, k: &Skin, w: &What, lines: &[Phrase], r: Area) -> Area {
         // name and the rest beside each other
         if k.style == Style::Number && w.usable && matches!(w.t.size, Size::Large) && !w.media() && !w.list() && w.is(&["climate", "humidifier", "sensor", "weather"]) {
             let rest = self.wide(&w.more_words, 12.0, 400);
@@ -1499,7 +1521,7 @@ impl Maker {
             if let Some(l) = lines.first() {
                 self.aligned((r.0, r.1, r.2 - rest - 4.0, r.3), &l.text, l.size, l.weight, l.color, Align::Left);
             }
-            return;
+            return r;
         }
         let lines = self.settle(lines, r.2, r.3.max(if matches!(w.t.size, Size::Small) { 1000.0 } else { 0.0 }));
         let high: f32 = lines.iter().map(|l| l.size * LINE).sum();
@@ -1509,11 +1531,14 @@ impl Maker {
             y = r.1;
         }
         let align = if k.centered(w) { Align::Center } else { Align::Left };
+        let wide = lines.iter().map(|l| self.wide_in(&l.text, l.size, l.weight, l.mono)).fold(0.0, f32::max).min(r.2);
+        let there = (if align == Align::Center { r.0 + (r.2 - wide) / 2.0 } else { r.0 }, y, wide, high);
         for l in lines {
             let h = l.size * LINE;
             self.written((r.0, y - 1.0, r.2, h + 2.0), &l.text, l.size, l.weight, l.mono, l.color, align);
             y += h;
         }
+        there
     }
 
     fn value_wide(&self, k: &Skin, w: &What, size: f32) -> f32 {
@@ -1548,9 +1573,9 @@ impl Maker {
         self.written((x + first + 2.0, y + (size - small) * 0.41, all - first + 4.0, h), &w.value.1, small, if mono { 400 } else { 600 }, mono, color, Align::Left);
     }
 
-    /// A slider. `hold`: where it can be taken hold of.
+    /// A slider. `hold`: where it can be taken hold of, `reach`: where a click sets it.
     #[allow(clippy::too_many_arguments)]
-    fn slide_on(&mut self, k: &Skin, w: &What, hold: Area, r: Area, up: bool, face: Face, (radius, round): (f32, Corners)) {
+    fn slide_on(&mut self, k: &Skin, w: &What, (hold, reach): (Area, Area), r: Area, up: bool, face: Face, (radius, round): (f32, Corners)) {
         let Some(s) = &w.slide else { return };
         let act = Act::Slide { device: w.id.into(), level: s.level, done: true };
         if let Face::Cells(rows) = face {
@@ -1562,14 +1587,24 @@ impl Maker {
                 self.put(r.0 + c.0 - 1.5, r.1 + c.1 - 1.5, c.2 + 3.0, c.3 + 3.0, Draw::Spot, Some(Act::Slide { device: w.id.into(), level, done: true }));
             }
         }
-        self.bar_in(k, hold, r, up, face, (radius, round), (s.level, s.low, s.middle, s.steps), act);
+        self.bar_in(k, (hold, reach), r, up, face, (radius, round), (s.level, s.low, s.middle, s.steps), act);
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn bar_in(&mut self, k: &Skin, hold: Area, r: Area, up: bool, face: Face, (radius, round): (f32, Corners), (level, low, middle, steps): (u8, u8, Option<u8>, u32), act: Act) {
+    fn bar_in(
+        &mut self,
+        k: &Skin,
+        (hold, reach): (Area, Area),
+        r: Area,
+        up: bool,
+        face: Face,
+        (radius, round): (f32, Corners),
+        (level, low, middle, steps): (u8, u8, Option<u8>, u32),
+        act: Act,
+    ) {
         let px = |v: f32, from: f32| self.px(v) - self.px(from);
-        let at = RECT { left: px(r.0, hold.0), top: px(r.1, hold.1), right: px(r.0 + r.2, hold.0), bottom: px(r.1 + r.3, hold.1) };
-        let bar = Bar { face, across: !up, level, low, middle, steps, track: k.track, fill: k.fill, ink: k.ink, radius, round, at };
+        let seen = |r: Area| RECT { left: px(r.0, hold.0), top: px(r.1, hold.1), right: px(r.0 + r.2, hold.0), bottom: px(r.1 + r.3, hold.1) };
+        let bar = Bar { face, across: !up, level, low, middle, steps, track: k.track, fill: k.fill, ink: k.ink, radius, round, at: seen(r), reach: seen(reach) };
         self.put(hold.0, hold.1, hold.2, hold.3, Draw::Bar(bar), Some(act));
     }
 
@@ -1594,7 +1629,18 @@ impl Maker {
         // (a thin one can be held a little beside it as well)
         let more = if up { 0.0 } else { ((26.0 - at.3) / 2.0).max(0.0) };
         let hold = if whole { tile } else { (at.0, at.1 - more, at.2, at.3 + 2.0 * more) };
-        self.slide_on(k, w, hold, at, up, face, (if k.style == Style::Split { k.round } else { radius }, round));
+        // a click sets it on it and around it, as far as nothing else is there
+        let reach = match w.t.size {
+            _ if k.style == Style::Split || !whole => hold,
+            Size::Tall => (tile.0, at.1 - 3.0, tile.2, at.3 + 6.0),
+            Size::Row => (at.0 - 4.0, tile.1, tile.0 + tile.2 - at.0 + 4.0, tile.3),
+            _ => {
+                let top = at.1 + at.3 / 2.0 - (at.3 / 2.0 + 2.0).max(13.0);
+                (tile.0, top, tile.2, tile.1 + tile.3 - top)
+            }
+        };
+        let reach = if k.style == Style::Split { at } else { reach };
+        self.slide_on(k, w, (hold, reach), at, up, face, (if k.style == Style::Split { k.round } else { radius }, round));
         if matches!(face, Face::Cells(_)) && w.t.size == Size::Large && steps > 0 && w.keys.len() == steps as usize {
             let lit = w.keys.iter().position(|x| x.chosen);
             for (i, c) in cells(w.keys.len(), 1, true, (at.2, at.3), 3.0).into_iter().enumerate() {
@@ -1746,7 +1792,7 @@ impl Maker {
         let dim = if bare { k.dim } else { dim };
         let pad: f32 = if bare { 2.0 } else { 11.0 };
         if bare {
-            self.pane((r.0, r.1 + r.3 - 1.0, r.2, 1.0), k.line, 0.0, ALL, None);
+            self.pane((r.0, r.1 + r.3 - self.hair(), r.2, self.hair()), k.line, 0.0, ALL, None);
         }
         let end = r.0 + r.2 - pad.min(8.0) - 17.0;
         self.icon(end + 1.0, r.1, 16.0, r.3, "chevron-down", 16.0, ink);
@@ -1793,7 +1839,7 @@ impl Maker {
     fn keys_in(&mut self, k: &Skin, all: &[Key], tile: Area, r: Area, down: bool) {
         let split = k.fields();
         let gap = match k.style {
-            Style::Split | Style::SideKeys => 1.0,
+            Style::Split | Style::SideKeys => self.hair(),
             Style::Ruler => 0.0,
             Style::Rail => 3.0,
             _ => 5.0,
@@ -1818,7 +1864,8 @@ impl Maker {
         if !k.fields() || i + 1 >= n {
             return;
         }
-        let line = if down { (all.0, one.1 + one.3, all.2, 1.0) } else { (one.0 + one.2, one.1, 1.0, one.3) };
+        let hair = self.hair();
+        let line = if down { (all.0, one.1 + one.3, all.2, hair) } else { (one.0 + one.2, one.1, hair, one.3) };
         self.pane(line, k.line, 0.0, ALL, None);
     }
 
@@ -1836,7 +1883,7 @@ impl Maker {
             for (i, (x, icon, up)) in [(r.0, "minus", false), (r.0 + r.2 - side, "plus", true)].into_iter().enumerate().filter(|_| *usable) {
                 let one = (x, r.1, side, r.3);
                 self.button_in(k, one, &button(icon, up), k.round, corners(tile, one), false);
-                self.pane((if i == 0 { x + side } else { x - 1.0 }, r.1, 1.0, r.3), k.line, 0.0, ALL, None);
+                self.pane((if i == 0 { x + side } else { x - self.hair() }, r.1, self.hair(), r.3), k.line, 0.0, ALL, None);
             }
             return self.tight((r.0 + side + 2.0, r.1, r.2 - 2.0 * side - 4.0, r.3), value, if large { 24.0 } else { 19.0 }, 600, color);
         }
@@ -1919,7 +1966,7 @@ impl Maker {
 
     fn option_gap(&self, k: &Skin) -> f32 {
         match k.style {
-            Style::Split => 1.0,
+            Style::Split => self.hair(),
             Style::Ruler => 0.0,
             _ => 5.0,
         }
@@ -1972,7 +2019,7 @@ impl Maker {
         }
         let all = w.few_options();
         let (gap, high) = match k.style {
-            Style::Split => (1.0, 1000.0),
+            Style::Split => (self.hair(), 1000.0),
             Style::Number => (4.0, 27.0),
             Style::Display => (4.0, 60.0),
             Style::Ruler => (6.0, 29.0),
@@ -1989,10 +2036,10 @@ impl Maker {
             let one = (r.0 + (i % 2) as f32 * (wide + gap), top + (i / 2) as f32 * (h + down), if alone { r.2 } else { wide }, h);
             if split {
                 if i % 2 == 0 && !alone {
-                    self.pane((one.0 + wide, one.1, 1.0, h), k.line, 0.0, ALL, None);
+                    self.pane((one.0 + wide, one.1, gap, h), k.line, 0.0, ALL, None);
                 }
                 if i % 2 == 0 && i > 0 {
-                    self.pane((r.0, one.1 - 1.0, r.2, 1.0), k.line, 0.0, ALL, None);
+                    self.pane((r.0, one.1 - gap, r.2, gap), k.line, 0.0, ALL, None);
                 }
             }
             self.button_in(k, one, o, if split { k.round } else { k.key_round.min(h / 2.0) }, if split { corners(tile, one) } else { ALL }, false);
@@ -2046,7 +2093,7 @@ impl Maker {
         for (i, (day, d)) in days.into_iter().take(n).enumerate() {
             let x = r.0 + i as f32 * each;
             if i > 0 && matches!(k.style, Style::Split | Style::Ruler) {
-                let line = if split { (x, r.1, 1.0, r.3) } else { (x, top, 1.0, high) };
+                let line = if split { (x, r.1, self.hair(), r.3) } else { (x, top, self.hair(), high) };
                 self.pane(line, k.line, 0.0, ALL, None);
             }
             self.aligned((x, top, each, 16.0), &day.format("%a").to_string(), 12.0, 400, k.dim, Align::Center);

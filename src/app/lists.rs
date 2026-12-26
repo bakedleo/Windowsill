@@ -355,7 +355,7 @@ impl Maker {
         let slide = Act::Slide { device: device.into(), level, done: true };
         // (on a tile that has the same color it has to stand out)
         let fill = if l.back == full.back { mix(full.back, l.disc, 0.45) } else { full.back };
-        self.put(x, y, w, h, Draw::Level { across: true, level, low, middle: None, back: l.key, fill, radius: 11.0 }, Some(slide));
+        self.put(x, y, w, h, Draw::Level { across: true, level, low, middle: None, steps: 0, back: l.key, fill, radius: 11.0 }, Some(slide));
         let words = self.els.len();
         let f = font(12.5, 600, self.s);
         let room = measure(value, f) as f32 / self.s + 4.0;
