@@ -109,3 +109,10 @@ foreach ($f in @($zip, "$zip.sha256", "$zip.minisig", $setup, "$setup.sha256", "
 }
 $token = $null
 Write-Host "published: https://git.szehner.com/claude/windowsill/releases/tag/$tag"
+
+# What tests and trials have built since the last release only takes up space: it grows by gigabytes a day
+$debug = Join-Path (Get-Location) "target\debug"
+if (Test-Path $debug) {
+    Remove-Item $debug -Recurse -Force -Confirm:$false -ErrorAction SilentlyContinue
+    if (Test-Path $debug) { Write-Host "some of the old debug build is in use and stays" } else { Write-Host "old debug build cleared" }
+}
