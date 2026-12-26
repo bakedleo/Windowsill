@@ -21,6 +21,7 @@ mod app {
     pub mod decoder;
     pub mod designer;
     pub mod ears;
+    pub mod faces;
     pub mod field;
     pub mod film;
     pub mod frame;

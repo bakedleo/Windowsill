@@ -1,6 +1,7 @@
 //! The popup itself in the style that new tiles get: its colors, the edge of its window, the buttons above the tiles,
 //! the marks of the pages below them, and the text box of the assistant with its button.
 
+use crate::app::faces::Weave;
 use crate::app::look::{self, tone, Light};
 use crate::app::paint::{Corners, ALL};
 use crate::app::panel::{Act, Draw, Maker};
@@ -29,9 +30,19 @@ pub fn palette(p: &Palette, style: Style) -> Palette {
         Style::Ruler | Style::Line => mix(q.bg, if q.dark { 0 } else { WHITE }, pick(0.16, 0.6)),
         Style::Keys => mix(q.bg, 0, pick(0.24, 0.07)),
         Style::Display => mix(q.bg, 0, pick(0.32, 0.12)),
-        Style::Classic | Style::Number | Style::Rail | Style::Split | Style::Cells | Style::SideKeys => return q,
+        Style::Fader => mix(q.bg, 0, pick(0.14, 0.10)),
+        _ => return q,
     };
     Palette { bg, line: mix(bg, q.text, pick(0.16, 0.10)), ..q }
+}
+
+/// What the background is made of.
+pub fn weave(p: &Palette, style: Style) -> Option<Weave> {
+    match style {
+        Style::Fader => Some(Weave::Lines(mix(p.bg, WHITE, if p.dark { 0.025 } else { 0.22 }))),
+        Style::Dots => Some(Weave::Dots(mix(p.bg, p.text, if p.dark { 0.13 } else { 0.16 }))),
+        _ => None,
+    }
 }
 
 /// The line around the window.
@@ -39,7 +50,7 @@ pub fn edge(p: &Palette, style: Style) -> u32 {
     match style {
         Style::Fill | Style::Ambient => mix(p.bg, p.accent, 0.14),
         Style::Ruler | Style::Line => mix(p.bg, p.text, 0.42),
-        Style::Keys | Style::Display => mix(p.bg, 0, 0.45),
+        Style::Keys | Style::Display | Style::Fader => mix(p.bg, 0, 0.45),
         Style::Split => mix(p.bg, p.text, 0.26),
         _ => mix(p.line, p.text, 0.06),
     }
@@ -49,7 +60,7 @@ pub fn edge(p: &Palette, style: Style) -> u32 {
 pub fn corners(style: Style) -> (DWM_WINDOW_CORNER_PREFERENCE, f32) {
     match style {
         Style::Line => (DWMWCP_DONOTROUND, 0.0),
-        Style::Ruler | Style::Cells => (DWMWCP_ROUNDSMALL, 4.0),
+        Style::Ruler | Style::Cells | Style::Fader | Style::Dots => (DWMWCP_ROUNDSMALL, 4.0),
         _ => (DWMWCP_ROUND, 8.0),
     }
 }
@@ -81,8 +92,18 @@ fn field(p: &Palette, style: Style) -> Field {
         }
         Style::Ruler | Style::Line => Field { back: None, button: (clear(p.text, 0.0), p.accent), ..base },
         Style::Keys => Field { back: Some(pick(mix(p.bg, 0, 0.4), mix(p.bg, 0, 0.05))), ..base },
+        Style::Fader => Field { back: Some(pick(mix(p.bg, 0, 0.55), mix(p.bg, 0, 0.13))), button: (glowing(p), 0x14191b), ..base },
         Style::Display => Field { back: Some(SCREEN), text: ink(p), ..base },
         _ => base,
+    }
+}
+
+/// Something with light in it, on a mixing desk.
+fn glowing(p: &Palette) -> u32 {
+    if p.dark {
+        mix(tone(p.accent), WHITE, 0.1)
+    } else {
+        mix(p.accent, WHITE, 0.5)
     }
 }
 
@@ -104,7 +125,7 @@ pub fn typing(p: &Palette, style: Style, s: f32) -> (Font, u32, u32) {
 
 /// The buttons in the top bar are seen before the mouse is on them.
 pub fn seen(style: Style) -> bool {
-    matches!(style, Style::Split | Style::SideKeys | Style::Keys | Style::Display)
+    matches!(style, Style::Split | Style::SideKeys | Style::Keys | Style::Display | Style::Rider | Style::Fader)
 }
 
 impl Maker {
@@ -123,6 +144,9 @@ impl Maker {
             // (what is behind them all is the line between two)
             let line = mix(p.card, p.text, if p.dark { 0.3 } else { 0.18 });
             self.pane((x + 1.0, y, n as f32 * STEP - 4.0, HIGH), line, 10.0, ALL, None);
+        }
+        if style == Style::Rider && n > 0 {
+            self.pane((x + 1.0, y, n as f32 * STEP - 4.0, HIGH), p.card, HIGH / 2.0, ALL, None);
         }
         for (i, (icon, color, act)) in all.into_iter().enumerate() {
             let at = x + i as f32 * STEP;
@@ -147,7 +171,15 @@ impl Maker {
                     let key = mix(p.card, p.text, if p.dark { 0.12 } else { 0.03 });
                     self.put(at + 1.0, y + 1.0, w - 2.0, HIGH - 2.0, Draw::Raised { color: key, radius: 9.0, lifted: style == Style::Keys }, Some(act));
                 }
+                Style::Fader => {
+                    let key = mix(p.card, if p.dark { WHITE } else { p.text }, if p.dark { 0.15 } else { 0.0 });
+                    self.put(at + 1.0, y + 2.0, w - 2.0, HIGH - 5.0, Draw::Raised { color: key, radius: 6.0, lifted: true }, Some(act));
+                }
+                Style::Rider => self.pane((at + 1.0, y, w, HIGH), clear(p.text, 0.0), HIGH / 2.0, ALL, Some(act)),
                 _ => {
+                    if style == Style::Ticket && !first {
+                        self.put(at - 2.0, y + 6.0, 2.0, HIGH - 12.0, Draw::Dashes { color: mix(p.bg, p.text, 0.3), down: true }, None);
+                    }
                     let radius = match style {
                         Style::Line | Style::Ruler | Style::Cells => 4.0,
                         Style::Ambient => HIGH / 2.0,
@@ -156,7 +188,7 @@ impl Maker {
                     self.put(at, y, w, HIGH, Draw::Box { color: p.bg, border: None, radius, hot: Some(p.hover) }, Some(act));
                 }
             }
-            self.icon(at, y, w, HIGH, icon, if matches!(style, Style::Keys | Style::Display) { 18.0 } else { 20.0 }, color);
+            self.icon(at, y, w, HIGH, icon, if matches!(style, Style::Keys | Style::Display | Style::Fader) { 18.0 } else { 20.0 }, color);
         }
     }
 
@@ -181,6 +213,7 @@ impl Maker {
             Style::Number => (20.0, 700, false, p.text),
             Style::Line => (16.0, 400, false, p.text),
             Style::Display => (14.0, 600, true, ink(p)),
+            Style::Dots => (14.0, 700, true, p.text),
             _ => (15.0, 600, false, p.text),
         }
     }
@@ -191,6 +224,14 @@ impl Maker {
             Style::Rail => self.pane((18.0, 19.0, 5.0, 19.0), color, 2.5, ALL, None),
             Style::Cells => self.pane((17.0, 23.5, 10.0, 10.0), color, 2.5, ALL, None),
             Style::Ruler | Style::Line => self.put(17.0, 24.0, 9.0, 9.0, Draw::Outline { color, radius: 4.5, width: 2.0 }, None),
+            Style::Switch => {
+                self.pane((15.0, 22.0, 24.0, 14.0), color, 7.0, ALL, None);
+                self.put(27.0, 24.0, 10.0, 10.0, Draw::Dot { color: WHITE }, None);
+            }
+            Style::Fader => {
+                self.put(18.0, 24.0, 9.0, 9.0, Draw::Glow { color, radius: 4.5 }, None);
+                self.put(18.0, 24.0, 9.0, 9.0, Draw::Dot { color: mix(color, WHITE, 0.25) }, None);
+            }
             Style::Display => self.put(22.0, 24.0, 8.0, 8.0, Draw::Dot { color: mix(color, WHITE, 0.3) }, None),
             _ => self.put(17.0, 24.0, 9.0, 9.0, Draw::Dot { color }, None),
         }
@@ -202,10 +243,13 @@ impl Maker {
         let rest = mix(p.bg, p.text, 0.28);
         let a = if p.dark { tone(p.accent) } else { p.accent };
         let hair = self.hair();
+        if style == Style::Rider {
+            self.pane((left - 1.0, y + 5.0, pages as f32 * 20.0 + 2.0, 14.0), mix(p.card, p.text, 0.13), 7.0, ALL, None);
+        }
         for i in 0..pages {
             let (x, on) = (left + i as f32 * 20.0, i == page);
             let (first, last) = (i == 0, i + 1 == pages);
-            self.put(x, y, 20.0, 24.0, Draw::Box { color: p.bg, border: None, radius: 0.0, hot: None }, Some(Act::Flip(i)));
+            self.pane((x, y, 20.0, 24.0), clear(p.bg, 0.0), 0.0, ALL, Some(Act::Flip(i)));
             let pick = |on_: u32, off: u32| if on { on_ } else { off };
             let mid = y + 12.0;
             match style {
@@ -244,6 +288,30 @@ impl Maker {
                     }
                     self.put(x + 6.5, mid - 3.5, 7.0, 7.0, Draw::Dot { color: pick(if p.dark { ink(p) } else { a }, if p.dark { rest } else { mix(p.bg, 0, 0.45) }) }, None);
                 }
+                Style::Rider => {
+                    let d = if on { 18.0 } else { 5.0 };
+                    self.put(x + 10.0 - d / 2.0, mid - d / 2.0, d, d, Draw::Dot { color: pick(p.accent, mix(p.card, p.text, 0.5)) }, None);
+                }
+                Style::Switch if on => {
+                    self.pane((x - 1.0, mid - 6.5, 22.0, 13.0), p.accent, 6.5, ALL, None);
+                    self.put(x + 10.0, mid - 4.5, 9.0, 9.0, Draw::Dot { color: WHITE }, None);
+                }
+                Style::Switch => self.pane((x + 4.0, mid - 4.0, 12.0, 8.0), rest, 4.0, ALL, None),
+                Style::Fader => {
+                    let r = (x + 2.5, mid - 3.0, 15.0, 6.0);
+                    if on {
+                        self.put(r.0, r.1, r.2, r.3, Draw::Glow { color: glowing(p), radius: 2.0 }, None);
+                    }
+                    self.pane(r, pick(glowing(p), mix(p.bg, if p.dark { p.text } else { 0 }, 0.3)), 2.0, ALL, None);
+                }
+                Style::Dots => {
+                    let d = if on { 10.0 } else { 5.0 };
+                    self.put(x + 10.0 - d / 2.0, mid - d / 2.0, d, d, Draw::Dot { color: pick(a, mix(p.bg, p.text, 0.42)) }, None);
+                }
+                Style::Ticket => {
+                    let w = if on { 9.0 } else { 3.0 };
+                    self.pane((x + 10.0 - w / 2.0, mid - 6.0, w, 12.0), pick(a, mix(p.bg, p.text, 0.38)), 0.0, ALL, None);
+                }
                 Style::Line => {
                     let h = if on { 3.0 } else { hair };
                     self.pane((x + 2.0, mid - h / 2.0, 16.0, h), pick(a, mix(p.bg, p.text, 0.45)), 0.0, ALL, None);
@@ -258,8 +326,15 @@ impl Maker {
     pub fn typing(&mut self, p: &Palette, style: Style, y: f32, icon: &str, lit: Option<(u32, u32)>, act: Option<Act>) {
         let (f, w, hair) = (field(p, style), self.w, self.hair());
         let joined = matches!(style, Style::Split | Style::SideKeys);
-        let (left, bw) = if joined { (w - 14.0 - 52.0, 52.0) } else { (w - 14.0 - BOX, BOX) };
-        let wide = if joined { left - hair - 14.0 } else { left - 8.0 - 14.0 };
+        let ticket = style == Style::Ticket;
+        let (left, bw) = if joined || ticket { (w - 14.0 - 52.0, 52.0) } else { (w - 14.0 - BOX, BOX) };
+        let wide = match style {
+            // (its button is in the box)
+            Style::Rider => w - 28.0,
+            Style::Ticket => left - 14.0,
+            _ if joined => left - hair - 14.0,
+            _ => left - 8.0 - 14.0,
+        };
         let (round, button_round) = match style {
             Style::Number => (16.0, 16.0),
             Style::Split => (14.0, 14.0),
@@ -271,6 +346,10 @@ impl Maker {
             Style::SideKeys => (15.0, 15.0),
             Style::Line => (0.0, 8.0),
             Style::Classic | Style::Ambient => (BOX / 2.0, BOX / 2.0),
+            Style::Rider => (BOX / 2.0, 18.0),
+            Style::Switch => (10.0, 10.0),
+            Style::Fader => (6.0, 6.0),
+            Style::Dots | Style::Ticket => (8.0, 8.0),
         };
         // the box
         let at = (14.0, y, wide, BOX);
@@ -281,6 +360,14 @@ impl Maker {
             Style::Ruler => self.put(at.0, at.1, at.2, at.3, Draw::Outline { color: mix(p.bg, p.text, if p.dark { 0.28 } else { 0.42 }), radius: round, width: 1.0 }, None),
             Style::Line => self.pane((14.0, y + BOX - 4.0, w - 28.0, hair), mix(p.bg, p.text, if p.dark { 0.4 } else { 0.45 }), 0.0, ALL, None),
             Style::Display => self.screen_in(p, at, round),
+            Style::Fader => {
+                self.pane(at, f.back.unwrap_or(p.bg), round, ALL, None);
+                self.put(at.0, at.1, at.2, at.3, Draw::Outline { color: mix(p.bg, 0, if p.dark { 0.6 } else { 0.2 }), radius: round, width: 1.0 }, None);
+            }
+            Style::Ticket => {
+                let cut = Draw::Cut { color: f.back.unwrap_or(p.bg), radius: round, round: [true, false, false, true], cut: [false, true, true, false], notch: 5.5 };
+                self.put(at.0, at.1, at.2, at.3, cut, None);
+            }
             _ => {
                 if joined {
                     let line = mix(p.card, p.text, if p.dark { 0.3 } else { 0.18 });
@@ -300,7 +387,8 @@ impl Maker {
             Style::Rail => 24.0,
             _ => 16.0,
         };
-        self.put(at.0 + inset, y + 12.0, at.2 - inset - 16.0, 20.0, Draw::Field, None);
+        let room = if style == Style::Rider { BOX - 6.0 } else { 0.0 };
+        self.put(at.0 + inset, y + 12.0, at.2 - inset - 16.0 - room, 20.0, Draw::Field, None);
         // its button
         let can = act.is_some();
         let bare = matches!(style, Style::Ruler | Style::Line);
@@ -308,11 +396,13 @@ impl Maker {
             Some(c) => c,
             None if can => f.button,
             None if bare => (f.button.0, p.text_faint),
-            None if joined => (p.card, p.text_faint),
+            None if joined || ticket => (p.card, p.text_faint),
             None => (clear(p.text, 0.08), p.text_faint),
         };
+        // (in the end of the box)
+        let (left, y, bw, high) = if style == Style::Rider { (left + 4.0, y + 4.0, 36.0, 36.0) } else { (left, y, bw, BOX) };
         if lit.is_some() {
-            self.put(left, y, bw, BOX, Draw::Halo { color: back, radius: button_round }, None);
+            self.put(left, y, bw, high, Draw::Halo { color: back, radius: button_round }, None);
         }
         let corner: Corners = if joined { [false, true, true, false] } else { ALL };
         match style {
@@ -321,7 +411,19 @@ impl Maker {
                 let key = if can { back } else { mix(p.card, p.text, if p.dark { 0.12 } else { 0.03 }) };
                 self.put(left, y, bw, BOX, Draw::Raised { color: key, radius: button_round, lifted: true }, act);
             }
-            _ => self.pane((left, y, bw, BOX), back, button_round, corner, act),
+            Style::Fader => {
+                if can {
+                    self.put(left, y, bw, BOX, Draw::Glow { color: back, radius: button_round }, None);
+                }
+                let key = if can { back } else { mix(p.card, p.text, if p.dark { 0.12 } else { 0.03 }) };
+                self.put(left, y, bw, BOX, Draw::Raised { color: key, radius: button_round, lifted: true }, act);
+            }
+            Style::Ticket => {
+                let cut = Draw::Cut { color: back, radius: button_round, round: [false, true, true, false], cut: [true, false, false, true], notch: 5.5 };
+                self.put(left, y, bw, BOX, cut, act);
+                self.put(left - 1.0, y + 9.0, 2.0, BOX - 18.0, Draw::Dashes { color: clear(0, if p.dark { 0.5 } else { 0.28 }), down: true }, None);
+            }
+            _ => self.pane((left, y, bw, high), back, button_round, corner, act),
         }
         if style == Style::Ambient && can && lit.is_none() {
             self.put(left, y, bw, BOX, Draw::Shine { color: tone(p.accent), radius: button_round, strength: if p.dark { 0.8 } else { 0.35 } }, None);
@@ -330,7 +432,7 @@ impl Maker {
             let c = if can { color } else { mix(p.bg, p.text, 0.28) };
             self.put(left, y, bw, BOX, Draw::Outline { color: c, radius: button_round, width: if can { 1.5 } else { 1.0 } }, None);
         }
-        self.icon(left, y, bw, BOX, icon, 22.0, color);
+        self.icon(left, y, bw, high, icon, if style == Style::Rider { 20.0 } else { 22.0 }, color);
     }
 
     /// Words where the text box is, for a picture of the popup.

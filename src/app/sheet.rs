@@ -1,6 +1,7 @@
 //! What a window of the app shows: a list of `El`ements, how they are painted, and which of them the mouse is on.
 //! The panel and the notifications are both such sheets.
 
+use crate::app::faces;
 use crate::app::gdi::fill;
 use crate::app::graph::{self, Graph};
 use crate::app::look;
@@ -109,6 +110,36 @@ pub enum Draw {
         radius: f32,
         strength: f32,
     },
+    /// A tile of sheet metal: a little lighter at the top.
+    Plate {
+        color: u32,
+        radius: f32,
+    },
+    /// A part of a ticket: its corners are round, or cut out (see `G::ticket`).
+    Cut {
+        color: u32,
+        radius: f32,
+        round: Corners,
+        cut: Corners,
+        /// How large the cut is.
+        notch: f32,
+    },
+    /// Where a ticket is torn: from top to bottom, or from left to right.
+    Dashes {
+        color: u32,
+        down: bool,
+    },
+    /// Small dots around an icon.
+    Ring {
+        color: u32,
+        /// How large a dot is.
+        dot: f32,
+    },
+    /// Light around something that is lit.
+    Glow {
+        color: u32,
+        radius: f32,
+    },
     Bar(Bar),
     /// Not seen: a part of the slider above it, a click there goes to it.
     Spot,
@@ -163,6 +194,8 @@ pub struct Bar {
     /// Its color where it begins, and where it ends.
     pub fill: (u32, u32),
     pub ink: u32,
+    /// The icon that rides on it, its ground and its color.
+    pub knob: Option<(String, u32, u32)>,
     pub radius: f32,
     pub round: Corners,
     /// Where it is drawn, seen from the element.
@@ -187,6 +220,31 @@ pub enum Face {
     Cells(usize),
     /// Along the lower edge of a tile with round corners.
     Edge,
+    /// A wide track with an icon that rides on it.
+    Knob,
+    /// A line with a large round handle.
+    Handle,
+    /// A slot with the grip of a mixing desk.
+    Fader,
+    /// A field of dots.
+    Dots,
+    /// A barcode.
+    Code,
+}
+
+impl Bar {
+    /// How far the middle of its knob stays away from its ends, in pixels.
+    pub fn end(&self, s: f32) -> f32 {
+        let (w, h) = (self.at.right - self.at.left, self.at.bottom - self.at.top);
+        match self.face {
+            Face::Line => 9.0 * s,
+            Face::Handle => s * if self.across { 10.0 } else { 13.0 },
+            Face::Fader => s * if self.across { 11.0 } else { 10.0 },
+            Face::Knob => (if self.across { h } else { w }) as f32 / 2.0,
+            Face::Plain if self.middle.is_some() => 5.5 * s,
+            _ => 0.0,
+        }
+    }
 }
 
 /// How many cells a slider has.
@@ -260,6 +318,8 @@ pub struct Plan {
     pub tips: Vec<(RECT, String)>,
     /// Behind it all.
     pub lights: Vec<look::Light>,
+    /// What the background is made of.
+    pub weave: Option<faces::Weave>,
 }
 
 pub fn rect(x: i32, y: i32, w: i32, h: i32) -> RECT {
@@ -581,14 +641,14 @@ impl Sheet {
     fn level_at(&self, e: &El, x: i32, y: i32) -> Option<u8> {
         let r = self.spot(e);
         let from = |b: &RECT| RECT { left: r.left + b.left, top: r.top + b.top, right: r.left + b.right, bottom: r.top + b.bottom };
-        let (at, across, low, middle, steps, face) = match &e.draw {
+        let (at, across, low, end, steps, face) = match &e.draw {
             Draw::Bar(b) => {
                 if !inside(&from(&b.reach), x, y) {
                     return None;
                 }
-                (from(&b.at), b.across, b.low, b.middle, b.steps, b.face)
+                (from(&b.at), b.across, b.low, b.end(self.s), b.steps, b.face)
             }
-            Draw::Level { across, low, middle, steps, .. } => (r, *across, *low, *middle, *steps, Face::Plain),
+            Draw::Level { across, low, middle, steps, .. } => (r, *across, *low, if middle.is_some() { 5.5 * self.s } else { 0.0 }, *steps, Face::Plain),
             _ => return None,
         };
         let (x, y) = (x.clamp(at.left, at.right - 1), y.clamp(at.top, at.bottom - 1));
@@ -598,12 +658,6 @@ impl Sheet {
                 return Some(*level);
             }
         }
-        // (the knob and the handle do not go all the way to the ends)
-        let end = match face {
-            Face::Line => 9.0 * self.s,
-            Face::Plain if middle.is_some() => 5.5 * self.s,
-            _ => 0.0,
-        };
         let (long, far) = if across { (at.right - at.left, x - at.left) } else { (at.bottom - at.top, at.bottom - 1 - y) };
         Some(tiles::level_there(far as f32 + 0.5, long as f32, end, low, steps))
     }
@@ -616,15 +670,17 @@ impl Sheet {
     /// Takes hold of a slider at a place in the window.
     pub fn grip(&self, e: &El, x: i32, y: i32) -> Option<Grip> {
         let (w, h) = ((e.r.right - e.r.left) as f32, (e.r.bottom - e.r.top) as f32);
-        match e.draw {
-            Draw::Bar(Bar { across, low, at, .. }) => {
-                let far = if across { ((at.right - at.left) as f32, 0.0) } else { (0.0, (at.top - at.bottom) as f32) };
-                Some(Grip { from: (x, y), level: self.stands(e), far, low: low as f32 })
+        match &e.draw {
+            Draw::Bar(b) => {
+                // (the knob does not go all the way to the ends)
+                let end = 2.0 * b.end(self.s);
+                let far = if b.across { ((b.at.right - b.at.left) as f32 - end, 0.0) } else { (0.0, (b.at.top - b.at.bottom) as f32 + end) };
+                Some(Grip { from: (x, y), level: self.stands(e), far, low: b.low as f32 })
             }
             // (it goes on from where it is)
-            Draw::Level { across, low, .. } => Some(Grip { from: (x, y), level: self.stands(e), far: if across { (w, 0.0) } else { (0.0, -h) }, low: low as f32 }),
+            Draw::Level { across, low, .. } => Some(Grip { from: (x, y), level: self.stands(e), far: if *across { (w, 0.0) } else { (0.0, -h) }, low: *low as f32 }),
             Draw::Slider { low, .. } => {
-                let (k, low) = (8.0 * self.s, low as f32);
+                let (k, low) = (8.0 * self.s, *low as f32);
                 let w = (w - 2.0 * k) * 100.0 / (100.0 - low);
                 let level = low + (x as f32 - self.spot(e).left as f32 - k) / w * 100.0;
                 Some(Grip { from: (x, y), level, far: (w, 0.0), low })
@@ -637,6 +693,9 @@ impl Sheet {
     pub fn behind(&self, dc: HDC, y: i32, h: i32) {
         let (w, s) = (self.plan.w, self.s);
         fill(dc, rect(0, y, w, h), colorref(self.pal.bg));
+        if let Some(weave) = &self.plan.weave {
+            weave.paint(dc, (y, w, h), self.pal.bg, s);
+        }
         if self.plan.lights.is_empty() {
             return;
         }
@@ -721,8 +780,12 @@ impl Sheet {
                     put(spot, wide / 2.0, 0xffffff, 255);
                 }
             }
-            Face::Line => {
-                let (line, knob) = ((4.0 * s).round().max(2.0), 9.0 * s);
+            Face::Knob => faces::knob(g, s, b, (x, y, w, h), (track, fill.0), (k, near.is_some())),
+            Face::Fader => faces::fader(g, s, b, (x, y, w, h), (track, fill.0), (k, near.is_some())),
+            Face::Dots => faces::dots(g, s, b, (x, y, w, h), (track, fill.0), (k, near.is_some())),
+            Face::Code => faces::code(g, s, b, (x, y, w, h), (track, fill.0), (k, near.is_some())),
+            Face::Line | Face::Handle => {
+                let (line, knob) = if b.face == Face::Line { ((4.0 * s).round().max(2.0), 9.0 * s) } else { ((8.0 * s).round(), b.end(s)) };
                 let mid = (thick as f32 - line) / 2.0;
                 put(part(0.0, long as f32, mid, line), line / 2.0, track, 255);
                 let at = knob + (long as f32 - 2.0 * knob) * k;
@@ -968,6 +1031,27 @@ impl Sheet {
                     }
                     Draw::Outline { color, radius, width } => g.round_outline(r.left, r.top, w, h, radius * s, *color, (width * s).max(1.0)),
                     Draw::Shine { color, radius, strength } => g.round_light(r.left, r.top, w, h, radius * s, *color, *strength),
+                    Draw::Plate { color, radius } => {
+                        let (rs, line) = (radius * s, s.max(1.0).floor() as i32);
+                        g.round_soft(r.left, r.top + s.round() as i32, w, h, rs, 0x000000, 3.0 * s, if p.dark { 0.4 } else { 0.2 });
+                        let (top, bottom) = if p.dark { (mix(*color, 0xffffff, 0.055), mix(*color, 0, 0.12)) } else { (mix(*color, 0xffffff, 0.45), mix(*color, 0, 0.045)) };
+                        g.round_rect(r.left, r.top, w, h, rs, mix(top, 0xffffff, if p.dark { 0.09 } else { 0.8 }), 255);
+                        g.round_blend(r.left, r.top + line, w, h - line, rs, top, bottom);
+                        if hot {
+                            g.round_rect(r.left, r.top, w, h, rs, if p.dark { 0xffffff } else { 0x000000 }, if is(&self.pressed, e) { 34 } else { 16 });
+                        }
+                    }
+                    Draw::Cut { color, radius, round, cut, notch } => {
+                        let one = |y: i32, c: u32, alpha: u8| g.ticket(r.left, y, w, h, radius * s, *round, (*cut, notch * s), c, alpha);
+                        one(r.top + s.round().max(1.0) as i32, 0x000000, if p.dark { 90 } else { 46 });
+                        one(r.top, *color, 255);
+                        if hot {
+                            one(r.top, if p.dark { 0xffffff } else { 0x000000 }, if is(&self.pressed, e) { 34 } else { 16 });
+                        }
+                    }
+                    Draw::Dashes { color, down } => faces::dashes(&g, s, (r.left, r.top, w, h), *color, *down),
+                    Draw::Ring { color, dot } => faces::ring(&g, s, (r.left, r.top, w, h), *color, *dot),
+                    Draw::Glow { color, radius } => g.round_soft(r.left, r.top, w, h, radius * s, *color, 9.0 * s, if p.dark { 0.6 } else { 0.7 }),
                     Draw::Bar(b) => self.bar(&g, e, b, r, hot),
                     Draw::Curve { graph, color, area } => graph::curve(&g, r, s, *color, graph, *area),
                     Draw::Graph { graph, color } => graph::paint(&g, dc, r, s, p, *color, graph, self.over),

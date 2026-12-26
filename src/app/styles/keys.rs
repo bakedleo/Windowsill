@@ -69,7 +69,10 @@ impl What<'_> {
 impl Maker {
     /// A button, or a list that can be opened: flat, or as a key that stands out.
     pub(super) fn key_in(&mut self, k: &Skin, r: Area, color: u32, radius: f32, round: Corners, act: Option<Act>) {
-        if k.style == Style::Display {
+        if matches!(k.style, Style::Display | Style::Fader) {
+            if k.style == Style::Fader && color == k.lit.0 {
+                self.put(r.0, r.1, r.2, r.3, Draw::Glow { color, radius }, None);
+            }
             self.put(r.0, r.1, r.2, r.3, Draw::Raised { color, radius, lifted: false }, act);
         } else {
             self.pane(r, color, radius, round, act);

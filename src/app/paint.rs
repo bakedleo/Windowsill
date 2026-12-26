@@ -67,6 +67,73 @@ impl G {
         p
     }
 
+    /// A rectangle whose corners are round, or cut out by a circle around them (`cut`), or neither.
+    #[allow(clippy::too_many_arguments)]
+    pub fn ticket(&self, x: i32, y: i32, w: i32, h: i32, r: f32, round: Corners, cut: (Corners, f32), color: u32, alpha: u8) {
+        let (x, y, w, h) = (x as f32, y as f32, w as f32, h as f32);
+        let most = w.min(h) / 2.0;
+        let (r, n) = (r.min(most), cut.1.min(most));
+        unsafe {
+            let mut p = std::ptr::null_mut();
+            let _ = GdipCreatePath(FillModeAlternate, &mut p);
+            let at = [(x, y), (x + w, y), (x + w, y + h), (x, y + h)];
+            for (i, (cx, cy)) in at.into_iter().enumerate() {
+                let from = 180.0 + 90.0 * i as f32;
+                if cut.0[i] && n > 0.5 {
+                    // (around the corner itself, the other way)
+                    let _ = GdipAddPathArc(p, cx - n, cy - n, 2.0 * n, 2.0 * n, from - 90.0, -90.0);
+                } else if round[i] && r > 0.5 {
+                    let (ax, ay) = (if i == 0 || i == 3 { cx } else { cx - 2.0 * r }, if i < 2 { cy } else { cy - 2.0 * r });
+                    let _ = GdipAddPathArc(p, ax, ay, 2.0 * r, 2.0 * r, from, 90.0);
+                } else {
+                    let _ = GdipAddPathLine(p, cx, cy, cx, cy);
+                }
+            }
+            let _ = GdipClosePathFigure(p);
+            let mut b = std::ptr::null_mut();
+            let _ = GdipCreateSolidFill(argb(color, alpha), &mut b);
+            let _ = GdipFillPath(self.g, b as *mut GpBrush, p);
+            let _ = GdipDeleteBrush(b as *mut GpBrush);
+            let _ = GdipDeletePath(p);
+        }
+    }
+
+    /// Many dots of the same size.
+    pub fn dots(&self, at: impl Iterator<Item = (f32, f32)>, r: f32, color: u32) {
+        unsafe {
+            let mut p = std::ptr::null_mut();
+            let _ = GdipCreatePath(FillModeWinding, &mut p);
+            for (x, y) in at {
+                let _ = GdipAddPathEllipse(p, x - r, y - r, 2.0 * r, 2.0 * r);
+            }
+            let mut b = std::ptr::null_mut();
+            let _ = GdipCreateSolidFill(argb(color, 255), &mut b);
+            let _ = GdipFillPath(self.g, b as *mut GpBrush, p);
+            let _ = GdipDeleteBrush(b as *mut GpBrush);
+            let _ = GdipDeletePath(p);
+        }
+    }
+
+    /// The grip of a fader: metal that is darker at two of its ends.
+    pub fn metal(&self, x: i32, y: i32, w: i32, h: i32, r: f32, across: bool) {
+        unsafe {
+            let a = PointF { X: x as f32 - 0.5, Y: y as f32 - 0.5 };
+            let b = if across { PointF { X: (x + w) as f32 + 0.5, Y: a.Y } } else { PointF { X: a.X, Y: (y + h) as f32 + 0.5 } };
+            let mut brush = std::ptr::null_mut();
+            let _ = GdipCreateLineBrush(&a, &b, 0xffaab4b9, 0xff97a2a8, WrapModeTileFlipXY, &mut brush);
+            if brush.is_null() {
+                return;
+            }
+            let colors = [0xffaab4b9u32, 0xfff2f5f6, 0xffc3ccd0, 0xffc3ccd0, 0xfff2f5f6, 0xff97a2a8];
+            let places = [0.0f32, 0.18, 0.45, 0.55, 0.82, 1.0];
+            let _ = GdipSetLinePresetBlend(brush, colors.as_ptr(), places.as_ptr(), 6);
+            let p = Self::path(x as f32, y as f32, w as f32, h as f32, r);
+            let _ = GdipFillPath(self.g, brush as *mut GpBrush, p);
+            let _ = GdipDeleteBrush(brush as *mut GpBrush);
+            let _ = GdipDeletePath(p);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn round_some(&self, x: i32, y: i32, w: i32, h: i32, r: f32, round: Corners, color: u32, alpha: u8) {
         unsafe {

@@ -17,8 +17,10 @@ use crate::app::text::{font, measure, Align, Font};
 use crate::app::theme::Palette;
 use crate::app::tiles::{brief, can, click, is_active, more, song, More, Now, TileView};
 use crate::app::weather::degrees;
+use apart::{is_apart, turns};
 use std::sync::Arc;
 
+mod apart;
 mod keys;
 mod pc;
 
@@ -513,6 +515,7 @@ fn word_of(on: bool) -> String {
 
 struct Skin {
     style: Style,
+    dark: bool,
     /// Of the tile, and the light on it from below.
     back: Option<u32>,
     shine: Option<f32>,
@@ -539,6 +542,10 @@ struct Skin {
     fill: (u32, u32),
     /// Between the fields of a tile.
     line: u32,
+    /// Where the icon is a button: the colors of one that is on.
+    lit: (u32, u32),
+    /// The part of a ticket with the icon.
+    stub: u32,
 }
 
 fn skin(p: &Palette, w: &What, style: Style) -> Skin {
@@ -561,6 +568,7 @@ fn skin(p: &Palette, w: &What, style: Style) -> Skin {
     let strong_key = if w.t.card.is_some() { mix(b, 0, 0.3) } else { b };
     let base = Skin {
         style,
+        dark,
         back: Some(p.card),
         shine: None,
         edge: None,
@@ -578,6 +586,8 @@ fn skin(p: &Palette, w: &What, style: Style) -> Skin {
         track: key,
         fill: (color, color),
         line: pick(mix(p.card, 0, 0.55), mix(p.card, p.text, 0.18)),
+        lit: (mix(b, 0, 0.12), WHITE),
+        stub: p.card,
     };
     let full = is_slider(w, style);
     match style {
@@ -735,6 +745,60 @@ fn skin(p: &Palette, w: &What, style: Style) -> Skin {
                 ..base
             }
         }
+        Style::Rider | Style::Switch => {
+            let track = mix(p.card, p.text, if dark { 0.13 } else { 0.14 });
+            let (back, icon) = if on || w.t.card.is_some() { base.lit } else { (key, color) };
+            let rider = style == Style::Rider;
+            let full = pick(mix(b, 0, 0.42), mix(WHITE, a, 0.48));
+            Skin {
+                round: if rider { 22.0 } else { 14.0 },
+                key_round: if rider { 18.0 } else { 8.0 },
+                disc: Some(back),
+                icon,
+                track,
+                fill: if rider { (full, full) } else { base.fill },
+                ..base
+            }
+        }
+        Style::Fader => {
+            let back = pick(p.card, mix(p.card, 0xe4e9eb, 0.8));
+            let bright = match (w.t.card.is_some(), w.usable) {
+                // (the color of the app is a dark one by day)
+                (true, _) if !dark => mix(a, WHITE, 0.5),
+                (false, false) => key,
+                _ => mix(a, WHITE, pick(10, 14) as f32 / 100.0),
+            };
+            let lit = (bright, 0x14191b);
+            let key = pick(mix(back, WHITE, 0.17), 0xf1f4f5);
+            Skin {
+                back: Some(back),
+                round: 8.0,
+                dim: dim(back),
+                key,
+                key_ink: if w.usable || w.t.card.is_some() { pick(0xd5dde1, 0x333e44) } else { ink },
+                key_round: 6.0,
+                disc: Some(key),
+                icon: ink,
+                chosen: lit,
+                lit,
+                track: pick(0x0b0f11, 0x59666d),
+                fill: (bright, bright),
+                ..base
+            }
+        }
+        Style::Dots => Skin { round: 10.0, key_round: 7.0, track: pick(mix(p.card, p.text, 0.32), mix(p.card, p.text, 0.36)), ..base },
+        Style::Ticket => {
+            let lit = on || w.t.card.is_some();
+            Skin {
+                round: 10.0,
+                key_round: 6.0,
+                icon: if lit { WHITE } else { color },
+                track: pick(mix(p.card, p.text, 0.26), mix(p.card, p.text, 0.27)),
+                stub: if lit { base.lit.0 } else { mix(p.card, b, pick(26, 14) as f32 / 100.0) },
+                line: clear(0, pick(50, 28) as f32 / 100.0),
+                ..base
+            }
+        }
     }
 }
 
@@ -762,7 +826,7 @@ impl Skin {
 
     /// How round what an icon is on is, if it is this large.
     fn disc_round(&self, side: f32) -> f32 {
-        if self.style == Style::Cells {
+        if matches!(self.style, Style::Cells | Style::Fader | Style::Dots | Style::Ticket) {
             side * 0.28
         } else {
             side / 2.0
@@ -785,6 +849,8 @@ enum Main {
     Pads,
     /// Minus and plus beside the words.
     Mini,
+    /// Only shows the level.
+    Meter,
 }
 
 /// And what else there is below it.
@@ -815,6 +881,8 @@ fn main_of(w: &What, style: Style) -> Main {
     let slide = if w.slide.is_none() || is_slider(w, style) || style == Style::Fill && !w.media() { Main::None } else { Main::Slide };
     match w.t.size {
         _ if !w.usable => Main::None,
+        Small if style == Style::Rider => slide,
+        Small if style == Style::Dots && w.slide.is_some() => Main::Meter,
         Small => Main::None,
         Large | Banner | High => match w.kind {
             "sensor" => Main::Curve,
@@ -926,6 +994,52 @@ fn plan(style: Style, w: &What, main: Main, side: Side) -> (&'static str, Space)
         (Line, Large) if step => ("tx ac ic: auto / pr pr pr: 1fr / se se se: auto | 1fr auto auto", ((12.0, 0.0, 2.0, 0.0), (4.0, 4.0))),
         (Line, Large) => ("tx ac ic: auto / vl vl vl: 1fr / se se se: auto | 1fr auto auto", ((12.0, 0.0, 2.0, 0.0), (4.0, 4.0))),
         (Line, _) => ("ar tx ac: auto / ar pg pg: auto / ar pr pr: 1fr / ar se se: auto | 138 1fr auto", ((15.0, 0.0, 2.0, 0.0), (5.0, 14.0))),
+
+        // ---- the icon rides on the slider
+        (Rider, Small) if level => ("pr: auto / tx: auto", ((4.0, 5.0, 4.0, 5.0), (4.0, 0.0))),
+        (Rider, Wide) if level => ("tx ac: 1fr / pr pr: 36 | 1fr auto", ((6.0, 10.0, 9.0, 10.0), (3.0, 4.0))),
+        (Rider, Tall) if level => ("pr: 1fr / tx: auto", ((9.0, 3.0, 7.0, 3.0), (4.0, 0.0))),
+        (Rider, Large) if level => ("tx vl ac: 38 / pr pr pr: 1fr / se se se: auto | 1fr auto auto", (same(11.0), (6.0, 5.0))),
+        (Rider, Row) if level => ("tx pr vl ac: 1fr | auto 1fr auto auto", ((9.0, 13.0, 9.0, 14.0), (0.0, 11.0))),
+        // ---- a switch beside the slider
+        (Switch, Wide) if level => ("ic tx ac: 1fr / ic pr pr: 26 | auto 1fr auto", ((8.0, 11.0, 8.0, 11.0), (0.0, 10.0))),
+        (Switch, Large) if level => ("ic tx ac: 54 / pr pr pr: 1fr / se se se: auto | auto 1fr auto", (same(11.0), (6.0, 9.0))),
+        // ---- a mixing desk
+        (Fader, Wide) if level => ("ic tx ac: 1fr / pr pr pr: 29 | auto 1fr auto", ((6.0, 10.0, 4.0, 10.0), (3.0, 9.0))),
+        (Fader, Large) if level => ("pr ic ac: 34 / pr vl vl: 1fr / pr tx tx: auto / se se se: auto | 46 1fr auto", ((11.0, 11.0, 11.0, 11.0), (5.0, 10.0))),
+        // ---- dots
+        (Dots, Small) if main == Main::Meter => ("ic: auto / pr: 9 / tx: auto", ((3.0, 3.0, 3.0, 3.0), (3.0, 0.0))),
+        (Dots, Wide) if level => ("ic tx ac: 1fr / pr pr pr: 27 | auto 1fr auto", ((7.0, 9.0, 8.0, 9.0), (3.0, 9.0))),
+        (Dots, Large) if level => ("ic tx ac: 36 / pr pr pr: 1fr / se se se: auto | auto 1fr auto", (same(11.0), (7.0, 8.0))),
+        // ---- a ticket: the icon is on the part that is torn off
+        (Ticket, Large | Banner | High) if !w.usable => ("ic tx: 1fr | 58 1fr", ((9.0, 12.0, 9.0, if w.t.show_icon { 0.0 } else { 14.0 }), (0.0, 12.0))),
+        (Ticket, Small) if !w.t.show_icon => ("tx: 1fr", ((4.0, 3.0, 4.0, 3.0), (0.0, 0.0))),
+        (Ticket, Small) if w.name.is_none() && w.state.is_empty() => ("ic: 1fr", (same(0.0), (0.0, 0.0))),
+        (Ticket, Small) => ("ic: auto / tx: 1fr", ((0.0, 3.0, 1.0, 3.0), (0.0, 0.0))),
+        (Ticket, Wide) => {
+            let pad = ((7.0, 10.0, 8.0, if w.t.show_icon { 0.0 } else { 12.0 }), (3.0, 10.0));
+            match main {
+                Main::Step => ("ic pr: 1fr | 50 1fr", ((7.0, 9.0, 7.0, pad.0 .3), (0.0, 8.0))),
+                Main::Slide => ("ic tx ac: 1fr / ic pr pr: 25 | 50 1fr auto", pad),
+                _ => ("ic tx ac: 1fr | 50 1fr auto", pad),
+            }
+        }
+        (Ticket, Tall) if level => ("ic: 44 / pr: 1fr / tx: auto", ((if w.t.show_icon { 0.0 } else { 9.0 }, 4.0, 7.0, 4.0), (6.0, 0.0))),
+        (Ticket, Tall) => ("ic: 44 / tx: 1fr", ((0.0, 4.0, 7.0, 4.0), (4.0, 0.0))),
+        (Ticket, Row) if main == Main::Options => ("tx pr: 1fr | 76 1fr", ((9.0, 12.0, 9.0, 9.0), (0.0, 18.0))),
+        (Ticket, Row) if w.media() => ("ar tx pr: 1fr | 78 1fr auto", ((0.0, 12.0, 0.0, if w.t.show_icon { 0.0 } else { 14.0 }), (0.0, 11.0))),
+        (Ticket, Row) if level => ("ic tx pr vl ac: 1fr | 58 auto 1fr auto auto", ((9.0, 13.0, 9.0, if w.t.show_icon { 0.0 } else { 14.0 }), (0.0, 12.0))),
+        (Ticket, Row) => ("ic tx pr se ac: 1fr | 58 1fr auto auto auto", ((9.0, 12.0, 9.0, if w.t.show_icon { 0.0 } else { 14.0 }), (0.0, 9.0))),
+        (Ticket, Large) if w.media() => ("ar tx ac: 62 / pr pr pr: 1fr / se se se: auto | 48 1fr auto", ((0.0, 9.0, 9.0, 10.0), (2.0, 6.0))),
+        (Ticket, Banner | High) if w.media() => {
+            ("ar tx ac: auto / ar pg pg: auto / ar pr pr: 1fr / ar se se: auto | 160 1fr auto", ((12.0, 14.0, 12.0, if w.t.show_icon { 0.0 } else { 14.0 }), (4.0, 14.0)))
+        }
+        (Ticket, Banner | High) if known => ("ic tx vl: 48 / pr pr pr: 1fr | auto 1fr auto", ((0.0, 14.0, 9.0, 9.0), (6.0, 7.0))),
+        (Ticket, _) if known => ("ic tx tx: 48 / vl vl vl: auto / pr pr pr: 1fr | auto 1fr auto", ((0.0, 11.0, 10.0, 9.0), (4.0, 7.0))),
+        (Ticket, _) if level => ("ic tx ac: 48 / vl vl vl: auto / pr pr pr: 1fr / se se se: auto | auto 1fr auto", ((0.0, 11.0, 10.0, 9.0), (5.0, 7.0))),
+        (Ticket, _) if step || w.list() => ("ic tx ac: 48 / pr pr pr: 1fr / se se se: auto | auto 1fr auto", ((0.0, 11.0, 10.0, 9.0), (7.0, 7.0))),
+        (Ticket, _) => ("ic tx ac: 48 / vl vl vl: 1fr / se se se: auto | auto 1fr auto", ((0.0, 11.0, 10.0, 9.0), (7.0, 7.0))),
+        (Switch | Fader | Dots, Row) if level => ("ic tx pr vl ac: 1fr | auto auto 1fr auto auto", ((9.0, 13.0, 9.0, 13.0), (0.0, 10.0))),
 
         // ---- small
         (Number, Small) if w.media() => ("tx: 1fr", ((6.0, 6.0, 6.0, 8.0), (2.0, 0.0))),
@@ -1047,6 +1161,11 @@ impl Skin {
         }
     }
 
+    /// Values are in the letters of a screen.
+    fn mono(&self) -> bool {
+        matches!(self.style, Style::Display | Style::Dots)
+    }
+
     /// Name and state, as this style shows them.
     fn words(&self, w: &What) -> Vec<Phrase> {
         use Size::*;
@@ -1109,12 +1228,15 @@ impl Skin {
             Cells if w.t.size == Large && w.slide.is_some() && !value && w.kind != "fan" => second.0 = w.state.as_str(),
             Cells if w.t.size == Large && value && !known => second.0 = "",
             Line if w.t.size == Large && w.usable && w.step.is_none() && !w.list() && !known => second.0 = "",
+            Fader if w.t.size == Large && w.slide.is_some() => second.0 = "",
+            // (there is no other place for how far it is)
+            Switch | Dots if w.t.size == Large && w.slide.is_some() => second.0 = w.state.as_str(),
             _ => {}
         }
         if self.style == Display {
             (weight, second.2) = (500, 400);
         }
-        if w.on && w.usable && !w.t.show_icon && matches!(self.style, Rail | Keys | Cells) {
+        if w.on && w.usable && !w.t.show_icon && matches!(self.style, Rail | Keys | Cells | Switch | Fader | Dots | Ticket) {
             // (otherwise the icon says that it is on)
             (second.2, second.3) = (600, self.color);
         }
@@ -1162,6 +1284,13 @@ impl Skin {
             return None;
         }
         match (self.style, w.t.size) {
+            // (a fan with a few speeds has names for them)
+            (style, Row) if is_apart(style) && w.slide.as_ref().is_some_and(|s| s.steps == 0) => pick(25.0, 15.5),
+            (Switch | Dots, Large) if w.slide.is_some() => None,
+            (Rider, Large) if w.slide.is_some() && !worded => Some(22.0),
+            (Rider, Large) if w.slide.is_some() => None,
+            (Fader, Large) if w.slide.is_some() => pick(27.0, 19.0),
+            (Ticket, Large) if w.slide.is_some() => pick(23.0, 18.0),
             (Number, Small) => pick(if w.value.0.chars().count() + w.value.1.chars().count() > 3 { 20.0 } else { 24.0 }, 13.5),
             (Number, Wide) => pick(29.0, 19.0),
             (Number, Tall) => pick(22.0, 14.5),
@@ -1198,6 +1327,7 @@ impl Skin {
         match self.style {
             Style::Ruler | Style::Line => 300,
             Style::Display => 400,
+            Style::Dots => 700,
             _ => 600,
         }
     }
@@ -1247,13 +1377,20 @@ impl Maker {
         let w = what(now, t);
         let mut k = skin(p, &w, t.style);
         if let Some(c) = &t.card {
-            self.ground(p, &k, &w, tile, None);
+            if k.style != Style::Ticket {
+                self.ground(p, &k, &w, tile, None);
+            }
             return self.styled_card(&k, t, c, tile);
         }
         if w.kind == "camera" && w.usable && (t.size != Size::Small || w.art.is_some()) {
             return self.camera(p, now, &k, &w, tile);
         }
-        self.ground(p, &k, &w, tile, w.tap.clone());
+        let stub = self.stub(&k, &w);
+        if k.style == Style::Ticket {
+            self.ticket(&k, tile, stub, w.tap.clone());
+        } else {
+            self.ground(p, &k, &w, tile, w.tap.clone());
+        }
         let (main, side) = (main_of(&w, k.style), side_of(&w, main_of(&w, k.style)));
         // the keys have a part of it for themselves
         let whole = tile;
@@ -1299,6 +1436,11 @@ impl Maker {
         if lit || covered && w.art.is_some() {
             lines.iter_mut().for_each(|l| l.color = WHITE);
         }
+        if let Some(s) = stub.filter(|s| s.words) {
+            // (it is as high as two lines)
+            let color = if s.filled && w.on && w.usable { Some(WHITE) } else { None };
+            lines.iter_mut().for_each(|l| (l.two, l.color) = (false, color.unwrap_or(l.color)));
+        }
         let mut settled = self.settle(&lines, room - if split { 4.0 } else { 0.0 }, 1000.0);
         if k.style == Style::Rail && t.size == Size::Large && settled.len() > 2 && k.value_size(&w).is_some() {
             // (the value below it says more)
@@ -1306,6 +1448,14 @@ impl Maker {
             settled.truncate(2);
         }
         let high: f32 = settled.iter().map(|l| l.size * LINE).sum::<f32>() + if split { 9.0 } else { 0.0 };
+        // (a name on two lines leaves no room for the dots)
+        let (main, plan, (pad, gap)) = if main == Main::Meter && high > 36.0 {
+            let (plan, space) = self::plan(k.style, &w, Main::None, side);
+            (Main::None, plan, space)
+        } else {
+            (main, plan, (pad, gap))
+        };
+        let inner = (tile.0 + pad.3, tile.1 + pad.0, tile.2 - pad.1 - pad.3, tile.3 - pad.0 - pad.2);
         let icon = match (t.size, k.style) {
             (Size::Small, _) if settled.is_empty() => 48.0,
             (Size::Small, Style::Display) if high > 36.0 => 22.0,
@@ -1325,6 +1475,16 @@ impl Maker {
             (Size::Row, _) if main == Main::Step => 34.0,
             _ => 38.0,
         };
+        let apart = is_apart(k.style);
+        let sign = match stub {
+            // (all of the part that is torn off)
+            Some(s) if s.top && !s.words => (s.at, s.at),
+            _ if apart => self.sign_size(&k, &w, main, high),
+            _ => (icon, icon),
+        };
+        // in a row the slider has what the words leave
+        let row = apart && t.size == Size::Row && main == Main::Slide;
+        let worded = lines.iter().map(|l| self.wide_in(&l.text, l.size, l.weight, l.mono).min(self.wide_in(&l.short, l.size, l.weight, l.mono))).fold(0.0, f32::max);
         let named = |name: &str| plan.split([' ', ':', '/', '|']).any(|n| n == name);
         // (nothing would be left in a style that shows no icon)
         let on_name = filled && w.name.is_some() && !(t.show_icon && (named("ic") || named("ar")));
@@ -1333,14 +1493,16 @@ impl Maker {
         // (without a name the value stands beside the icon)
         let alone = k.style == Style::Line && t.size == Size::Row && lines.is_empty() && named("vl");
         let plan = if alone { "ic vl pr se ac: 1fr | auto 1fr auto auto auto" } else { plan };
-        if bare && k.disc.is_none() {
+        if bare && k.disc.is_none() && k.style != Style::Ticket {
             k.icon = k.color;
         }
         let want = |name: &str| -> Option<(f32, f32)> {
             match name {
-                "ic" => t.show_icon.then_some((icon, icon)),
+                "ic" => t.show_icon.then_some(sign),
                 "ar" => t.show_icon.then_some((44.0, 44.0)),
-                "tx" => (!lines.is_empty()).then_some((40.0, if split && t.size == Size::Tall { high.max(40.0) } else { high })),
+                "tx" => (!lines.is_empty()).then_some((if row { worded.clamp(24.0, 96.0) + 2.0 } else { 40.0 }, if split && t.size == Size::Tall { high.max(40.0) } else { high })),
+                // (as wide as it can become, so that the slider stays as it is)
+                "vl" if row => k.value_size(&w).map(|z| (self.value_wide(&k, &w, z).max(if w.value.1 == "%" || w.value.1.is_empty() { 60.0 } else { 74.0 }), z * 1.12)),
                 "vl" => k.value_size(&w).map(|z| (self.value_wide(&k, &w, z), z * 1.12)),
                 "pr" if edge => None,
                 "pr" => self.main_size(&k, &w, main).map(|(w, h)| (w, h)),
@@ -1369,7 +1531,7 @@ impl Maker {
         };
         let mut parts = lay(plan, inner, gap, &want);
         // (a slider can be held anywhere on the tile, but not where there is a button)
-        let held = main == Main::Slide && matches!(t.size, Size::Wide | Size::Tall | Size::Row);
+        let held = main == Main::Slide && matches!(t.size, Size::Small | Size::Wide | Size::Tall | Size::Row);
         if held {
             parts.sort_by_key(|p| p.0 != "pr");
         }
@@ -1384,6 +1546,13 @@ impl Maker {
                 }
             }
             match name {
+                "ic" if apart => {
+                    let r = if stub.is_some_and(|s| s.words) { (r.0, r.1, r.2.max(36.0), r.3) } else { r };
+                    let (iw, ih) = (sign.0.min(r.2), sign.1.min(r.3));
+                    // (it begins where the words do)
+                    let x = if k.style == Style::Fader && t.size == Size::Large { r.0 } else { r.0 + (r.2 - iw) / 2.0 };
+                    self.sign_in(&k, (x, r.1 + (r.3 - ih) / 2.0, iw, ih), &w.icon, w.on && w.usable, turns(&w.tap), None);
+                }
                 "ic" => {
                     let mut spot = square(r, icon);
                     // (it begins where the words do, or ends where the line does)
@@ -1418,6 +1587,10 @@ impl Maker {
                     };
                     let r = if split { (r.0 + edge.0, r.1, r.2 - edge.1, r.3) } else { r };
                     // (the button in the corner has no place of its own)
+                    if k.style == Style::Rider && t.size == Size::Wide && main == Main::Slide {
+                        self.beside(&lines, (r.0 + 3.0, r.1, r.2 - if ac { 3.0 } else { 6.0 }, r.3));
+                        continue;
+                    }
                     let aside = if t.size == Size::Wide { (24.0, 48.0) } else { (6.0, 36.0) };
                     let r =
                         if k.style == Style::Ambient && ac && (t.size == Size::Wide || w.media() && t.size == Size::Large) { (r.0 + aside.0, r.1, r.2 - aside.1, r.3) } else { r };
@@ -1466,6 +1639,7 @@ impl Maker {
             // (only the lines between its fields are seen of it)
             // (each part of it is drawn where the keys are)
             (Style::SideKeys, _) if w.t.card.is_none() => self.pane((x, y, bw, h), clear(p.text, 0.0), k.round, ALL, tap),
+            (Style::Fader, Some(back)) => self.put(x, y, bw, h, Draw::Plate { color: back, radius: k.round }, tap),
             (Style::Display, Some(back)) => self.put(x, y, bw, h, Draw::Raised { color: back, radius: k.round, lifted: true }, tap),
             (Style::Split | Style::SideKeys, _) => {
                 self.pane((x, y, bw, h), clear(k.line, 0.0), k.round, ALL, tap);
@@ -1541,9 +1715,29 @@ impl Maker {
         there
     }
 
+    /// The name, and the state at the other end of the line.
+    fn beside(&mut self, lines: &[Phrase], r: Area) {
+        let (first, last) = match lines {
+            [one] => (Some(one), None),
+            [one, two, ..] => (Some(one), Some(two)),
+            _ => return,
+        };
+        let mut left = r.2;
+        if let Some(l) = last {
+            let wide = self.wide_in(&l.text, l.size, l.weight, l.mono).min(r.2 * 0.55) + 2.0;
+            self.aligned((r.0 + r.2 - wide, r.1, wide, r.3), &l.text, l.size, l.weight, l.color, Align::Right);
+            left -= wide + 5.0;
+        }
+        if let Some(l) = first {
+            for l in self.settle(&[Phrase { two: false, ..l.clone() }], left, 0.0) {
+                self.aligned((r.0, r.1, left, r.3), &l.text, l.size, l.weight, l.color, Align::Left);
+            }
+        }
+    }
+
     fn value_wide(&self, k: &Skin, w: &What, size: f32) -> f32 {
         let gap = if w.value.1.is_empty() { 0.0 } else { 2.0 };
-        let mono = k.style == Style::Display;
+        let mono = k.mono();
         self.wide_in(&w.value.0, size, k.light(), mono) + self.wide_in(&w.value.1, size * 0.55, if mono { 400 } else { 600 }, mono) + gap + 2.0
     }
 
@@ -1557,7 +1751,7 @@ impl Maker {
             (true, Size::Large | Size::Banner) => r.0 + (r.2 - all) / 2.0,
             (_, Size::Row) if k.style == Style::Number => r.0,
             (_, Size::Row | Size::Banner) => r.0 + r.2 - all,
-            (_, Size::Large) if known && !matches!(k.style, Style::Number | Style::Display) => r.0 + r.2 - all,
+            (_, Size::Large) if known && !matches!(k.style, Style::Number | Style::Display | Style::Ticket) => r.0 + r.2 - all,
             _ => r.0,
         };
         // (large letters begin a little further in than small ones)
@@ -1566,7 +1760,7 @@ impl Maker {
         let (h, y) = (size * 1.5, r.1 + r.3 / 2.0 - size * 0.75);
         // (at the lower end of a small tile)
         let y = if k.style == Style::Number && w.t.size == Size::Small { r.1 + r.3 - size * 1.22 } else { y };
-        let mono = k.style == Style::Display;
+        let mono = k.mono();
         let first = self.wide_in(&w.value.0, size, k.light(), mono);
         self.written((x, y, first + 6.0, h), &w.value.0, size, k.light(), mono, color, Align::Left);
         let small = size * 0.55;
@@ -1587,7 +1781,19 @@ impl Maker {
                 self.put(r.0 + c.0 - 1.5, r.1 + c.1 - 1.5, c.2 + 3.0, c.3 + 3.0, Draw::Spot, Some(Act::Slide { device: w.id.into(), level, done: true }));
             }
         }
-        self.bar_in(k, (hold, reach), r, up, face, (radius, round), (s.level, s.low, s.middle, s.steps), act);
+        let knob = (face == Face::Knob).then(|| {
+            let volume = w.media() && !matches!(w.t.size, Size::Small | Size::Wide | Size::Tall);
+            let muted = w.t.device.as_ref().is_some_and(|d| d.muted == Some(true));
+            let icon = match volume {
+                true if muted => "volume-off".to_string(),
+                true => "volume-high".to_string(),
+                _ if w.t.show_icon => w.icon.clone(),
+                _ => String::new(),
+            };
+            let (back, ink) = if w.on || volume { k.lit } else { (mix(k.track, if k.dark { WHITE } else { 0 }, if k.dark { 0.16 } else { 0.0 }), k.color) };
+            (icon, if k.dark || w.on || volume { back } else { WHITE }, ink)
+        });
+        self.bar_in(k, (hold, reach), r, up, face, (radius, round), (s.level, s.low, s.middle, s.steps), knob, Some(act));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1600,17 +1806,18 @@ impl Maker {
         face: Face,
         (radius, round): (f32, Corners),
         (level, low, middle, steps): (u8, u8, Option<u8>, u32),
-        act: Act,
+        knob: Option<(String, u32, u32)>,
+        act: Option<Act>,
     ) {
         let px = |v: f32, from: f32| self.px(v) - self.px(from);
         let seen = |r: Area| RECT { left: px(r.0, hold.0), top: px(r.1, hold.1), right: px(r.0 + r.2, hold.0), bottom: px(r.1 + r.3, hold.1) };
-        let bar = Bar { face, across: !up, level, low, middle, steps, track: k.track, fill: k.fill, ink: k.ink, radius, round, at: seen(r), reach: seen(reach) };
-        self.put(hold.0, hold.1, hold.2, hold.3, Draw::Bar(bar), Some(act));
+        let bar = Bar { face, across: !up, level, low, middle, steps, track: k.track, fill: k.fill, ink: k.ink, knob, radius, round, at: seen(r), reach: seen(reach) };
+        self.put(hold.0, hold.1, hold.2, hold.3, Draw::Bar(bar), act);
     }
 
     /// The slider of this style in `r`, as thick as it is there.
     fn slider_in(&mut self, k: &Skin, w: &What, tile: Area, r: Area, up: bool) {
-        let whole = matches!(w.t.size, Size::Wide | Size::Tall | Size::Row);
+        let whole = matches!(w.t.size, Size::Small | Size::Wide | Size::Tall | Size::Row);
         let (face, thick, radius) = self.slider_look(k, w, up);
         // (large cells are in two rows, those of a fan have their names on them)
         let steps = w.slide.as_ref().map_or(0, |s| s.steps);
@@ -1632,15 +1839,23 @@ impl Maker {
         // a click sets it on it and around it, as far as nothing else is there
         let reach = match w.t.size {
             _ if k.style == Style::Split || !whole => hold,
+            Size::Small => at,
             Size::Tall => (tile.0, at.1 - 3.0, tile.2, at.3 + 6.0),
+            Size::Row if is_apart(k.style) => (at.0 - 4.0, tile.1, at.2 + 8.0, tile.3),
             Size::Row => (at.0 - 4.0, tile.1, tile.0 + tile.2 - at.0 + 4.0, tile.3),
             _ => {
                 let top = at.1 + at.3 / 2.0 - (at.3 / 2.0 + 2.0).max(13.0);
-                (tile.0, top, tile.2, tile.1 + tile.3 - top)
+                // (not on what is beside it)
+                let left = if matches!(k.style, Style::Switch | Style::Ticket) { at.0 - 4.0 } else { tile.0 };
+                (left, top, tile.0 + tile.2 - left, tile.1 + tile.3 - top)
             }
         };
         let reach = if k.style == Style::Split { at } else { reach };
         self.slide_on(k, w, (hold, reach), at, up, face, (if k.style == Style::Split { k.round } else { radius }, round));
+        if face == Face::Knob && w.t.show_icon && (whole || !w.media()) {
+            let level = w.slide.as_ref().map_or(0, |s| s.level);
+            self.on_knob(at, up, level, w.tap.clone());
+        }
         if matches!(face, Face::Cells(_)) && w.t.size == Size::Large && steps > 0 && w.keys.len() == steps as usize {
             let lit = w.keys.iter().position(|x| x.chosen);
             for (i, c) in cells(w.keys.len(), 1, true, (at.2, at.3), 3.0).into_iter().enumerate() {
@@ -1653,6 +1868,7 @@ impl Maker {
     fn slider_look(&self, k: &Skin, w: &What, up: bool) -> (Face, f32, f32) {
         let volume = w.media() && !up;
         match (k.style, w.t.size) {
+            (style, size) if is_apart(style) => k.apart_look(size, w.media() && matches!(size, Size::Large | Size::Banner | Size::High), up),
             (Style::Split, _) => (Face::Plain, 1000.0, 0.0),
             (Style::Rail, Size::Tall) => (Face::Grip, 44.0, 14.0),
             (Style::Rail, _) if up => (Face::Grip, 52.0, 16.0),
@@ -1682,9 +1898,10 @@ impl Maker {
 
     /// The size of what a tile is worked with.
     fn main_size(&self, k: &Skin, w: &What, main: Main) -> Option<(f32, f32)> {
-        let up = w.t.size == Size::Tall || k.style == Style::Rail && w.t.size == Size::Large;
+        let up = w.t.size == Size::Tall || matches!(k.style, Style::Rail | Style::Fader) && w.t.size == Size::Large;
         Some(match main {
             Main::None => return None,
+            Main::Slide if w.t.size == Size::Small => (66.0, if self.settle(&k.words(w), 66.0, 1000.0).len() > 2 { 26.0 } else { 32.0 }),
             Main::Slide => (if w.more.is_some() || k.style == Style::Cells { 150.0 } else { 172.0 }, if up { 100.0 } else { self.slider_look(k, w, up).1 }),
             Main::Step if w.t.size == Size::Row => (if k.style == Style::Number { 138.0 } else { 106.0 }, 36.0),
             Main::Step => (100.0, 40.0),
@@ -1698,6 +1915,7 @@ impl Maker {
             Main::Pads if w.t.size == Size::Row => (w.pads.len() as f32 * 45.0 - 4.0, 52.0),
             Main::Pads => (100.0, 100.0),
             Main::Mini => (68.0, 44.0),
+            Main::Meter => (54.0, 9.0),
         })
     }
 
@@ -1705,7 +1923,7 @@ impl Maker {
         match main {
             Main::None => {}
             Main::Slide => {
-                let up = w.t.size == Size::Tall || k.style == Style::Rail && w.t.size == Size::Large;
+                let up = w.t.size == Size::Tall || matches!(k.style, Style::Rail | Style::Fader) && w.t.size == Size::Large;
                 self.slider_in(k, w, tile, r, up);
             }
             Main::Step => self.step_in(k, w, tile, r),
@@ -1714,6 +1932,12 @@ impl Maker {
             Main::Curve => self.curve_in(k, w, r),
             Main::Days => self.days_in(k, w, r),
             Main::Pads => self.pads_in(k, w, r),
+            Main::Meter => {
+                if let Some(s) = &w.slide {
+                    let r = (r.0 + (r.2 - 54.0) / 2.0, r.1, 54.0, 9.0);
+                    self.bar_in(k, (r, r), r, false, Face::Dots, (0.0, ALL), (s.level, 0, None, 0), None, None);
+                }
+            }
             Main::Mini => {
                 for (i, name) in ["minus", "plus"].into_iter().enumerate() {
                     self.button_in(k, (r.0 + i as f32 * 36.0, r.1 + (r.3 - 44.0) / 2.0, 32.0, 44.0), &key("", name, false, w.nudges[i].clone()), 12.0, ALL, false);
@@ -1749,7 +1973,7 @@ impl Maker {
             Side::Volume => {
                 let split = k.style == Style::Split;
                 let left = if split { 10.0 } else { 0.0 };
-                let bare = k.style == Style::Rail;
+                let bare = k.style == Style::Rail || is_apart(k.style);
                 if !bare {
                     let icon = if w.t.device.as_ref().is_some_and(|d| d.muted == Some(true)) { "volume-off" } else { "volume-high" };
                     self.icon(r.0 + left, r.1, 18.0, r.3, icon, 18.0, k.ink);
@@ -1781,7 +2005,7 @@ impl Maker {
             k.key,
             if split {
                 k.round
-            } else if k.key_round > 10.0 {
+            } else if k.key_round > 10.0 || is_apart(k.style) {
                 k.key_round.min(r.3 / 2.0)
             } else {
                 10.0
@@ -1814,7 +2038,7 @@ impl Maker {
     /// A button with an icon, with words, or with both one above the other.
     fn button_in(&mut self, k: &Skin, r: Area, x: &Key, radius: f32, round: Corners, both: bool) {
         let (back, ink) = if x.chosen { k.chosen } else { (k.key, k.key_ink) };
-        let behind = if matches!(k.style, Style::Display | Style::SideKeys) { k.key } else { k.back.unwrap_or(k.line) };
+        let behind = if matches!(k.style, Style::Display | Style::SideKeys | Style::Fader) { k.key } else { k.back.unwrap_or(k.line) };
         let ink = if x.act.is_some() { ink } else { mix(ink, behind & WHITE, 0.6) };
         self.key_in(k, r, back, radius, round, x.act.clone());
         if k.style == Style::Line && !x.chosen {
@@ -1905,6 +2129,8 @@ impl Maker {
             (Style::Ambient, true) => (34.0, 32.0),
             (Style::Line, true) => (36.0, 38.0),
             (Style::Line, _) => (32.0, if wide { 26.0 } else { 27.0 }),
+            (style, true) if is_apart(style) => (36.0, 30.0),
+            (style, _) if is_apart(style) => (if wide { 31.0 } else { 33.0 }, if wide { 20.0 } else { 24.0 }),
             (_, true) => (38.0, 27.0),
             _ => (if wide { 31.0 } else { 34.0 }, if wide { 19.0 } else { 21.0 }),
         };
@@ -1912,6 +2138,7 @@ impl Maker {
         let radius = match k.style {
             Style::Keys => 13.0,
             Style::Number | Style::Cells | Style::Line => 8.0,
+            Style::Switch | Style::Fader | Style::Dots | Style::Ticket => k.key_round,
             _ => side / 2.0,
         };
         // (their icons have the color of the device)
@@ -1920,6 +2147,11 @@ impl Maker {
         if *usable {
             self.button_in(&own, (r.0, r.1, side, r.3), &button("minus", false), radius, ALL, false);
             self.button_in(&own, (r.0 + r.2 - side, r.1, side, r.3), &button("plus", true), radius, ALL, false);
+        }
+        if k.mono() {
+            let at = (r.0 + side + 1.0, r.1 - 6.0, r.2 - 2.0 * side - 2.0, r.3 + 12.0);
+            let size = [1.0, 0.94, 0.88, 0.82, 0.74].into_iter().map(|z| size * z).find(|z| self.wide_in(value, *z, weight, true) <= at.2).unwrap_or(size * 0.7);
+            return self.written(at, value, size, weight, true, color, Align::Center);
         }
         self.tight((r.0 + side + 1.0, r.1 - 6.0, r.2 - 2.0 * side - 2.0, r.3 + 12.0), value, if *usable { size } else { size * 0.8 }, weight, color);
     }
@@ -1947,20 +2179,31 @@ impl Maker {
             let (back, ink) = match (i == 1 && one.act.is_some(), k.style) {
                 (true, Style::Ruler) => (clear(k.ink, 0.0), k.color),
                 (true, _) => k.chosen,
+                (_, style) if is_apart(style) => (k.key, if one.act.is_some() { k.key_ink } else { mix(k.key_ink, k.key, 0.6) }),
                 (_, Style::Ruler) if one.act.is_some() => (clear(k.ink, 0.0), k.color),
                 _ => (clear(k.ink, 0.0), if one.act.is_some() { k.ink } else { mix(k.ink, k.back.unwrap_or(k.line), 0.6) }),
             };
+            // (these stand out from the tile, and are a little smaller)
+            let at = if is_apart(k.style) && i != 1 { (at.0 + 1.0, at.1 + 1.0, 36.0, 36.0) } else { at };
+            let side = at.2;
             let radius = match k.style {
                 Style::Number => 8.0,
                 Style::Cells | Style::Line => 11.0,
+                style if is_apart(style) => k.key_round,
                 _ => side / 2.0,
             };
+            if k.style == Style::Fader {
+                self.key_in(k, at, back, radius, ALL, one.act.clone());
+                self.icon(at.0, at.1, side, side, one.icon, if i == 1 { 27.0 } else { 23.0 }, ink);
+                x += if i == 1 { main } else { 38.0 } + gap;
+                continue;
+            }
             self.pane(at, back, radius, ALL, one.act.clone());
             if i == 1 && k.style == Style::Ruler {
                 self.put(at.0, at.1, side, side, Draw::Outline { color: k.color, radius: side / 2.0, width: 1.5 }, None);
             }
             self.icon(at.0, at.1, side, side, one.icon, if i == 1 { 28.0 } else { 24.0 }, ink);
-            x += side + gap;
+            x += if i == 1 { main } else { 38.0 } + gap;
         }
     }
 
@@ -2007,12 +2250,20 @@ impl Maker {
         if w.t.size == Size::Row {
             let all = self.row_options(k, w);
             let r = if split { r } else { middle(r, 32.0) };
-            let mut x = r.0;
+            // (at the right end of what there is)
+            let mut x = if split { r.0 } else { r.0 + (r.2 - all.iter().map(|o| o.1).sum::<f32>() - self.option_gap(k) * (all.len() as f32 - 1.0)).max(0.0) };
             let n = all.len();
             for (i, (o, wide)) in all.into_iter().enumerate() {
                 let one = (x, r.1, if split && i + 1 == n { r.0 + r.2 - x } else { wide }, r.3);
                 self.between(k, r, i, n, one, false);
-                self.button_in(k, one, &o, if split { k.round } else { k.key_round.min(10.0) }, if split { corners(tile, one) } else { ALL }, false);
+                self.button_in(
+                    k,
+                    one,
+                    &o,
+                    if split { k.round } else { k.key_round.min(if k.style == Style::Rider { 16.0 } else { 10.0 }) },
+                    if split { corners(tile, one) } else { ALL },
+                    false,
+                );
                 x += wide + self.option_gap(k);
             }
             return;
@@ -2134,6 +2385,9 @@ impl Maker {
     /// What plays as a picture; without one the icon in its place.
     fn art(&mut self, k: &Skin, w: &What, tile: Area, r: Area) {
         let split = k.style == Style::Split;
+        if k.style == Style::Ticket {
+            return self.cover_part(k, w, tile);
+        }
         let r = if split || k.style == Style::SideKeys || matches!(k.style, Style::Number | Style::Rail) && w.t.size == Size::Large { r } else { square(r, r.2) };
         let (radius, round) = match k.style {
             Style::Split | Style::SideKeys => (k.round, corners(tile, r)),
@@ -2162,6 +2416,8 @@ impl Maker {
         let back = if split || color.is_some() { clear(k.ink, 0.0) } else { k.key };
         if split {
             self.pane(r, back, 0.0, ALL, Some(act.clone()));
+        } else if color.is_none() {
+            self.key_in(k, spot, back, k.disc_round(spot.2), ALL, Some(act.clone()));
         } else {
             self.pane(spot, back, k.disc_round(spot.2), ALL, Some(act.clone()));
         }

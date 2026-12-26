@@ -574,8 +574,14 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
             m.lamp(state.style, status_color);
             let (size, weight, mono, color) = Maker::title(state.style, p);
             let (size, weight) = if state.light == Light::Ok { (size, weight) } else { (12.0, 400) };
+            // (a screen is one also when there is something to say)
+            let mono = mono && (state.light == Light::Ok || state.style == Style::Display);
             let written = text::Font { mono, ..font(size, weight, s) };
-            let start = if state.style == Style::Display { 38.0 } else { 34.0 };
+            let start = match state.style {
+                Style::Display => 38.0,
+                Style::Switch => 45.0,
+                _ => 34.0,
+            };
             // the pages by name
             let several = state.light == Light::Ok && matches!(view, View::Grid { pages, .. } if *pages > 1);
             let room = end - start - 4.0 - if several { 22.0 } else { 0.0 } - if state.style == Style::Display { 10.0 } else { 0.0 };
@@ -721,7 +727,7 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
     };
     let high = fixed.unwrap_or(head + body + foot) as f32 / s;
     lights.splice(0..0, frame::light(p, state.style, width, high));
-    Plan { els: m.els, w, head, body, foot, fixed, over, fly: RECT::default(), tips, lights }
+    Plan { els: m.els, w, head, body, foot, fixed, over, fly: RECT::default(), tips, lights, weave: frame::weave(p, state.style) }
 }
 
 struct Panel {
