@@ -25,19 +25,19 @@ if TYPE_CHECKING:
 # By what the PC has to allow for it: the switch under Settings > This PC in the app
 SWITCHES = {
     "lock": "Lock",
-    "shut_down": "Shut down and sleep",
-    "sleep": "Shut down and sleep",
-    "restart": "Hibernate and restart",
-    "hibernate": "Hibernate and restart",
-    "sign_out": "Sign out",
-    "monitors": "Turn the monitors on and off",
-    "volume": "Set the volume",
-    "force": "Shut down despite unsaved work",
-    "sound": "Choose the sound devices",
-    "media": "Play, pause and skip",
-    "picture": "Set the picture of the monitors",
-    "show_camera": "Show a camera",
-    "cancel": "Shut down and sleep",
+    "shut_down": "Shut Down and Sleep",
+    "sleep": "Shut Down and Sleep",
+    "restart": "Hibernate and Restart",
+    "hibernate": "Hibernate and Restart",
+    "sign_out": "Sign Out",
+    "monitors": "Turn the Monitors On and Off",
+    "volume": "Set the Volume",
+    "force": "Shut Down Despite Unsaved Work",
+    "sound": "Choose the Sound Devices",
+    "media": "Play, Pause and Skip",
+    "picture": "Set the Picture of the Monitors",
+    "show_camera": "Show a Camera",
+    "cancel": "Shut Down and Sleep",
 }
 MUTE = "mute"
 SET_VOLUME = "set_volume"

@@ -82,7 +82,7 @@ export component ButtonEditor inherits Rectangle {
     callback add-wait();
     callback set-stop(bool);
     callback delete();
-    // "Delete button" was pressed once
+    // "Delete Button" was pressed once
     property <bool> sure;
 
     background: #00000070;
@@ -100,7 +100,7 @@ export component ButtonEditor inherits Rectangle {
             spacing: 12px;
             HorizontalLayout {
                 height: 32px;
-                Text { text: "Edit button"; font-size: 20px; font-weight: 600; color: Look.text; vertical-alignment: center; horizontal-stretch: 1; }
+                Text { text: "Edit Button"; font-size: 20px; font-weight: 600; color: Look.text; vertical-alignment: center; horizontal-stretch: 1; }
                 Tool { icon: "\u{E711}"; label: "Close"; clicked => { root.close(); } }
             }
             HorizontalLayout {
@@ -112,14 +112,14 @@ export component ButtonEditor inherits Rectangle {
                     horizontal-stretch: 1;
                     LineEdit {
                         text <=> root.name;
-                        placeholder-text: "Name, such as Movie night";
-                        accessible-label: "Name of the button";
+                        placeholder-text: "Name, such as Movie Night";
+                        accessible-label: "Name of the Button";
                         edited => { root.renamed(); }
                         init => { if (root.name == "") { self.focus(); } }
                     }
                 }
             }
-            SectionTitle { text: "Steps, from top to bottom"; }
+            SectionTitle { text: "Steps, from Top to Bottom"; }
             Rectangle {
                 vertical-stretch: 1;
                 view := ScrollView {
@@ -149,8 +149,8 @@ export component ButtonEditor inherits Rectangle {
                             alignment: start;
                             spacing: 8px;
                             padding-top: 4px;
-                            Button { text: "Add step"; enabled: !root.full; clicked => { root.add(); } }
-                            Button { text: "Add wait"; enabled: !root.full; clicked => { root.add-wait(); } }
+                            Button { text: "Add Step"; enabled: !root.full; clicked => { root.add(); } }
+                            Button { text: "Add Wait"; enabled: !root.full; clicked => { root.add-wait(); } }
                         }
                     }
                 }
@@ -160,14 +160,14 @@ export component ButtonEditor inherits Rectangle {
                 spacing: 12px;
                 VerticalLayout {
                     horizontal-stretch: 1;
-                    Text { text: "Stop if a step fails"; color: Look.text; }
+                    Text { text: "Stop If a Step Fails"; color: Look.text; }
                     Hint { text: "Otherwise the other steps still run. Either way you are told what failed."; }
                 }
-                VerticalLayout { alignment: center; Switch { checked: root.stop; accessible-label: "Stop if a step fails"; toggled => { root.set-stop(self.checked); } } }
+                VerticalLayout { alignment: center; Switch { checked: root.stop; accessible-label: "Stop If a Step Fails"; toggled => { root.set-stop(self.checked); } } }
             }
             HorizontalLayout {
                 spacing: 8px;
-                Button { text: root.sure ? "Really delete it" : "Delete button"; clicked => { if (root.sure) { root.delete(); } else { root.sure = true; } } }
+                Button { text: root.sure ? "Really Delete It" : "Delete Button"; clicked => { if (root.sure) { root.delete(); } else { root.sure = true; } } }
                 Rectangle { horizontal-stretch: 1; }
                 Button { text: "Done"; primary: true; clicked => { root.close(); } }
             }

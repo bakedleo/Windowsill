@@ -168,7 +168,7 @@ pub fn kind_name(d: &Device) -> &'static str {
         "fan" => "Fan",
         "climate" => "Thermostat",
         "humidifier" => "Humidifier",
-        "media_player" => "Media player",
+        "media_player" => "Media Player",
         "cover" => "Cover",
         "valve" => "Valve",
         "lock" => "Lock",
@@ -207,13 +207,13 @@ pub fn is_active(d: &Device) -> bool {
 /// What a click that acts does with a device, for the choice in Settings. None: there is nothing to do at once.
 pub fn tap_words(d: &Device) -> Option<&'static str> {
     Some(match d.kind.as_str() {
-        "light" | "switch" | "input_boolean" | "fan" | "humidifier" => "Turns it on or off",
-        "media_player" => "Plays or pauses it",
-        "lock" => "Locks or unlocks it",
-        "cover" | "valve" => "Opens or closes it",
-        "vacuum" => "Starts or pauses it",
-        "volume" => "Mutes it",
-        "scene" | "script" | "button" | "input_button" | cards::MACRO => "Runs it",
+        "light" | "switch" | "input_boolean" | "fan" | "humidifier" => "Turns It On or Off",
+        "media_player" => "Plays or Pauses It",
+        "lock" => "Locks or Unlocks It",
+        "cover" | "valve" => "Opens or Closes It",
+        "vacuum" => "Starts or Pauses It",
+        "volume" => "Mutes It",
+        "scene" | "script" | "button" | "input_button" | cards::MACRO => "Runs It",
         _ => return None,
     })
 }
@@ -546,7 +546,7 @@ impl Maker {
             button(self, at, if lamp.on { "lightbulb-on" } else { "lightbulb-outline" }, &lamp.name, lamp.on, act);
             at += bw + 10.0;
         }
-        button(self, at, "open-in-new", "Own window", false, Act::Camera(id.into()));
+        button(self, at, "open-in-new", "Own Window", false, Act::Camera(id.into()));
         y += 70.0;
         self.centered(x, y, w, 20.0, "The video runs only while this page is open.", 12.0, 400, p.text_dim);
         y + 30.0
@@ -623,7 +623,7 @@ impl Maker {
             y += 44.0;
         }
         if !mates.is_empty() {
-            self.text(x, y, w, 22.0, "Play in", 13.0, 600, p.text);
+            self.text(x, y, w, 22.0, "Play In", 13.0, 600, p.text);
             y += 26.0;
             // (the speaker of this page always plays along)
             let own = Mate { id: id.into(), name: d.name.clone(), on: true, level };

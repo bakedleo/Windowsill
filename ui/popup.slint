@@ -277,7 +277,7 @@ export component PopupPage inherits Rectangle {
                     }
                 }
             }
-            Button { text: "New button"; clicked => { root.new-button(); } }
+            Button { text: "New Button"; clicked => { root.new-button(); } }
         }
 
         // ------------------------------------------------------------ the popup
@@ -417,7 +417,7 @@ export component PopupPage inherits Rectangle {
                 Rectangle {
                     width: 30px;
                     accessible-role: button;
-                    accessible-label: "Add a page";
+                    accessible-label: "Add a Page";
                     accessible-action-default => { root.add-page(); }
                     TouchArea { mouse-cursor: pointer; clicked => { root.add-page(); } }
                     Rectangle {
@@ -444,8 +444,8 @@ export component PopupPage inherits Rectangle {
                 Stepper { label: "Rows"; value: root.lines; step(up) => { root.grid-step(false, up); } }
                 if root.ask: VerticalLayout {
                     spacing: 5px;
-                    Text { text: "Text box for the assistant"; color: Look.text; wrap: word-wrap; }
-                    ComboBox { model: ["Off", "Top", "Bottom"]; current-index: root.bar; accessible-label: "Text box for the assistant"; selected => { root.set-bar(self.current-index); } }
+                    Text { text: "Text Box for the Assistant"; color: Look.text; wrap: word-wrap; }
+                    ComboBox { model: ["Off", "Top", "Bottom"]; current-index: root.bar; accessible-label: "Text Box for the Assistant"; selected => { root.set-bar(self.current-index); } }
                 }
                 Text { text: "Shortcut"; color: Look.text; }
                 ShortcutBox {
@@ -458,17 +458,17 @@ export component PopupPage inherits Rectangle {
                 Hint { text: root.shortcut-note != "" ? root.shortcut-note : "Opens the popup from anywhere"; color: root.shortcut-note != "" ? Look.bad : Look.text-dim; }
 
                 Rectangle { height: 10px; }
-                SectionTitle { text: "This page"; }
-                LineEdit { text <=> root.page-name; placeholder-text: root.title; accessible-label: "Name of the page"; edited => { root.page-renamed(); } }
-                if root.pages.length > 1: Button { text: "Remove page"; clicked => { root.remove-page(); } }
+                SectionTitle { text: "This Page"; }
+                LineEdit { text <=> root.page-name; placeholder-text: root.title; accessible-label: "Name of the Page"; edited => { root.page-renamed(); } }
+                if root.pages.length > 1: Button { text: "Remove Page"; clicked => { root.remove-page(); } }
 
                 Rectangle { height: 10px; }
                 if root.chosen == "": Hint { text: "Click a tile on the popup to change its name, icon and size."; }
                 if root.chosen != "": VerticalLayout {
                     spacing: 5px;
                     SectionTitle { text: root.tile-usual; overflow: elide; }
-                    if root.is-button: Button { text: "Edit steps"; clicked => { root.edit-button(); } }
-                    if !root.is-button: LineEdit { text <=> root.tile-name; placeholder-text: root.tile-usual; accessible-label: "Name of the tile"; edited => { root.tile-renamed(); } }
+                    if root.is-button: Button { text: "Edit Steps"; clicked => { root.edit-button(); } }
+                    if !root.is-button: LineEdit { text <=> root.tile-name; placeholder-text: root.tile-usual; accessible-label: "Name of the Tile"; edited => { root.tile-renamed(); } }
                     if !root.is-button: HorizontalLayout {
                         height: 38px;
                         spacing: 10px;
@@ -496,8 +496,8 @@ export component PopupPage inherits Rectangle {
                     if root.risk != "": HorizontalLayout {
                         spacing: 8px;
                         height: 40px;
-                        Text { text: "Ask before " + root.risk; color: Look.text; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
-                        VerticalLayout { alignment: center; Switch { checked: root.asks; accessible-label: "Ask before " + root.risk; toggled => { root.set-asks(self.checked); } } }
+                        Text { text: "Ask Before " + root.risk; color: Look.text; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+                        VerticalLayout { alignment: center; Switch { checked: root.asks; accessible-label: "Ask Before " + root.risk; toggled => { root.set-asks(self.checked); } } }
                     }
                     Rectangle { height: 2px; }
                     Button { text: "Remove"; clicked => { root.take-off(root.chosen); } }
@@ -589,7 +589,7 @@ export component PopupPage inherits Rectangle {
                 }
                 HorizontalLayout {
                     alignment: end;
-                    Button { text: "Usual icon"; clicked => { root.pick-icon(""); root.picking = false; } }
+                    Button { text: "Usual Icon"; clicked => { root.pick-icon(""); root.picking = false; } }
                 }
             }
         }

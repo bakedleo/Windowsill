@@ -105,8 +105,8 @@ impl App {
 /// Windows' own dialog, on a thread of its own: meanwhile the app goes on.
 fn ask(w: &SettingsWindow, save: bool) {
     let owner = hwnd_of(w.window()).map_or(0, |h| h.0 as isize);
-    let name = save.then(|| format!("My setup {}.windowsill", chrono::Local::now().format("%Y-%m-%d")));
-    std::thread::spawn(move || match dialog(owner, name, w!("Windowsill setup"), w!("*.windowsill")) {
+    let name = save.then(|| format!("My Setup {}.windowsill", chrono::Local::now().format("%Y-%m-%d")));
+    std::thread::spawn(move || match dialog(owner, name, w!("Windowsill Setup"), w!("*.windowsill")) {
         Ok(file) => post(Cmd::SetupFile { save, file }),
         // (mostly: cancelled)
         Err(e) => log::info!("no setup file was chosen: {e}"),

@@ -552,21 +552,21 @@ fn menu(h: HWND) {
         let loud = n.card.loud;
         let v = n.cam.as_ref()?;
         let mut all = vec![
-            (Btn::Snapshot, "Take snapshot\tS".to_string(), false),
-            (Btn::Full, "Full screen\tF".into(), v.full),
+            (Btn::Snapshot, "Take Snapshot\tS".to_string(), false),
+            (Btn::Full, "Full Screen\tF".into(), v.full),
             (Btn::Mute, "Sound\tM".into(), loud),
-            (Btn::OnTop, "Always on top\tT".into(), v.on_top),
+            (Btn::OnTop, "Always on Top\tT".into(), v.on_top),
         ];
         if let Some(l) = lamp {
             all.push((Btn::Lamp, l, false));
         }
         if v.zoom.is_zoomed() {
-            all.push((Btn::Unzoom, "Reset zoom\t0".into(), false));
+            all.push((Btn::Unzoom, "Reset Zoom\t0".into(), false));
         }
         if n.out && !v.full {
-            all.push((Btn::Back, "Back to stack".into(), false));
+            all.push((Btn::Back, "Back to Stack".into(), false));
         }
-        all.push((Btn::Folder, "Open snapshots folder".into(), false));
+        all.push((Btn::Folder, "Open Snapshots Folder".into(), false));
         all.push((Btn::Close, "Close\tCtrl+W".into(), false));
         Some(all)
     }) else {

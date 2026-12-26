@@ -76,7 +76,7 @@ export component IconButton inherits Rectangle {
     border-color: Look.card-border;
     background: ita.has-hover ? Look.nav-hover : Look.card;
     accessible-role: button;
-    accessible-label: "Choose an icon";
+    accessible-label: "Choose an Icon";
     accessible-action-default => { ita.clicked(); }
     ita := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
     Image { source: root.image; width: 24px; height: 24px; colorize: Look.text; }
@@ -100,7 +100,7 @@ export component ShortcutBox inherits HorizontalLayout {
         accessible-role: button;
         accessible-label: "Shortcut: " + (root.shortcut == "" ? "none" : root.shortcut);
         accessible-action-default => { rec.focus(); root.record(true); }
-        Text { text: root.recording ? "Press the keys" : (root.shortcut == "" ? "None" : root.shortcut); color: root.recording || root.shortcut == "" ? Look.text-dim : Look.text; }
+        Text { text: root.recording ? "Press the Keys" : (root.shortcut == "" ? "None" : root.shortcut); color: root.recording || root.shortcut == "" ? Look.text-dim : Look.text; }
         rec := FocusScope {
             focus-on-click: false;
             changed has-focus => { if (!self.has-focus && root.recording) { root.record(false); } }
@@ -116,5 +116,5 @@ export component ShortcutBox inherits HorizontalLayout {
         }
         TouchArea { mouse-cursor: pointer; clicked => { rec.focus(); root.record(true); } }
     }
-    if root.shortcut != "": Tool { icon: "\u{E711}"; label: "No shortcut"; clicked => { root.clear(); } }
+    if root.shortcut != "": Tool { icon: "\u{E711}"; label: "No Shortcut"; clicked => { root.clear(); } }
 }

@@ -45,7 +45,7 @@ async def wake(hass: HomeAssistant, hub: Hub, pc: str) -> None:
     """Wake a PC. Whether it does nobody knows until it connects."""
     if not (known := adapters(hub, pc)):
         raise HomeAssistantError(
-            'The PC has not told how to wake it. Turn on "Wake this PC" there, in Windowsill under'
+            'The PC has not told how to wake it. Turn on "Wake This PC" there, in Windowsill under'
             " Settings > This PC, while it is connected"
         )
     where = {str(address) for address in await network.async_get_ipv4_broadcast_addresses(hass)}

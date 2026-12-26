@@ -484,7 +484,7 @@ impl App {
 
     pub fn fill_door(&mut self, w: &SettingsWindow) {
         let mut offered: [Vec<String>; 3] = Default::default();
-        let mut names = [vec![s("Choose a doorbell")], vec![s("Choose a camera")], vec![s("No light")]];
+        let mut names = [vec![s("Choose a Doorbell")], vec![s("Choose a Camera")], vec![s("No Light")]];
         for (room, devices) in self.by_room() {
             for (id, d) in devices {
                 let which = match d.kind.as_str() {

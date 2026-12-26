@@ -53,12 +53,12 @@ component Presets inherits HorizontalLayout {
     spacing: 12px;
     Text { width: 140px; text: root.of + " preset"; vertical-alignment: center; color: Look.text; }
     if !root.naming: PresetChoice { of: root.of; now: root.now.preset; names: root.names; chosen(i) => { root.chosen(i); } }
-    if !root.naming: Button { text: "Save as preset"; accessible-label: "Save as " + root.of + " preset"; clicked => { root.typed = root.now.chosen; root.naming = true; } }
+    if !root.naming: Button { text: "Save as Preset"; accessible-label: "Save as " + root.of + " preset"; clicked => { root.typed = root.now.chosen; root.naming = true; } }
     if root.naming: LineEdit {
         horizontal-stretch: 1;
         text: root.now.chosen;
         placeholder-text: "Name";
-        accessible-label: "Name of the preset";
+        accessible-label: "Name of the Preset";
         init => { self.focus(); self.select-all(); }
         accepted => { if (root.name-is(self.text) != 2) { root.save(self.text); root.done(); } }
         edited => { root.typed = self.text; }
@@ -97,7 +97,7 @@ component PresetLine inherits HorizontalLayout {
     if root.doing == 0: VerticalLayout { alignment: center; Button { text: "Rename"; accessible-label: "Rename " + root.preset.name; clicked => { root.typed = root.preset.name; root.doing = 1; } } }
     if root.doing == 0: VerticalLayout { alignment: center; Button { text: "Delete"; accessible-label: "Delete " + root.preset.name; clicked => { root.doing = 2; } } }
     if root.doing == 1: VerticalLayout { alignment: center; Button { text: "Save"; enabled: root.name-is(root.typed) == 0; clicked => { root.rename(root.typed); root.doing = 0; } } }
-    if root.doing == 2: VerticalLayout { alignment: center; Button { text: "Delete this preset"; clicked => { root.doing = 0; root.delete(); } } }
+    if root.doing == 2: VerticalLayout { alignment: center; Button { text: "Delete This Preset"; clicked => { root.doing = 0; root.delete(); } } }
     if root.doing != 0: VerticalLayout { alignment: center; Button { text: "Cancel"; clicked => { root.doing = 0; } } }
 }
 
@@ -587,9 +587,9 @@ export component SettingsWindow inherits Window {
                                 alignment: center;
                                 HorizontalLayout {
                                     spacing: 8px;
-                                    if root.conn-state == 2: Button { text: "Try again"; clicked => { root.try-again(); } }
+                                    if root.conn-state == 2: Button { text: "Try Again"; clicked => { root.try-again(); } }
                                     if !root.asking-forget: Button { text: "Disconnect"; clicked => { root.asking-forget = true; } }
-                                    if root.asking-forget: Button { text: "Disconnect this PC"; clicked => { root.asking-forget = false; root.forget(); } }
+                                    if root.asking-forget: Button { text: "Disconnect This PC"; clicked => { root.asking-forget = false; root.forget(); } }
                                     if root.asking-forget: Button { text: "Cancel"; clicked => { root.asking-forget = false; } }
                                 }
                             }
@@ -608,7 +608,7 @@ export component SettingsWindow inherits Window {
                     }
                     if !root.paired: SettingCard {
                         icon: "\u{E977}";
-                        title: "Name of this PC";
+                        title: "Name of This PC";
                         description: "What Home Assistant calls it";
                         control-width: 300px; fill: true;
                         LineEdit { text <=> root.pc-name; accepted => { root.pair(); } }
@@ -746,49 +746,49 @@ export component SettingsWindow inherits Window {
                     }
                     SettingCard {
                         icon: "\u{E740}";
-                        title: "Quiet while something is full-screen";
+                        title: "Quiet While Something Is Full-Screen";
                         description: "During a game or a movie notifications wait, and come when it is over. The same while this PC is locked. Critical ones and timers come at once";
                         control-width: 120px;
-                        Switch { checked <=> root.quiet; accessible-label: "Quiet while something is full-screen"; toggled => { root.set-quiet(self.checked); } }
+                        Switch { checked <=> root.quiet; accessible-label: "Quiet While Something Is Full-Screen"; toggled => { root.set-quiet(self.checked); } }
                     }
                     Rectangle { height: 10px; }
-                    SectionTitle { text: "Where they are shown"; }
+                    SectionTitle { text: "Where They Are Shown"; }
                     Hint { text: "Notifications share their corner with the windows of Porchlight and Tapline and never cover them, if all of them use the same monitor and corner. Drag one away to keep it open; \"Back to stack\" puts it back."; }
                     Rectangle { height: 4px; }
                     SettingCard {
                         icon: "\u{E7F4}";
-                        title: "Show them on";
+                        title: "Show Them On";
                         description: "While it is off or unplugged, they are on the primary monitor";
                         control-width: 280px; fill: true;
-                        ComboBox { model: root.note-monitors; current-index <=> root.note-monitor; accessible-label: "Show them on"; selected => { root.save-notes(); } }
+                        ComboBox { model: root.note-monitors; current-index <=> root.note-monitor; accessible-label: "Show Them On"; selected => { root.save-notes(); } }
                     }
                     SettingCard {
                         icon: "\u{E8A9}";
-                        title: "Start in this corner";
+                        title: "Start in This Corner";
                         description: "From a bottom corner they stack upward, from a top corner downward";
                         control-width: 200px; fill: true;
-                        ComboBox { model: ["Top left", "Top right", "Bottom left", "Bottom right"]; current-index <=> root.note-corner; accessible-label: "Start in this corner"; selected => { root.save-notes(); } }
+                        ComboBox { model: ["Top Left", "Top Right", "Bottom Left", "Bottom Right"]; current-index <=> root.note-corner; accessible-label: "Start in This Corner"; selected => { root.save-notes(); } }
                     }
                     SettingCard {
                         icon: "\u{E740}";
                         title: "Width";
                         description: "As wide as a popup with this many columns";
                         control-width: 200px; fill: true;
-                        ComboBox { model: ["3 popup columns", "4 popup columns", "5 popup columns"]; current-index <=> root.note-width; accessible-label: "Width"; selected => { root.save-notes(); } }
+                        ComboBox { model: ["3 Popup Columns", "4 Popup Columns", "5 Popup Columns"]; current-index <=> root.note-width; accessible-label: "Width"; selected => { root.save-notes(); } }
                     }
-                    HorizontalLayout { alignment: start; padding-top: 4px; Button { text: "Show one"; clicked => { root.try-note(); } } }
+                    HorizontalLayout { alignment: start; padding-top: 4px; Button { text: "Show One"; clicked => { root.try-note(); } } }
                     if root.door-there: VerticalLayout {
                         spacing: 6px;
                         padding-top: 10px;
-                        SectionTitle { text: "At the door"; }
+                        SectionTitle { text: "At the Door"; }
                         Hint { text: "When somebody rings, a small window with live video opens where the notifications are, and goes away after 20 seconds. It never takes the keyboard. During a game or a movie you get a notification afterwards instead."; }
                         Rectangle { height: 4px; }
                         SettingCard {
                             icon: "\u{E714}";
-                            title: "Show who is at the door";
+                            title: "Show Who Is at the Door";
                             description: root.door-porchlight ? "Porchlight is on this PC and does this already, so it is off here unless you turn it on" : "As soon as a doorbell and a camera are chosen";
                             control-width: 120px;
-                            Switch { checked <=> root.door-on; accessible-label: "Show who is at the door"; toggled => { root.set-door-on(self.checked); } }
+                            Switch { checked <=> root.door-on; accessible-label: "Show Who Is at the Door"; toggled => { root.set-door-on(self.checked); } }
                         }
                         if root.door-on: SettingCard {
                             icon: "\u{EA8F}";
@@ -811,12 +811,12 @@ export component SettingsWindow inherits Window {
                             control-width: 280px; fill: true;
                             ComboBox { model: root.door-lights; current-index <=> root.door-light; accessible-label: "Light"; selected => { root.set-door(2, self.current-index); } }
                         }
-                        if root.door-on: HorizontalLayout { alignment: start; padding-top: 4px; Button { text: "Try it"; enabled: root.door-camera > 0; clicked => { root.try-door(); } } }
+                        if root.door-on: HorizontalLayout { alignment: start; padding-top: 4px; Button { text: "Try It"; enabled: root.door-camera > 0; clicked => { root.try-door(); } } }
                     }
                     if root.live-choices.length > 1 || root.live-rows.length > 0: VerticalLayout {
                         spacing: 6px;
                         padding-top: 10px;
-                        SectionTitle { text: "Live cards"; }
+                        SectionTitle { text: "Live Cards"; }
                         Hint { text: "One notification that keeps itself up to date: how far a probe is from its target, or how long a door has been open. It comes with a sound, then changes silently, and rings again when the target is reached or after another hour. If you close it, it stays in the popup until it is over."; }
                         Rectangle { height: 4px; }
                         for r in root.live-rows: VerticalLayout {
@@ -829,18 +829,18 @@ export component SettingsWindow inherits Window {
                                 HorizontalLayout {
                                     spacing: 8px;
                                     if r.counts: NumberField { title: "Target"; whose: r.name; value: r.target; typed(t) => { root.live-target(r.id, t); } }
-                                    if !r.counts: ComboBox { horizontal-stretch: 1; model: ["At once", "After 1 minute", "After 5 minutes", "After 10 minutes", "After 20 minutes", "After 1 hour"]; current-index: r.index; accessible-label: r.name; selected => { root.live-after(r.id, self.current-index); } }
+                                    if !r.counts: ComboBox { horizontal-stretch: 1; model: ["At Once", "After 1 Minute", "After 5 Minutes", "After 10 Minutes", "After 20 Minutes", "After 1 Hour"]; current-index: r.index; accessible-label: r.name; selected => { root.live-after(r.id, self.current-index); } }
                                     VerticalLayout { alignment: end; Button { text: "Remove"; accessible-label: "Remove " + r.name; clicked => { root.live-drop(r.id); } } }
                                 }
                             }
                             if r.note != "": Text { text: "  " + r.note; color: Look.bad; font-size: 12px; wrap: word-wrap; }
                         }
-                        if root.live-choices.length > 1: HorizontalLayout { alignment: start; ComboBox { width: 300px; model: root.live-choices; current-index <=> root.live-choice; accessible-label: "Add a device with a live card"; selected => { root.live-add(self.current-index); } } }
+                        if root.live-choices.length > 1: HorizontalLayout { alignment: start; ComboBox { width: 300px; model: root.live-choices; current-index <=> root.live-choice; accessible-label: "Add a Device with a Live Card"; selected => { root.live-add(self.current-index); } } }
                     }
                     if root.limit-rows.length > 0: VerticalLayout {
                         spacing: 6px;
                         padding-top: 10px;
-                        SectionTitle { text: "When a number gets too low or too high"; }
+                        SectionTitle { text: "When a Number Gets Too Low or Too High"; }
                         Hint { text: "Type the lowest and the highest number that is fine, or only one of them. You are told once when a sensor passes it, while this PC is connected."; }
                         Rectangle { height: 4px; }
                         for r in root.limit-rows: VerticalLayout {
@@ -852,15 +852,15 @@ export component SettingsWindow inherits Window {
                                 control-width: 220px; fill: true;
                                 HorizontalLayout {
                                     spacing: 8px;
-                                    NumberField { title: "Tell me below"; whose: r.name; value: r.below; typed(t) => { root.set-limit(r.id, false, t); } }
-                                    NumberField { title: "Tell me above"; whose: r.name; value: r.above; typed(t) => { root.set-limit(r.id, true, t); } }
+                                    NumberField { title: "Tell Me Below"; whose: r.name; value: r.below; typed(t) => { root.set-limit(r.id, false, t); } }
+                                    NumberField { title: "Tell Me Above"; whose: r.name; value: r.above; typed(t) => { root.set-limit(r.id, true, t); } }
                                 }
                             }
                             if r.note != "": Text { text: "  " + r.note; color: Look.bad; font-size: 12px; wrap: word-wrap; }
                         }
                     }
                     Rectangle { height: 10px; }
-                    SectionTitle { text: "When a device changes"; }
+                    SectionTitle { text: "When a Device Changes"; }
                     Hint { text: "You are told when a device you choose here changes, while this PC is connected. What you change from this PC yourself is not reported. Click a notification to open the device."; }
                     Rectangle { height: 4px; }
                     if root.watch-nothing == "" || root.watch-filter != "": LineEdit { text <=> root.watch-filter; placeholder-text: "Search"; edited => { root.watch-filtered(); } }
@@ -918,9 +918,9 @@ export component SettingsWindow inherits Window {
                                     horizontal-stretch: 1;
                                     preferred-width: 200px;
                                     spacing: 4px;
-                                    Hint { text: "Left click"; }
-                                    if r.acts != "": ComboBox { model: ["Opens its controls", r.acts]; current-index: r.click; accessible-label: "Left click on " + r.name; selected => { root.pin-click(r.id, self.current-index); } }
-                                    if r.acts == "": Text { height: 32px; text: "Opens its controls"; color: Look.text; vertical-alignment: center; }
+                                    Hint { text: "Left Click"; }
+                                    if r.acts != "": ComboBox { model: ["Opens Its Controls", r.acts]; current-index: r.click; accessible-label: "Left click on " + r.name; selected => { root.pin-click(r.id, self.current-index); } }
+                                    if r.acts == "": Text { height: 32px; text: "Opens Its Controls"; color: Look.text; vertical-alignment: center; }
                                 }
                                 VerticalLayout {
                                     horizontal-stretch: 1;
@@ -941,7 +941,7 @@ export component SettingsWindow inherits Window {
                     }
                     if root.pins.length > 0: Hint { text: "A right click always opens the controls. A shortcut does the same as a left click."; }
                     Rectangle { height: 10px; }
-                    SectionTitle { text: "Pin something"; }
+                    SectionTitle { text: "Pin Something"; }
                     if root.pin-nothing == "" || root.pin-filter != "": LineEdit { text <=> root.pin-filter; placeholder-text: "Search"; edited => { root.pins-filtered(); } }
                     if root.pin-nothing != "": Card {
                         VerticalLayout { padding: 18px; Text { text: root.pin-nothing; wrap: word-wrap; color: Look.text-dim; } }
@@ -981,14 +981,14 @@ export component SettingsWindow inherits Window {
                     }
                     SettingCard {
                         icon: "\u{E790}";
-                        title: "Match color scheme to icon";
+                        title: "Match Color Scheme to Icon";
                         description: "Picking an icon picks its colors too";
                         control-width: 120px;
                         Switch { checked <=> root.match-icon; toggled => { root.save-appearance(); } }
                     }
                     if !root.match-icon: SettingCard {
                         icon: "\u{E771}";
-                        title: "Color scheme";
+                        title: "Color Scheme";
                         description: root.scheme-index == 0 ? "Neutral greys with your Windows accent color" : "The colors of the " + root.scheme-names[root.scheme-index] + " icon";
                         control-width: 200px; fill: true;
                         ComboBox { model: root.scheme-names; current-index <=> root.scheme-index; selected => { root.save-appearance(); } }
@@ -1008,7 +1008,7 @@ export component SettingsWindow inherits Window {
                                 alignment: center;
                                 spacing: 2px;
                                 Text { text: root.icons[root.icon-index].name; color: Look.text; font-size: 16px; font-weight: 600; }
-                                Text { text: "In the notification area"; color: Look.text-dim; font-size: 12px; }
+                                Text { text: "In the Notification Area"; color: Look.text-dim; font-size: 12px; }
                             }
                             for bar in [#eef1f5, #1c1f24]: VerticalLayout {
                                 alignment: center;
@@ -1075,14 +1075,14 @@ export component SettingsWindow inherits Window {
                     if root.general-status != "": Text { text: root.general-status; wrap: word-wrap; color: Look.bad; }
                     SettingCard {
                         icon: "\u{E912}";
-                        title: "Background service";
+                        title: "Background Service";
                         description: root.service-text;
                         control-width: 120px;
-                        Switch { checked <=> root.service-on; enabled: root.service-can; accessible-label: "Background service"; toggled => { root.set-service(self.checked); } }
+                        Switch { checked <=> root.service-on; enabled: root.service-can; accessible-label: "Background Service"; toggled => { root.set-service(self.checked); } }
                     }
                     if root.service-note != "": Text { text: root.service-note; wrap: word-wrap; color: Look.bad; }
                     Rectangle { height: 10px; }
-                    SectionTitle { text: "Home Assistant can see"; }
+                    SectionTitle { text: "Home Assistant Can See"; }
                     Hint { text: "This PC is a device in Home Assistant. What you turn off here is not sent, and goes away there."; }
                     for r[i] in root.pc-see: SettingCard {
                         icon: r.icon;
@@ -1092,7 +1092,7 @@ export component SettingsWindow inherits Window {
                         Switch { checked: r.on; accessible-label: r.title; toggled => { r.on = self.checked; root.share-pc(false, i, self.checked); } }
                     }
                     Rectangle { height: 10px; }
-                    SectionTitle { text: "Home Assistant can do"; }
+                    SectionTitle { text: "Home Assistant Can Do"; }
                     for r[i] in root.pc-do: SettingCard {
                         icon: r.icon;
                         title: r.title;
@@ -1102,31 +1102,31 @@ export component SettingsWindow inherits Window {
                     }
                     SettingCard {
                         icon: "\u{E839}";
-                        title: "Wake this PC";
+                        title: "Wake This PC";
                         description: root.wake-text;
                         control-width: 120px;
-                        Switch { checked <=> root.wake; accessible-label: "Wake this PC"; toggled => { root.set-wake(self.checked); } }
+                        Switch { checked <=> root.wake; accessible-label: "Wake This PC"; toggled => { root.set-wake(self.checked); } }
                     }
                     SettingCard {
                         icon: "\u{E916}";
-                        title: "Wait before it happens";
+                        title: "Wait Before It Happens";
                         description: "Before a shutdown, restart, sleep, hibernation or sign-out that Home Assistant asks for, so that you can cancel. A shutdown with a warning has its own time";
                         control-width: 180px;
-                        ComboBox { model: ["Not at all", "15 seconds", "30 seconds", "1 minute", "2 minutes", "5 minutes"]; current-index <=> root.pc-delay; accessible-label: "Wait before it happens"; selected => { root.save-pc-delay(); } }
+                        ComboBox { model: ["Not at All", "15 Seconds", "30 Seconds", "1 Minute", "2 Minutes", "5 Minutes"]; current-index <=> root.pc-delay; accessible-label: "Wait Before It Happens"; selected => { root.save-pc-delay(); } }
                     }
                     Rectangle { height: 10px; }
-                    SectionTitle { text: "Copy my setup"; }
+                    SectionTitle { text: "Copy My Setup"; }
                     Hint { text: "A file with your popup, pins, buttons, notifications, shortcuts, look and picture presets. Keep it as a backup, or load it on another PC of your home. The connection is not in it, so that PC is paired as usual. It shows a device once Home Assistant shares it with that PC."; }
                     Rectangle { height: 2px; }
                     SettingCard {
                         icon: "\u{E8C8}";
-                        title: "Setup file";
+                        title: "Setup File";
                         description: "Loading one replaces what is set up here. What Home Assistant can see and do on this PC stays as it is";
                         control-width: 250px; fill: true;
                         HorizontalLayout {
                             spacing: 8px;
-                            Button { text: "Save to a file"; clicked => { root.setup-save(); } }
-                            Button { text: "Load a file"; clicked => { root.setup-load(); } }
+                            Button { text: "Save to a File"; clicked => { root.setup-save(); } }
+                            Button { text: "Load a File"; clicked => { root.setup-load(); } }
                         }
                     }
                     if root.setup-note != "": HorizontalLayout {
@@ -1136,7 +1136,7 @@ export component SettingsWindow inherits Window {
                         if root.setup-undo: Button { text: "Undo"; accessible-label: "Bring the setup before it back"; clicked => { root.setup-back(); } }
                     }
                     Rectangle { height: 10px; }
-                    SectionTitle { text: "Never shared"; }
+                    SectionTitle { text: "Never Shared"; }
                     Hint { text: "What windows are called, and whether the microphone or camera is in use."; }
                 }
             }
@@ -1167,20 +1167,20 @@ export component SettingsWindow inherits Window {
                                 }
                                 VerticalLayout {
                                     alignment: center;
-                                    Button { text: "Undo changes"; enabled: m.changed; accessible-label: "Set the picture of " + m.name + " back to what it was before Windowsill changed it"; clicked => { root.picture-back(m.id); } }
+                                    Button { text: "Undo Changes"; enabled: m.changed; accessible-label: "Set the picture of " + m.name + " back to what it was before Windowsill changed it"; clicked => { root.picture-back(m.id); } }
                                 }
                             }
                             if m.problem != "": Text { text: m.problem; wrap: word-wrap; color: Look.bad; }
                             Rectangle { height: 4px; }
-                            if m.has-nvidia: Slide { title: "NVIDIA brightness"; value: m.nvidia.brightness; shown: m.nvidia.brightness + "%"; moved(v) => { root.picture(m.id, 0, v); } }
-                            if m.has-nvidia: Slide { title: "NVIDIA contrast"; value: m.nvidia.contrast; shown: m.nvidia.contrast + "%"; moved(v) => { root.picture(m.id, 1, v); } }
-                            if m.has-nvidia: Slide { title: "NVIDIA gamma"; value: m.nvidia.gamma; least: 30; most: 280; middle: 100; shown: (m.nvidia.gamma / 100).to-fixed(2); moved(v) => { root.picture(m.id, 2, v); } }
-                            if m.has-nvidia: Slide { title: "NVIDIA vibrance"; value: m.nvidia.vibrance; shown: m.nvidia.vibrance + "%"; moved(v) => { root.picture(m.id, 3, v); } }
+                            if m.has-nvidia: Slide { title: "NVIDIA Brightness"; value: m.nvidia.brightness; shown: m.nvidia.brightness + "%"; moved(v) => { root.picture(m.id, 0, v); } }
+                            if m.has-nvidia: Slide { title: "NVIDIA Contrast"; value: m.nvidia.contrast; shown: m.nvidia.contrast + "%"; moved(v) => { root.picture(m.id, 1, v); } }
+                            if m.has-nvidia: Slide { title: "NVIDIA Gamma"; value: m.nvidia.gamma; least: 30; most: 280; middle: 100; shown: (m.nvidia.gamma / 100).to-fixed(2); moved(v) => { root.picture(m.id, 2, v); } }
+                            if m.has-nvidia: Slide { title: "NVIDIA Vibrance"; value: m.nvidia.vibrance; shown: m.nvidia.vibrance + "%"; moved(v) => { root.picture(m.id, 3, v); } }
                             if m.has-nvidia: Presets { of: "NVIDIA"; now: m.nvidia; names: root.nvidia-presets; chosen(i) => { root.choose-preset(m.id, true, i); } save(name) => { root.save-preset(m.id, true, name); } name-is(name) => { root.preset-name(true, -1, name) } }
                             if m.has-nvidia && m.has-windows: Rectangle { height: 10px; }
-                            if m.has-windows: Slide { title: "Windows brightness"; value: m.windows.brightness; shown: m.windows.brightness + "%"; moved(v) => { root.picture(m.id, 4, v); } }
-                            if m.has-windows: Slide { title: "Windows contrast"; value: m.windows.contrast; shown: m.windows.contrast + "%"; moved(v) => { root.picture(m.id, 5, v); } }
-                            if m.has-windows: Slide { title: "Windows gamma"; value: m.windows.gamma; least: 30; most: 280; middle: 100; shown: (m.windows.gamma / 100).to-fixed(2); moved(v) => { root.picture(m.id, 6, v); } }
+                            if m.has-windows: Slide { title: "Windows Brightness"; value: m.windows.brightness; shown: m.windows.brightness + "%"; moved(v) => { root.picture(m.id, 4, v); } }
+                            if m.has-windows: Slide { title: "Windows Contrast"; value: m.windows.contrast; shown: m.windows.contrast + "%"; moved(v) => { root.picture(m.id, 5, v); } }
+                            if m.has-windows: Slide { title: "Windows Gamma"; value: m.windows.gamma; least: 30; most: 280; middle: 100; shown: (m.windows.gamma / 100).to-fixed(2); moved(v) => { root.picture(m.id, 6, v); } }
                             if m.has-windows: Presets { of: "Windows"; now: m.windows; names: root.windows-presets; chosen(i) => { root.choose-preset(m.id, false, i); } save(name) => { root.save-preset(m.id, false, name); } name-is(name) => { root.preset-name(false, -1, name) } }
                         }
                     }
@@ -1225,8 +1225,8 @@ export component SettingsWindow inherits Window {
                                 alignment: center;
                                 HorizontalLayout {
                                     spacing: 8px;
-                                    if root.update-ready: Button { text: "Update now"; primary: true; enabled: !root.update-busy; clicked => { root.install-update(); } }
-                                    Button { text: "Check now"; enabled: !root.update-busy; clicked => { root.check-updates(); } }
+                                    if root.update-ready: Button { text: "Update Now"; primary: true; enabled: !root.update-busy; clicked => { root.install-update(); } }
+                                    Button { text: "Check Now"; enabled: !root.update-busy; clicked => { root.check-updates(); } }
                                 }
                             }
                         }
@@ -1235,7 +1235,7 @@ export component SettingsWindow inherits Window {
                         VerticalLayout {
                             padding: 18px;
                             spacing: 8px;
-                            Text { text: "What's new"; color: Look.text; font-weight: 600; }
+                            Text { text: "What's New"; color: Look.text; font-weight: 600; }
                             Text { text: root.update-notes; color: Look.text-dim; wrap: word-wrap; }
                         }
                     }
@@ -1249,17 +1249,17 @@ export component SettingsWindow inherits Window {
                     Rectangle { height: 6px; }
                     SettingCard {
                         icon: "\u{E896}";
-                        title: "Install updates";
+                        title: "Install Updates";
                         description: "Checked at start and every 6 hours";
                         control-width: 220px; fill: true;
-                        ComboBox { model: ["Automatically", "Ask me first", "Never check"]; current-index <=> root.update-mode; selected => { root.save-updates(); } }
+                        ComboBox { model: ["Automatically", "Ask Me First", "Never Check"]; current-index <=> root.update-mode; selected => { root.save-updates(); } }
                     }
                     SettingCard {
                         icon: "\u{E9D9}";
                         title: "Channel";
                         description: "Pre-releases get new features first";
                         control-width: 220px; fill: true;
-                        ComboBox { model: ["Stable releases", "Pre-releases too"]; current-index <=> root.update-channel; selected => { root.save-updates(); } }
+                        ComboBox { model: ["Stable Releases", "Pre-Releases Too"]; current-index <=> root.update-channel; selected => { root.save-updates(); } }
                     }
                     Hint { text: "Updates come from git.szehner.com. Every download is checked against its SHA-256 and the Windowsill release signature before it is installed."; }
                 }
@@ -1349,10 +1349,10 @@ export component SettingsWindow inherits Window {
                         SectionTitle { text: "Speaking"; }
                         SettingCard {
                             icon: "\u{E767}";
-                            title: "Read answers aloud";
+                            title: "Read Answers Aloud";
                             description: "Only when you asked by voice";
                             control-width: 120px;
-                            Switch { checked: root.a-aloud; accessible-label: "Read answers aloud"; toggled => { root.a-set-aloud(self.checked); } }
+                            Switch { checked: root.a-aloud; accessible-label: "Read Answers Aloud"; toggled => { root.a-set-aloud(self.checked); } }
                         }
                         SettingCard {
                             icon: "\u{E720}";
@@ -1376,16 +1376,16 @@ export component SettingsWindow inherits Window {
                         SectionTitle { text: "Voice"; }
                         SettingCard {
                             icon: "\u{E8D6}";
-                            title: "Use the voice from Home Assistant";
+                            title: "Use the Voice from Home Assistant";
                             description: root.a-speaks ? "Answers and announcements sound like your assistant does there. You choose its voice under Settings > Voice assistants. If it does not come, or this is off, the voice set in Windows reads them out." : "Your assistant there has no voice yet, so the one set in Windows reads answers and announcements out. You choose one there under Settings > Voice assistants.";
                             control-width: 120px;
-                            Switch { checked: root.a-home-voice; enabled: root.a-speaks; accessible-label: "Use the voice from Home Assistant"; toggled => { root.a-set-home-voice(self.checked); } }
+                            Switch { checked: root.a-home-voice; enabled: root.a-speaks; accessible-label: "Use the Voice from Home Assistant"; toggled => { root.a-set-home-voice(self.checked); } }
                         }
                     }
                     if root.a-on: VerticalLayout {
                         padding-top: 10px;
                         spacing: 6px;
-                        SectionTitle { text: "What it can reach"; }
+                        SectionTitle { text: "What It Can Reach"; }
                         Hint { text: "Everything that Home Assistant lets its assistants use, also devices that are not shared with this PC. You choose them there, under Settings > Voice assistants > Expose. If a door lock is among them, the assistant can unlock it without Windowsill asking first."; }
                     }
                 }
@@ -1421,7 +1421,7 @@ export component SettingsWindow inherits Window {
                         title: "Logs";
                         description: "Useful when something does not work. They never contain the key or a code.";
                         control-width: 120px;
-                        Button { text: "Open folder"; clicked => { root.open-log-folder(); } }
+                        Button { text: "Open Folder"; clicked => { root.open-log-folder(); } }
                     }
                     Hint { text: "Icons: Material Design Icons by Pictogrammers (Apache License 2.0). \"Okay Nabu\": microWakeWord by Kevin Ahrendt (Apache License 2.0)."; }
                 }

@@ -371,7 +371,7 @@ pub fn own_device(id: &str, facts: Option<&Facts>) -> Option<Device> {
                 ..Default::default()
             }
         }
-        "pc:monitors" => button("Monitors off", "monitor-off"),
+        "pc:monitors" => button("Monitors Off", "monitor-off"),
         "pc:lock" => button("Lock", "monitor-lock"),
         "pc:sleep" => Device { class: Some("sleep".into()), ..button("Sleep", "power-sleep") },
         _ => return None,

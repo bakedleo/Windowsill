@@ -11,7 +11,7 @@ use crate::{DesignRow, DesignTile, IconTile, PinChoice, PinRow, SettingsWindow, 
 use slint::{Image, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use windowsill::core::button::is_button;
+use windowsill::core::button::{is_button, titled};
 use windowsill::core::home::short_name;
 use windowsill::core::pc::{self, OWN};
 use windowsill::core::protocol::Device;
@@ -534,7 +534,7 @@ impl App {
             let own = is_button(&t.device);
             w.set_d_is_button(own);
             let risk = if own { self.button_risk(&t.device).map(|r| r.0) } else { d.as_ref().and_then(risk::risk) };
-            w.set_d_risk(s(risk.unwrap_or("")));
+            w.set_d_risk(s(&titled(risk.unwrap_or(""))));
             w.set_d_asks(!t.at_once);
         }
         w.set_d_chosen(s(&self.design.chosen));
@@ -611,7 +611,7 @@ impl App {
             let mut list = vec![];
             if let Some(r) = (!own).then(|| &self.home.rooms[i - 1]).filter(|r| matches(&filter, &format!("{} room", r.name))) {
                 let icon = glyph::known(r.icon.as_deref(), tray::DEFAULT_ROOM);
-                list.push(row(&r.id, "The whole room", "All its devices behind one icon", icon, true, self.settings.is_pinned(&r.id)));
+                list.push(row(&r.id, "The Whole Room", "All its devices behind one icon", icon, true, self.settings.is_pinned(&r.id)));
             }
             for (id, d) in devices.iter().filter(|(_, d)| matches(&filter, &format!("{room} {} {}", d.name, kind_name(d)))) {
                 list.push(row(id, short_name(&d.name, &room), kind_name(d), &self.icon_of(id, d), false, self.settings.is_device_pinned(id)));
@@ -644,9 +644,9 @@ impl App {
                 if !matches(&filter, &format!("{room} {} {}", d.name, kind_name(d))) {
                     continue;
                 }
-                let mut choices = vec![s("Off"), s("Any change")];
+                let mut choices = vec![s("Off"), s("Any Change")];
                 if let Some((active, rest)) = watch::words(d) {
-                    choices.extend([s(active), s(rest)]);
+                    choices.extend([s(&titled(active)), s(&titled(rest))]);
                 }
                 let index = match self.settings.watched.get(id) {
                     None => 0,

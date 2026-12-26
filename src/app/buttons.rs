@@ -94,7 +94,7 @@ impl App {
 
     /// The user's buttons, like the devices of a room.
     pub(super) fn own_buttons(&self) -> (String, Vec<(String, Device)>) {
-        ("Your buttons".into(), self.settings.buttons.iter().filter_map(|b| Some((b.id.clone(), self.button_device(&b.id)?))).collect())
+        ("Your Buttons".into(), self.settings.buttons.iter().filter_map(|b| Some((b.id.clone(), self.button_device(&b.id)?))).collect())
     }
 
     fn step_words(&self, step: &Step) -> String {
@@ -303,7 +303,7 @@ impl App {
         w.set_b_full(b.steps.len() >= MOST_STEPS);
         w.set_b_risk(s(&self.button_risk(&b.id).map(|r| format!("{} So it asks before it runs.", r.1)).unwrap_or_default()));
         let all = self.devices_for_steps(b);
-        let names: Vec<SharedString> = std::iter::once(s("Choose a device")).chain(all.iter().map(|a| s(&a.1))).collect();
+        let names: Vec<SharedString> = std::iter::once(s("Choose a Device")).chain(all.iter().map(|a| s(&a.1))).collect();
         renew(w.get_b_devices(), names, |m| w.set_b_devices(m));
         let row = |(i, step): (usize, &Step)| {
             let c = Self::step_choices(step, &all);
@@ -312,7 +312,7 @@ impl App {
             StepRow {
                 wait: step.is_wait(),
                 device: all.iter().position(|a| a.0 == step.device).map_or(0, |i| i as i32 + 1),
-                choices: ModelRc::new(VecModel::from(c.iter().map(|c| s(&c.label)).collect::<Vec<_>>())),
+                choices: ModelRc::new(VecModel::from(c.iter().map(|c| s(&c.title())).collect::<Vec<_>>())),
                 does: does.map_or(-1, |i| i as i32),
                 has_value: number_of.is_some(),
                 value: s(&step.value.map(number).unwrap_or_default()),

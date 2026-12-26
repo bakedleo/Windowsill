@@ -101,28 +101,28 @@ type Row = (&'static str, &'static str, &'static str, fn(&mut Shared) -> &mut bo
 
 const SEE: [Row; 9] = [
     ("\u{E72E}", "Locked", "Whether this PC is locked", |s| &mut s.see_locked),
-    ("\u{E916}", "Idle time", "Minutes since the last key press or mouse movement", |s| &mut s.see_idle),
-    ("\u{E77B}", "Signed-in user", "The name of the Windows account", |s| &mut s.see_user),
+    ("\u{E916}", "Idle Time", "Minutes since the last key press or mouse movement", |s| &mut s.see_idle),
+    ("\u{E77B}", "Signed-In User", "The name of the Windows account", |s| &mut s.see_user),
     ("\u{E7F4}", "Monitors", "Whether they are on", |s| &mut s.see_monitors),
-    ("\u{E740}", "Full screen", "Whether something fills the screen, never what it is", |s| &mut s.see_full_screen),
-    ("\u{E9D9}", "Load and space", "CPU, GPU, memory, free disk space, battery and last boot", |s| &mut s.see_load),
-    ("\u{E767}", "Volume and mute", "Of the sound device in use", |s| &mut s.see_volume),
-    ("\u{E7FC}", "Active program", "Which program is in front, and the list of those with a window. Only their names, never what a window is called", |s| &mut s.see_program),
-    ("\u{E8D6}", "Playing media", "Title and artist of what this PC plays", |s| &mut s.see_media),
+    ("\u{E740}", "Full Screen", "Whether something fills the screen, never what it is", |s| &mut s.see_full_screen),
+    ("\u{E9D9}", "Load and Space", "CPU, GPU, memory, free disk space, battery and last boot", |s| &mut s.see_load),
+    ("\u{E767}", "Volume and Mute", "Of the sound device in use", |s| &mut s.see_volume),
+    ("\u{E7FC}", "Active Program", "Which program is in front, and the list of those with a window. Only their names, never what a window is called", |s| &mut s.see_program),
+    ("\u{E8D6}", "Playing Media", "Title and artist of what this PC plays", |s| &mut s.see_media),
 ];
 
 const DO: [Row; 11] = [
     ("\u{E72E}", "Lock", "", |s| &mut s.do_lock),
-    ("\u{E7E8}", "Shut down and sleep", "After the wait set below, in which you can cancel it here", |s| &mut s.do_power),
-    ("\u{E777}", "Hibernate and restart", "After the wait set below, in which you can cancel it here", |s| &mut s.do_restart),
-    ("\u{F3B1}", "Sign out", "After the wait set below, in which you can cancel it here", |s| &mut s.do_sign_out),
-    ("\u{E7F4}", "Turn the monitors on and off", "", |s| &mut s.do_monitors),
-    ("\u{E767}", "Set the volume", "And mute", |s| &mut s.do_volume),
-    ("\u{E7F5}", "Choose the sound devices", "For sound and microphone, and for calls", |s| &mut s.do_sound),
-    ("\u{E768}", "Play, pause and skip", "What this PC plays", |s| &mut s.do_media),
-    ("\u{E706}", "Set the picture of the monitors", "Everything on the page Picture", |s| &mut s.do_picture),
-    ("\u{E714}", "Show a camera", "Opens the window of a camera that is shared with this PC", |s| &mut s.do_camera),
-    ("\u{E7BA}", "Shut down despite unsaved work", "Off: a program with unsaved work can hold up a shutdown. On: it is closed, and that work is lost. An action in Home Assistant can choose", |s| &mut s.force),
+    ("\u{E7E8}", "Shut Down and Sleep", "After the wait set below, in which you can cancel it here", |s| &mut s.do_power),
+    ("\u{E777}", "Hibernate and Restart", "After the wait set below, in which you can cancel it here", |s| &mut s.do_restart),
+    ("\u{F3B1}", "Sign Out", "After the wait set below, in which you can cancel it here", |s| &mut s.do_sign_out),
+    ("\u{E7F4}", "Turn the Monitors On and Off", "", |s| &mut s.do_monitors),
+    ("\u{E767}", "Set the Volume", "And mute", |s| &mut s.do_volume),
+    ("\u{E7F5}", "Choose the Sound Devices", "For sound and microphone, and for calls", |s| &mut s.do_sound),
+    ("\u{E768}", "Play, Pause and Skip", "What this PC plays", |s| &mut s.do_media),
+    ("\u{E706}", "Set the Picture of the Monitors", "Everything on the page Picture", |s| &mut s.do_picture),
+    ("\u{E714}", "Show a Camera", "Opens the window of a camera that is shared with this PC", |s| &mut s.do_camera),
+    ("\u{E7BA}", "Shut Down Despite Unsaved Work", "Off: a program with unsaved work can hold up a shutdown. On: it is closed, and that work is lost. An action in Home Assistant can choose", |s| &mut s.force),
 ];
 
 pub(super) fn q(a: UiAct) {
@@ -157,7 +157,7 @@ impl App {
             };
             w.global::<Look>().set_icon_font(s(icon_face()));
             w.set_icons(ModelRc::new(VecModel::from(ICONS.iter().map(|i| IconTile { name: s(i.name), image: image(&render_icon(i, 96, None), 96) }).collect::<Vec<_>>())));
-            w.set_scheme_names(ModelRc::new(VecModel::from(std::iter::once("Windows accent").chain(ICONS.iter().map(|i| i.name)).map(s).collect::<Vec<_>>())));
+            w.set_scheme_names(ModelRc::new(VecModel::from(std::iter::once("Windows Accent").chain(ICONS.iter().map(|i| i.name)).map(s).collect::<Vec<_>>())));
             // (no larger than the screen)
             let m = sys::monitor_for("").work;
             let k = sys::scale_at(m);
@@ -841,7 +841,7 @@ pub struct NotePlace {
 fn monitor_rows(n: &Notes) -> (Vec<String>, Vec<(String, String)>, usize) {
     let mons = sys::monitors();
     let ids = sys::monitor_ids(&mons);
-    let mut names = vec!["Primary monitor".to_string()];
+    let mut names = vec!["Primary Monitor".to_string()];
     let mut rows = vec![(String::new(), String::new())];
     for (i, (m, id)) in mons.iter().zip(&ids).enumerate() {
         names.push(format!("Monitor {} ({} x {}{})", i + 1, m.full.w, m.full.h, if m.primary { ", primary" } else { "" }));
@@ -851,7 +851,7 @@ fn monitor_rows(n: &Notes) -> (Vec<String>, Vec<(String, String)>, usize) {
     if !n.monitor.is_empty() || !n.monitor_id.is_empty() {
         at = windowsill::core::monitor::find(&ids, &n.monitor, &n.monitor_id).map_or(rows.len(), |i| i + 1);
         if at == rows.len() {
-            names.push("Your monitor (not connected)".into());
+            names.push("Your Monitor (not connected)".into());
             rows.push((n.monitor.clone(), n.monitor_id.clone()));
         }
     }

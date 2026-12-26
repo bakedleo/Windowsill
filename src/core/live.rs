@@ -50,7 +50,7 @@ pub struct Words {
     pub below: String,
     /// How far it is, 0 to 1, with the number now and the target.
     pub bar: Option<(f32, String, String)>,
-    /// Ends it: "Close it".
+    /// Ends it: "Close It".
     pub end: Option<(&'static str, Action)>,
 }
 
@@ -244,10 +244,10 @@ impl Track {
                 let state = word(d).to_lowercase();
                 let time = now.saturating_sub(since);
                 let (end, leave) = match d.kind.as_str() {
-                    "lock" => (Some(("Lock it", Action::Press("lock"))), true),
-                    "cover" | "valve" => (Some(("Close it", Action::Press("close"))), d.can.iter().any(|c| c == "close")),
+                    "lock" => (Some(("Lock It", Action::Press("lock"))), true),
+                    "cover" | "valve" => (Some(("Close It", Action::Press("close"))), d.can.iter().any(|c| c == "close")),
                     "binary_sensor" => (None, false),
-                    _ => (Some(("Turn it off", Action::Off)), true),
+                    _ => (Some(("Turn It Off", Action::Off)), true),
                 };
                 Words {
                     title: format!("{name} is {state}"),
@@ -411,7 +411,7 @@ mod tests {
         assert_eq!((t.look(&garage("open"), w, 6 * M), t.look(&garage("open"), w, 7 * M)), (Step::Rings, Step::Goes));
         let x = t.words(&garage("open"), "Garage door", 21 * M, |ago| format!("{} ago", ago / M));
         assert_eq!((x.title.as_str(), x.text.as_str(), x.short.as_str(), x.below.as_str()), ("Garage door is open", "For 20 minutes", "20 min", "Since 20 ago"));
-        assert_eq!(x.end.unwrap().0, "Close it");
+        assert_eq!(x.end.unwrap().0, "Close It");
         assert_eq!((t.look(&garage("open"), w, 66 * M), t.look(&garage("open"), w, 67 * M)), (Step::Rings, Step::Goes));
         assert_eq!((t.look(&garage("closing"), w, 68 * M), t.look(&garage("closed"), w, 69 * M)), (Step::Goes, Step::Over(true)));
         let x = t.words(&garage("closed"), "Garage door", 69 * M, |_| String::new());

@@ -33,14 +33,14 @@ live video in a window of its own, and click it again to close that. (A right-cl
 the light beside it.) The video runs only while you look at it.
 
 The window of a camera works like those of Porchlight and stacks up with them and with the notifications. Drag it
-anywhere to take it out of the stack, and next to the stack, or with *Back to stack*, to put it back. Drag an edge to
+anywhere to take it out of the stack, and next to the stack, or with *Back to Stack*, to put it back. Drag an edge to
 resize it, scroll to zoom in and drag to look around, double-click for full screen, right-click for everything else. Its
 buttons show while the mouse moves over it. Keys, after a click on it: S snapshot, F full screen, T always on top,
 M sound, Up / Down volume, + / - / 0 zoom, Esc, Ctrl+W close. Snapshots go to *Pictures\Windowsill* and to the clipboard.
 A window opens without sound, and the volume is remembered for each camera. Up to three cameras can be live at once; a
 fourth takes the place of the oldest.
 
-A button of your own runs several commands, one after the other. *New button* under the list of devices makes
+A button of your own runs several commands, one after the other. *New Button* under the list of devices makes
 one: each step is a device and what it should do, or a wait of some seconds. Everything shared with the PC
 can be used, and the PC's own volume, monitors, lock and sleep. While it runs, the tile shows how far it is;
 right-click it to see each step, or to stop it. If a step fails you are told which one, and the others still run,
@@ -92,7 +92,7 @@ are any; and the steps, one after another, such as another picture on a monitor,
 is over, everything can go back to how it was. The app does this itself: only the steps for home devices need Home
 Assistant. Doors are never unlocked or opened without a click of yours, and no step starts a program.
 
-*Settings > This PC > Copy my setup* saves the popup, pins, buttons and the rest to a file, as a backup or for another PC
+*Settings > This PC > Copy My Setup* saves the popup, pins, buttons and the rest to a file, as a backup or for another PC
 of the same home. The connection is not in it, nor what Home Assistant may see and do on the PC.
 
 ## Set up
@@ -150,7 +150,7 @@ For a reply, `action` is `reply` and `reply` the text. The event also has the `t
 
 The notifications are windows of Windowsill's own, in the corner and on the monitor chosen under *Settings > Notifications*.
 There they stack up with those of Porchlight and Tapline. Drag one out of the stack to keep it open; it goes back when you
-drag it near the stack again, or with *Back to stack*. While *Do not disturb* is on, only those with `critical: true` show.
+drag it near the stack again, or with *Back to Stack*. While *Do not disturb* is on, only those with `critical: true` show.
 
 With `live: true` and a `tag` a notification stays, and changes in place each time you send it again with that tag:
 
@@ -191,7 +191,7 @@ A PC that is off or not connected does not get a notification later. The last 30
 
 ## Actions for a PC
 
-Everything under *Settings > This PC > Home Assistant can do* is also an action, for automations and scripts. All of them
+Everything under *Settings > This PC > Home Assistant Can Do* is also an action, for automations and scripts. All of them
 take the whole PC as their target, or an area with its PCs:
 
 | Action | |
@@ -222,8 +222,8 @@ Windowsill never takes one for the other:
   may end it.
 - **Windows** brightness, contrast and gamma work with any graphics card, but not in HDR. They end when Windowsill does.
 
-*Save as preset* keeps what is set under a name, as an NVIDIA or a Windows preset. A preset can be set on any monitor; saving it again under
-the same name replaces it. *Standard* is always there: 50 %, 50 %, 1.00 and 50 %. *Undo changes* goes back to what was set before
+*Save as Preset* keeps what is set under a name, as an NVIDIA or a Windows preset. A preset can be set on any monitor; saving it again under
+the same name replaces it. *Standard* is always there: 50 %, 50 %, 1.00 and 50 %. *Undo Changes* goes back to what was set before
 Windowsill changed anything. In Home Assistant every monitor has a list of the NVIDIA and one of the Windows presets. Their names are also in
 its attribute `options`.
 
@@ -232,14 +232,14 @@ Control Panel has not saved anything yet; the action works there all the same.
 
 ## Waking a PC
 
-While *Wake this PC* is on under *Settings > This PC*, Home Assistant remembers the address of the PC's network adapter, and
+While *Wake This PC* is on under *Settings > This PC*, Home Assistant remembers the address of the PC's network adapter, and
 the PC gets a button *Wake* that also works while it is off. Home Assistant sends the wake-up packet itself and needs no other
 integration for it, but has to be in the same network as the PC. The app says there if something in Windows gets in the way.
 Waking also has to be on in the PC's own setup (BIOS), and works best with a cable.
 
 ## Which programs run
 
-*Active program* and *Playing media* are off until you turn them on under *Settings > This PC*. The sensor *Active program* has the
+*Active Program* and *Playing Media* are off until you turn them on under *Settings > This PC*. The sensor *Active program* has the
 name of the program in front, and in its attribute `programs` the names of all that have a window. To know whether one of them runs:
 
 ```yaml
@@ -268,7 +268,7 @@ actions:
 
 ## While nobody is signed in
 
-Windowsill itself runs only while you are signed in. *Settings > This PC > Background service* adds a small Windows service
+Windowsill itself runs only while you are signed in. *Settings > This PC > Background Service* adds a small Windows service
 that is always there. While Windowsill is not running it keeps the PC in Home Assistant: load, disks, battery and last boot
 stay up to date, and Home Assistant can shut it down, restart it or send it to sleep, as far as you allow that to
 Windowsill. Everything else about the PC (who is signed in, volume, monitors, notifications) is *unavailable* until Windowsill

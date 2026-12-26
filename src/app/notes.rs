@@ -1129,13 +1129,13 @@ fn menu(h: HWND) {
     let item = |id: u32, text: &str| MenuItem { id, text: text.into(), checked: false };
     let mut items = vec![];
     if out {
-        items.push(item(1, "Back to stack"));
+        items.push(item(1, "Back to Stack"));
     }
     if closes {
         items.push(item(2, "Close"));
     }
     if many {
-        items.push(item(3, "Close all"));
+        items.push(item(3, "Close All"));
     }
     if !items.is_empty() {
         tray::show_menu(items, None, move |n| {

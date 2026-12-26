@@ -109,48 +109,48 @@ const fn k(group: &'static str, icon: &'static str, label: &'static str, kind: &
 }
 
 const WHEN: [Kind; 12] = [
-    k("Programs", "application-cog-outline", "A program is running", "program", "running"),
-    k("Programs", "application-outline", "A program is in front", "program", "front"),
-    k("Programs", "application-export", "A program closes", "program", "closes"),
-    k("Programs", "fullscreen", "Something is full-screen", "full", "on"),
-    k("Programs", "fullscreen-exit", "Full-screen is over", "full", "off"),
-    k("This PC", "monitor-lock", "The PC is locked", "locked", "on"),
-    k("This PC", "lock-open-variant-outline", "The PC is unlocked", "locked", "off"),
-    k("This PC", "timer-sand", "Nobody uses the PC", "idle", ""),
-    k("This PC", "account-outline", "You sign in", "signin", ""),
-    k("This PC", "headphones", "A sound device comes or goes", "sound", "in"),
-    k("Time and home", "clock-outline", "A time of day", "time", ""),
-    k("Time and home", "home-outline", "A home device changes", "device", ""),
+    k("Programs", "application-cog-outline", "A Program Is Running", "program", "running"),
+    k("Programs", "application-outline", "A Program Is in Front", "program", "front"),
+    k("Programs", "application-export", "A Program Closes", "program", "closes"),
+    k("Programs", "fullscreen", "Something Is Full-Screen", "full", "on"),
+    k("Programs", "fullscreen-exit", "Full-Screen Is Over", "full", "off"),
+    k("This PC", "monitor-lock", "The PC Is Locked", "locked", "on"),
+    k("This PC", "lock-open-variant-outline", "The PC Is Unlocked", "locked", "off"),
+    k("This PC", "timer-sand", "Nobody Uses the PC", "idle", ""),
+    k("This PC", "account-outline", "You Sign In", "signin", ""),
+    k("This PC", "headphones", "A Sound Device Comes or Goes", "sound", "in"),
+    k("Time and Home", "clock-outline", "A Time of Day", "time", ""),
+    k("Time and Home", "home-outline", "A Home Device Changes", "device", ""),
 ];
 
 const IFS: [Kind; 6] = [
-    k("Conditions", "clock-outline", "The time is between", "time", ""),
-    k("Conditions", "calendar-week", "Certain days", "days", ""),
-    k("Conditions", "home-outline", "A home device", "device", ""),
-    k("Conditions", "application-outline", "A program", "program", "running"),
+    k("Conditions", "clock-outline", "The Time Is Between", "time", ""),
+    k("Conditions", "calendar-week", "Certain Days", "days", ""),
+    k("Conditions", "home-outline", "A Home Device", "device", ""),
+    k("Conditions", "application-outline", "A Program", "program", "running"),
     k("Conditions", "monitor", "This PC", "pc", "locked"),
-    k("Conditions", "headphones", "A sound device", "sound", "in"),
+    k("Conditions", "headphones", "A Sound Device", "sound", "in"),
 ];
 
 const THEN: [Kind; 18] = [
-    k("Picture and sound", "monitor-shimmer", "NVIDIA picture", "nvidia", ""),
-    k("Picture and sound", "monitor-shimmer", "Windows picture", "windows", ""),
-    k("Picture and sound", "restore", "Picture back to normal", "normal", "both"),
-    k("Picture and sound", "speaker", "Choose the sound output", "output", "all"),
-    k("Picture and sound", "microphone", "Choose the microphone", "input", "all"),
-    k("Picture and sound", "volume-high", "Set the volume", "volume", "to"),
-    k("Picture and sound", "volume-off", "Mute", "mute", "off"),
-    k("Picture and sound", "play-pause", "Play, pause or skip", "media", "play_pause"),
-    k("Home", "home-outline", "Control a home device", "device", ""),
-    k("Home", "gesture-tap", "Press one of your buttons", "button", ""),
-    k("Home", "cctv", "Show a camera", "camera", ""),
-    k("Tell me", "message-badge-outline", "Show a notification", "note", ""),
-    k("Tell me", "bullhorn-outline", "Say something", "say", ""),
-    k("This PC", "monitor-off", "Monitors on or off", "monitors", "off"),
+    k("Picture and Sound", "monitor-shimmer", "NVIDIA Picture", "nvidia", ""),
+    k("Picture and Sound", "monitor-shimmer", "Windows Picture", "windows", ""),
+    k("Picture and Sound", "restore", "Picture Back to Normal", "normal", "both"),
+    k("Picture and Sound", "speaker", "Choose the Sound Output", "output", "all"),
+    k("Picture and Sound", "microphone", "Choose the Microphone", "input", "all"),
+    k("Picture and Sound", "volume-high", "Set the Volume", "volume", "to"),
+    k("Picture and Sound", "volume-off", "Mute", "mute", "off"),
+    k("Picture and Sound", "play-pause", "Play, Pause or Skip", "media", "play_pause"),
+    k("Home", "home-outline", "Control a Home Device", "device", ""),
+    k("Home", "gesture-tap", "Press One of Your Buttons", "button", ""),
+    k("Home", "cctv", "Show a Camera", "camera", ""),
+    k("Tell Me", "message-badge-outline", "Show a Notification", "note", ""),
+    k("Tell Me", "bullhorn-outline", "Say Something", "say", ""),
+    k("This PC", "monitor-off", "Monitors On or Off", "monitors", "off"),
     k("This PC", "monitor-lock", "Lock the PC", "lock", ""),
-    k("This PC", "power", "Shut down, sleep or restart", "power", "shut_down"),
+    k("This PC", "power", "Shut Down, Sleep or Restart", "power", "shut_down"),
     k("Timing", "timer-outline", "Wait", "wait", "seconds"),
-    k("Timing", "stop-circle-outline", "Stop here", "stop", ""),
+    k("Timing", "stop-circle-outline", "Stop Here", "stop", ""),
 ];
 
 pub fn kinds(section: Section) -> &'static [Kind] {
@@ -447,13 +447,13 @@ impl Part {
         let time = |key, value: &str| Field::Time { key, value: clock(value, w.twelve) };
         let device = |ok: fn(&Device) -> bool| {
             let all = w.devices.iter().filter(|d| ok(&d.2)).map(|d| (d.0.clone(), d.1.clone())).collect();
-            pick(Key::Id, all, &self.id, &self.name, "Choose a device")
+            pick(Key::Id, all, &self.id, &self.name, "Choose a Device")
         };
         let monitor = || {
             let all = std::iter::once((String::new(), "all monitors".to_string())).chain(w.screens.iter().map(|s| (s.id.clone(), s.name.clone()))).collect();
             pick(Key::Id, all, &self.id, &self.name, "")
         };
-        let sound = |names: Vec<String>| pick(Key::Id, same(&names), &self.id, &self.id, "Choose a device");
+        let sound = |names: Vec<String>| pick(Key::Id, same(&names), &self.id, &self.id, "Choose a Device");
         let program = || {
             let mut all = same(&w.programs);
             if !self.id.is_empty() && !w.programs.contains(&self.id) {
@@ -461,7 +461,7 @@ impl Part {
                 all.sort_by_key(|a| a.1.to_lowercase());
             }
             all.push((ANOTHER.into(), "Another program...".into()));
-            pick(Key::Id, all, &self.id, &self.id, "Choose a program")
+            pick(Key::Id, all, &self.id, &self.id, "Choose a Program")
         };
         let all_sound = || w.sound.outputs.iter().chain(&w.sound.inputs).cloned().collect::<Vec<_>>();
         match (section.is_steps(), self.kind.as_str()) {
@@ -526,7 +526,7 @@ impl Part {
                 }
                 out
             }
-            (true, "button") => vec![word("Press"), pick(Key::Id, w.buttons.clone(), &self.id, &self.name, "Choose a button")],
+            (true, "button") => vec![word("Press"), pick(Key::Id, w.buttons.clone(), &self.id, &self.name, "Choose a Button")],
             (true, "camera") => vec![word("Show the camera"), device(|d| d.kind == "camera")],
             (true, "note") => vec![word("Show the notification"), Field::Text { value: self.text.clone(), hint: "What it says" }],
             (true, "say") => vec![word("Say"), Field::Text { value: self.text.clone(), hint: "What is read out" }],
@@ -909,7 +909,7 @@ mod tests {
     #[test]
     fn one_for_a_game() {
         let w = world();
-        let mut r = Rule { when: vec![new(Section::When, "A program is running", &w)], then: vec![new(Section::Then, "NVIDIA picture", &w)], ..Default::default() };
+        let mut r = Rule { when: vec![new(Section::When, "A Program Is Running", &w)], then: vec![new(Section::Then, "NVIDIA Picture", &w)], ..Default::default() };
         assert_eq!(r.gap(), Some("Something is not chosen yet"));
         choose(&mut r.when[0], Section::When, &w, 0, "Night Harbor");
         choose(&mut r.then[0], Section::Then, &w, 1, "Left");
@@ -929,7 +929,7 @@ mod tests {
     #[test]
     fn devices_and_their_states() {
         let w = world();
-        let mut p = new(Section::When, "A home device changes", &w);
+        let mut p = new(Section::When, "A Home Device Changes", &w);
         assert_eq!(p.fields(Section::When, &w).len(), 1);
         choose(&mut p, Section::When, &w, 0, "Front door");
         assert_eq!(p.words(Section::When, &w), "Front door becomes unlocked");
@@ -941,7 +941,7 @@ mod tests {
         assert_eq!(device_is(w.device("t").unwrap(), "above", p.number), Some(false));
         choose(&mut p, Section::When, &w, 0, "Doorbell");
         assert_eq!((p.words(Section::When, &w).as_str(), p.lasts(), p.number), ("Doorbell rings", false, None));
-        let mut p = new(Section::Then, "Control a home device", &w);
+        let mut p = new(Section::Then, "Control a Home Device", &w);
         choose(&mut p, Section::Then, &w, 0, "Desk lamp");
         choose(&mut p, Section::Then, &w, 1, "Set brightness");
         p.typed(Section::Then, &w, 2, "30").unwrap();
@@ -995,7 +995,7 @@ mod tests {
 
     #[test]
     fn days() {
-        let mut p = new(Section::Ifs, "Certain days", &world());
+        let mut p = new(Section::Ifs, "Certain Days", &world());
         p.day(5);
         p.day(0);
         assert_eq!(p.words(Section::Ifs, &world()), "it is Tue, Wed, Thu, Fri, Sat");

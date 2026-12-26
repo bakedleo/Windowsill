@@ -11,6 +11,7 @@ use crate::app::{look, sys, theme};
 use crate::{LiveRow, SettingsWindow};
 use slint::Model;
 use std::collections::HashMap;
+use windowsill::core::button::titled;
 use windowsill::core::glyph;
 use windowsill::core::home::{number, short_name};
 use windowsill::core::limit::typed;
@@ -55,7 +56,7 @@ pub struct Live {
     lines: Vec<Line>,
     /// The device whose target could not be read in Settings.
     note: String,
-    /// What "Add a device" offers.
+    /// What "Add a Device" offers.
     offered: Vec<String>,
 }
 
@@ -171,7 +172,7 @@ impl App {
         c.bar = w.bar.clone().map(|(part, left, right)| Bar { part, color: BAR, left, right });
         if let Some((name, _)) = &w.end {
             let state = w.title.rsplit(' ').next().unwrap_or_default();
-            c.buttons = vec![(name.to_string(), Then::Live(id.into(), true)), (format!("Leave it {state}"), Then::Live(id.into(), false))];
+            c.buttons = vec![(name.to_string(), Then::Live(id.into(), true)), (format!("Leave It {}", titled(state)), Then::Live(id.into(), false))];
         }
         Some(c)
     }
@@ -241,7 +242,7 @@ impl App {
     pub fn fill_live(&mut self, w: &SettingsWindow) {
         let mut rows = vec![];
         let mut offered = vec![];
-        let mut names = vec![s("Add a device")];
+        let mut names = vec![s("Add a Device")];
         for (room, devices) in self.by_room() {
             for (id, d) in devices.iter().filter(|(id, _)| !is_own(id)) {
                 let Some(counts) = suits(d) else { continue };

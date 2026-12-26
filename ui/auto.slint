@@ -131,8 +131,8 @@ component Line inherits Rectangle {
             Slide { title: "Brightness"; value: root.part.now.brightness; shown: root.part.now.brightness + "%"; moved(v) => { root.level(0, v); } }
             Slide { title: "Contrast"; value: root.part.now.contrast; shown: root.part.now.contrast + "%"; moved(v) => { root.level(1, v); } }
             Slide { title: "Gamma"; value: root.part.now.gamma; least: 30; most: 280; middle: 100; shown: floor(root.part.now.gamma / 100) + "." + (mod(root.part.now.gamma, 100) < 10 ? "0" : "") + mod(root.part.now.gamma, 100); moved(v) => { root.level(2, v); } }
-            if root.part.nvidia: Slide { title: "Digital vibrance"; value: root.part.now.vibrance; shown: root.part.now.vibrance + "%"; moved(v) => { root.level(3, v); } }
-            HorizontalLayout { alignment: start; padding-top: 4px; Button { text: "Back to normal"; clicked => { root.normal(); } } }
+            if root.part.nvidia: Slide { title: "Digital Vibrance"; value: root.part.now.vibrance; shown: root.part.now.vibrance + "%"; moved(v) => { root.level(3, v); } }
+            HorizontalLayout { alignment: start; padding-top: 4px; Button { text: "Back to Normal"; clicked => { root.normal(); } } }
         }
         if root.part.hint != "": HorizontalLayout { padding-left: 34px; Hint { text: root.part.hint; } }
         if root.part.wrong != "": HorizontalLayout { padding-left: 34px; Hint { text: root.part.wrong; color: Look.bad; } }
@@ -335,19 +335,19 @@ export component AutoPage inherits Rectangle {
                         }
                         if root.rows.length == 0: Hint { text: "There are none yet."; }
                         Rectangle { height: 10px; }
-                        SectionTitle { text: "New automation"; }
+                        SectionTitle { text: "New Automation"; }
                         FlexboxLayout {
                             spacing: 6px;
-                            Tile { glyph: "\u{E710}"; text: "Start from scratch"; enabled: !root.full; clicked => { root.new(0); } }
-                            Tile { glyph: "\u{E7FC}"; text: "Picture for a game"; enabled: !root.full; clicked => { root.new(1); } }
-                            Tile { glyph: "\u{E7F6}"; text: "Sound for a device"; enabled: !root.full; clicked => { root.new(2); } }
-                            Tile { glyph: "\u{E708}"; text: "Something every evening"; enabled: !root.full; clicked => { root.new(3); } }
+                            Tile { glyph: "\u{E710}"; text: "Start from Scratch"; enabled: !root.full; clicked => { root.new(0); } }
+                            Tile { glyph: "\u{E7FC}"; text: "Picture for a Game"; enabled: !root.full; clicked => { root.new(1); } }
+                            Tile { glyph: "\u{E7F6}"; text: "Sound for a Device"; enabled: !root.full; clicked => { root.new(2); } }
+                            Tile { glyph: "\u{E708}"; text: "Something Every Evening"; enabled: !root.full; clicked => { root.new(3); } }
                         }
                         Hint { text: "The last three only fill in the first parts. You can change everything after that."; }
                     }
                     if root.editing: VerticalLayout {
                         spacing: 6px;
-                        HorizontalLayout { alignment: start; Button { text: "All automations"; clicked => { root.back(); } } }
+                        HorizontalLayout { alignment: start; Button { text: "All Automations"; clicked => { root.back(); } } }
                         if root.leaving: Rectangle {
                             border-radius: 6px;
                             background: Look.nav-hover;
@@ -357,14 +357,14 @@ export component AutoPage inherits Rectangle {
                                 spacing: 8px;
                                 Text { horizontal-stretch: 1; text: "Your changes are not saved yet."; color: Look.text; vertical-alignment: center; overflow: elide; }
                                 Button { text: "Save"; primary: true; clicked => { root.save(); } }
-                                Button { text: "Do not save"; clicked => { root.drop(); } }
+                                Button { text: "Do Not Save"; clicked => { root.drop(); } }
                             }
                         }
                         Rectangle { height: 2px; }
                         LineEdit {
                             height: 36px;
                             text <=> root.name;
-                            placeholder-text: "Name, such as Night game";
+                            placeholder-text: "Name, such as Night Game";
                             accessible-label: "Name";
                             edited => { root.named(self.text); }
                         }
@@ -375,7 +375,7 @@ export component AutoPage inherits Rectangle {
                         }
                         Rectangle { height: 10px; }
                         Part {
-                            section: 0; title: "When"; text: "Any one of these starts it."; more: "Add a trigger"; word: "or"; parts: root.when;
+                            section: 0; title: "When"; text: "Any one of these starts it."; more: "Add a Trigger"; word: "or"; parts: root.when;
                             adding: root.adding; groups: root.groups; taken: root.taken;
                             add(a) => { root.add(a); }
                             kind(a, b) => { root.kind(a, b); }
@@ -388,7 +388,7 @@ export component AutoPage inherits Rectangle {
                             out(a, b) => { root.out(a, b); }
                         }
                         Part {
-                            section: 1; title: "Only if"; text: "Looked at when it starts. Leave this empty to always do it."; more: "Add a condition"; word: ""; parts: root.ifs;
+                            section: 1; title: "Only If"; text: "Looked at when it starts. Leave this empty to always do it."; more: "Add a Condition"; word: ""; parts: root.ifs;
                             adding: root.adding; groups: root.groups; taken: root.taken;
                             add(a) => { root.add(a); }
                             kind(a, b) => { root.kind(a, b); }
@@ -399,10 +399,10 @@ export component AutoPage inherits Rectangle {
                             normal(a, b) => { root.normal(a, b); }
                             move(a, b, c) => { root.move(a, b, c); }
                             out(a, b) => { root.out(a, b); }
-                            if root.ifs.length > 1: HorizontalLayout { alignment: start; Choice { width: 260px; model: ["All of these are true", "One of these is true"]; now: root.any; label: "How many have to be true"; chosen(i) => { root.set-any(i); } } }
+                            if root.ifs.length > 1: HorizontalLayout { alignment: start; Choice { width: 260px; model: ["All of These Are True", "One of These Is True"]; now: root.any; label: "How Many Have to Be True"; chosen(i) => { root.set-any(i); } } }
                         }
                         Part {
-                            section: 2; title: "Then"; text: "One after another."; more: "Add a step"; word: ""; parts: root.then;
+                            section: 2; title: "Then"; text: "One after another."; more: "Add a Step"; word: ""; parts: root.then;
                             adding: root.adding; groups: root.groups; taken: root.taken;
                             add(a) => { root.add(a); }
                             kind(a, b) => { root.kind(a, b); }
@@ -416,12 +416,12 @@ export component AutoPage inherits Rectangle {
                         }
                         if root.ends: VerticalLayout {
                             spacing: 6px;
-                            SectionTitle { text: "When it is over"; }
-                            HorizontalLayout { alignment: start; Choice { width: 300px; model: ["Put everything back as it was", "Leave it as it is", "Do something else"]; now: root.end; label: "When it is over"; chosen(i) => { root.set-end(i); } } }
+                            SectionTitle { text: "When It Is Over"; }
+                            HorizontalLayout { alignment: start; Choice { width: 300px; model: ["Put Everything Back as It Was", "Leave It as It Is", "Do Something Else"]; now: root.end; label: "When It Is Over"; chosen(i) => { root.set-end(i); } } }
                             Rectangle { height: 4px; }
                         }
                         if root.ends && root.end == 2: Part {
-                            section: 3; title: ""; text: ""; more: "Add a step"; word: ""; parts: root.after;
+                            section: 3; title: ""; text: ""; more: "Add a Step"; word: ""; parts: root.after;
                             adding: root.adding; groups: root.groups; taken: root.taken;
                             add(a) => { root.add(a); }
                             kind(a, b) => { root.kind(a, b); }
@@ -449,10 +449,10 @@ export component AutoPage inherits Rectangle {
                 HorizontalLayout {
                     spacing: 8px;
                     Button { text: "Save"; primary: true; clicked => { root.save(); } }
-                    Button { text: root.trying ? "Stop" : "Try it"; clicked => { root.try(); } }
+                    Button { text: root.trying ? "Stop" : "Try It"; clicked => { root.try(); } }
                     Text { horizontal-stretch: 1; min-width: 0px; text: root.said; color: Look.text-dim; font-size: 12px; vertical-alignment: center; wrap: word-wrap; }
                     if !root.is-new: Button { text: "Duplicate"; clicked => { root.copy(); } }
-                    if !root.is-new: Button { text: root.sure ? "Really remove it" : "Remove"; clicked => { if (root.sure) { root.remove(); } else { root.sure = true; } } }
+                    if !root.is-new: Button { text: root.sure ? "Really Remove It" : "Remove"; clicked => { if (root.sure) { root.remove(); } else { root.sure = true; } } }
                 }
             }
         }

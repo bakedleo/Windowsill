@@ -151,6 +151,22 @@ impl Step {
     }
 }
 
+/// "Turn On": how one of our own names stands in a list. In a sentence it stays "turn on".
+pub fn titled(text: &str) -> String {
+    let word = |w: &str| match w.chars().next() {
+        Some(c) if !matches!(w, "to" | "in" | "the") => c.to_uppercase().chain(w.chars().skip(1)).collect(),
+        _ => w.to_string(),
+    };
+    text.split(' ').map(word).collect::<Vec<_>>().join(" ")
+}
+
+impl Choice {
+    /// For a list. (A mode has its name from Home Assistant, and keeps it.)
+    pub fn title(&self) -> String {
+        if self.does.starts_with("mode:") { self.label.clone() } else { titled(&self.label) }
+    }
+}
+
 /// All that a device can be told in a button. Empty: it only shows something.
 pub fn choices(d: &Device) -> Vec<Choice> {
     let can = |what: &str| d.can.iter().any(|c| c == what);

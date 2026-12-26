@@ -514,7 +514,7 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
             if can_off {
                 m.put(edge - 90.0, 12.0, 74.0, 36.0, Draw::Box { color: p.card, border: Some(border), radius: 6.0, hot: Some(p.card_hover) }, Some(Act::AllOff(row.id.clone())));
                 let f = font(13.0, 600, s);
-                m.put(edge - 90.0, 12.0, 74.0, 36.0, Draw::Text { text: "All off".into(), font: f, color: p.text, align: Align::Center }, None);
+                m.put(edge - 90.0, 12.0, 74.0, 36.0, Draw::Text { text: "All Off".into(), font: f, color: p.text, align: Align::Center }, None);
             }
             if floats {
                 m.tool(p, W - 44.0, "close", Act::Close);
@@ -639,7 +639,7 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
             m.text(30.0, y + 18.0, W - 60.0, 22.0, "Your popup is empty", 15.0, 600, p.text);
             m.text(30.0, y + 41.0, W - 60.0, 18.0, "Put your lights, locks, music and more on it,", 13.0, 400, p.text_dim);
             m.text(30.0, y + 59.0, W - 60.0, 18.0, "wherever you like, in Settings.", 13.0, 400, p.text_dim);
-            m.button(p, 30.0, y + 94.0, 124.0, 38.0, "Design it", cards::Face::Chosen, 9.0, Act::Design);
+            m.button(p, 30.0, y + 94.0, 124.0, 38.0, "Design It", cards::Face::Chosen, 9.0, Act::Design);
             y += 164.0;
         }
         View::Grid { tiles, .. } => {
@@ -755,7 +755,7 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
         let (icon, label) = if pinned { ("pin-off-outline", "Unpin") } else { ("pin-outline", "Pin") };
         let mut buttons = vec![(icon, label, act), ("cog-outline", "Settings", Act::Settings)];
         if state.light != Light::Ok {
-            buttons.insert(0, ("refresh", "Try again", Act::TryAgain));
+            buttons.insert(0, ("refresh", "Try Again", Act::TryAgain));
         }
         let w = (W - 16.0) / buttons.len() as f32;
         for (i, (icon, label, act)) in buttons.into_iter().enumerate() {

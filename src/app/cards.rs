@@ -499,7 +499,7 @@ impl Maker {
                     _ => {}
                 }
                 if can("dock") {
-                    buttons.push(("Return to dock".to_string(), press("dock"), if state == "docked" { Face::Off } else { Face::Usual }));
+                    buttons.push(("Return to Dock".to_string(), press("dock"), if state == "docked" { Face::Off } else { Face::Usual }));
                 }
                 if !buttons.is_empty() {
                     self.row(p, at, id, buttons);
