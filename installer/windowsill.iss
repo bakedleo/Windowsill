@@ -147,7 +147,7 @@ begin
   begin
     RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Windowsill');
     if not UninstallSilent then
-      if MsgBox('Keep your Windowsill settings (the connection to Home Assistant, pinned rooms)?' + #13#10 + #13#10 +
+      if MsgBox('Keep your Windowsill settings (the connection to Home Assistant, your popup)?' + #13#10 + #13#10 +
                 'Choose Yes if you might install Windowsill again.', mbConfirmation, MB_YESNO) = IDNO then
       begin
         DelTree(ExpandConstant('{userappdata}\Windowsill'), True, True, True);

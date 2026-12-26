@@ -8,7 +8,7 @@ use serde_json::{json, Map, Value};
 const FORMAT: u64 = 1;
 const LARGEST: usize = 4_000_000;
 /// What goes over, as settings.json calls it.
-const PARTS: [&str; 15] = ["popup", "pins", "buttons", "lastButton", "lastPinId", "shortcut", "watched", "limits", "appearance", "quiet", "autos", "rules", "lastRule", "presets", "lastPreset"];
+const PARTS: [&str; 12] = ["popup", "buttons", "lastButton", "shortcut", "watched", "limits", "appearance", "quiet", "rules", "lastRule", "presets", "lastPreset"];
 
 pub const NOT_ONE: &str = "This is not a Windowsill setup file";
 
@@ -40,20 +40,17 @@ pub fn read(file: &[u8], now: &Settings) -> Result<Settings, &'static str> {
             all[k] = part.clone();
         }
     }
-    for (of, k) in [("assistant", "keys"), ("assistant", "shortcut"), ("assistant", "aloud"), ("assistant", "bar"), ("door", "bell"), ("door", "camera"), ("door", "light")] {
+    for (of, k) in [("assistant", "keys"), ("assistant", "aloud"), ("assistant", "bar"), ("door", "bell"), ("door", "camera"), ("door", "light")] {
         if let Some(part) = setup.get(of).and_then(|a| a.get(k)) {
             all[of][k] = part.clone();
         }
     }
     let mut s: Settings = serde_json::from_value(all).map_err(|_| "Something in this file cannot be read")?;
-    // (a number that was given out here must not come again: Windows remembers icons by it)
-    s.last_pin_id = s.last_pin_id.max(now.last_pin_id).max(s.pins.iter().map(|p| p.id).max().unwrap_or(0));
+    // (a number that was given out here must not come again)
     s.last_preset = s.last_preset.max(now.last_preset).max(s.presets.iter().map(|p| p.id).max().unwrap_or(0));
     s.last_button = s.last_button.max(now.last_button);
     s.last_rule = s.last_rule.max(now.last_rule).max(s.rules.iter().map(|r| r.id).max().unwrap_or(0));
-    s.take_old_autos();
     s.popup.tidy();
-    s.assistant.take_old();
     Ok(s)
 }
 
@@ -80,25 +77,24 @@ mod tests {
         }
         let mut here = Settings::default();
         here.connection.key = "mine".into();
-        here.last_pin_id = 900;
+        here.last_button = 900;
         let got = read(file.as_bytes(), &here).unwrap();
-        assert_eq!((&got.popup, &got.pins, &got.buttons), (&from.popup, &from.pins, &from.buttons));
+        assert_eq!((&got.popup, &got.buttons), (&from.popup, &from.buttons));
         assert_eq!((&got.presets, &got.rules), (&from.presets, &from.rules));
         assert_eq!((got.door.camera.as_str(), got.door.on), ("camera.x", None));
         assert_eq!(got.assistant.bar, crate::core::settings::Bar::Top);
-        assert_eq!((got.connection.key.as_str(), got.assistant.shortcut.as_str(), got.assistant.wake, got.pc.force, got.last_pin_id), ("mine", "Ctrl+Alt+Q", false, false, 900));
+        assert_eq!((got.connection.key.as_str(), got.assistant.shortcut.as_str(), got.assistant.wake, got.pc.force, got.last_button), ("mine", "Ctrl+Alt+Q", false, false, 900));
     }
 
     #[test]
     fn other_files_change_nothing() {
         let s = Settings::default();
-        for bad in ["", "{}", "[1]", "{\"windowsillSetup\":1}", "{\"windowsillSetup\":99,\"setup\":{}}", "{\"windowsillSetup\":1,\"setup\":{\"pins\":5}}"] {
+        for bad in ["", "{}", "[1]", "{\"windowsillSetup\":1}", "{\"windowsillSetup\":99,\"setup\":{}}", "{\"windowsillSetup\":1,\"setup\":{\"popup\":5}}"] {
             assert!(read(bad.as_bytes(), &s).is_err(), "{bad}");
         }
         assert!(read(&[0xff, 0xfe], &s).is_err());
         assert_eq!(read(b"{\"windowsillSetup\":1,\"setup\":{}}", &s).unwrap(), s);
-        // from version 0.16
-        let old = read(br#"{"windowsillSetup":1,"setup":{"autos":{"full":{"on":true,"devices":["l"]}}}}"#, &s).unwrap();
-        assert_eq!(old.rules.len(), 1);
+        // (parts that this version does not know)
+        assert_eq!(read(b"{\"windowsillSetup\":1,\"setup\":{\"other\":[{\"id\":101}]}}", &s).unwrap(), s);
     }
 }

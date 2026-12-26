@@ -23,15 +23,6 @@ fn windows_is_dark() -> bool {
     reg_dword(HKEY_CURRENT_USER, PERSONALIZE, "AppsUseLightTheme").map(|v| v == 0).unwrap_or(false)
 }
 
-/// True when the taskbar is dark (it has a setting of its own).
-pub fn taskbar_is_dark() -> bool {
-    match std::env::var("WINDOWSILL_THEME").as_deref() {
-        Ok("dark") => true,
-        Ok("light") => false,
-        _ => reg_dword(HKEY_CURRENT_USER, PERSONALIZE, "SystemUsesLightTheme").map(|v| v == 0).unwrap_or(true),
-    }
-}
-
 /// The Windows accent colour (0xRRGGBB), in the shade its controls use in this theme.
 fn windows_accent(dark: bool) -> u32 {
     // AccentPalette: 8 RGBA colours, light3..dark3; controls use light2 in dark mode, dark1 in light mode

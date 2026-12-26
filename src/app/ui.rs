@@ -33,15 +33,6 @@ pub enum UiAct {
     Pair,
     Forget,
     TryAgain,
-    /// A room or a device gets an icon beside the clock, or loses it.
-    Pin {
-        id: String,
-        room: bool,
-        on: bool,
-    },
-    Unpin(u32),
-    /// What a click on this icon does: 1 acts, 0 opens the controls.
-    PinClick(u32, i32),
     /// The free space at the top was pressed: the window follows the mouse.
     DragWindow,
     SetAutostart(bool),
@@ -90,7 +81,6 @@ pub enum UiAct {
 
 pub const PAGE_CONNECTION: i32 = 0;
 pub const PAGE_POPUP: i32 = 1;
-pub const PAGE_PINS: i32 = 2;
 pub const PAGE_NOTIFICATIONS: i32 = 3;
 pub const PAGE_THIS_PC: i32 = 5;
 pub const PAGE_UPDATES: i32 = 6;
@@ -348,7 +338,6 @@ impl App {
         }));
         match w.get_page() {
             PAGE_POPUP => self.fill_designer(w),
-            PAGE_PINS => self.fill_pins(w),
             PAGE_ASSISTANT => self.fill_assistant(w),
             PAGE_AUTO => self.fill_autos(w),
             PAGE_NOTIFICATIONS => {
@@ -436,15 +425,6 @@ impl App {
             UiAct::Forget => self.forget_home(),
             UiAct::Service(on) => self.turn_service(on),
             UiAct::TryAgain => self.try_now(),
-            UiAct::Pin { id, room: true, on } => self.pin(&id, on),
-            UiAct::Pin { id, room: false, on } => self.pin_device(&id, on),
-            UiAct::Unpin(icon) => self.unpin(icon),
-            UiAct::PinClick(icon, acts) => {
-                if let Some(p) = self.settings.pin_mut(icon) {
-                    p.click_acts = acts == 1;
-                    self.save();
-                }
-            }
             UiAct::DragWindow => drag_window(w.window()),
             UiAct::SetAutostart(on) => {
                 let r = if sys::is_demo() { Ok(()) } else { sys::set_autostart(on) };

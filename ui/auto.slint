@@ -1,5 +1,5 @@
 import { Button, ComboBox, LineEdit, ScrollView, Switch } from "std-widgets.slint";
-import { Look, Icon, Hint, PageTitle, SectionTitle, Tool } from "look.slint";
+import { Look, Hint, PageTitle, SectionTitle, Tool } from "look.slint";
 import { Slide, PictureLevels } from "slide.slint";
 
 export struct AutoRow { icon: image, name: string, text: string, on: bool, now: bool, state: string, last: string, wrong: string }
@@ -141,9 +141,7 @@ component Line inherits Rectangle {
 
 component Tile inherits Rectangle {
     in property <image> icon;
-    in property <string> glyph;
     in property <string> text;
-    in property <bool> enabled: true;
     callback clicked();
     height: 38px;
     min-width: 150px;
@@ -154,7 +152,7 @@ component Tile inherits Rectangle {
     accessible-role: button;
     accessible-label: root.text;
     accessible-action-default => { root.clicked(); }
-    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
     fs := FocusScope {
         focus-on-click: false;
         key-pressed(e) => { if (e.text == Key.Space || e.text == Key.Return) { root.clicked(); return accept; } return reject; }
@@ -163,16 +161,14 @@ component Tile inherits Rectangle {
         padding-left: 12px;
         padding-right: 14px;
         spacing: 9px;
-        if root.glyph == "": Picture { icon: root.icon; }
-        if root.glyph != "": Icon { width: 20px; text: root.glyph; color: Look.accent; }
-        Text { text: root.text; color: root.enabled ? Look.text : Look.text-faint; vertical-alignment: center; }
+        Picture { icon: root.icon; }
+        Text { text: root.text; color: Look.text; vertical-alignment: center; }
     }
     Rectangle { visible: fs.has-focus; border-radius: 6px; border-width: 2px; border-color: Look.text; }
 }
 
 component Part inherits VerticalLayout {
     in property <string> title;
-    in property <string> text;
     in property <string> more;
     in property <string> word;
     in property <int> section;
@@ -191,7 +187,6 @@ component Part inherits VerticalLayout {
     callback out(int, int);
     spacing: 6px;
     if root.title != "": SectionTitle { text: root.title; }
-    if root.text != "": Hint { text: root.text; }
     @children
     for p[i] in root.parts: Line {
         part: p;
@@ -364,14 +359,14 @@ export component AutoPage inherits Rectangle {
                             accessible-label: "Name";
                             edited => { root.named(self.text); }
                         }
-                        Rectangle {
+                        if root.sentence != "": Rectangle {
                             border-radius: 6px;
                             background: Look.nav-hover;
                             VerticalLayout { padding: 12px; padding-left: 16px; padding-right: 16px; Text { text: root.sentence; color: Look.text; wrap: word-wrap; } }
                         }
                         Rectangle { height: 10px; }
                         Part {
-                            section: 0; title: "When"; text: "Any one of these starts it."; more: "Add a Trigger"; word: "or"; parts: root.when;
+                            section: 0; title: "When"; more: "Add Trigger"; word: "or"; parts: root.when;
                             adding: root.adding; groups: root.groups; taken: root.taken;
                             add(a) => { root.add(a); }
                             kind(a, b) => { root.kind(a, b); }
@@ -384,7 +379,7 @@ export component AutoPage inherits Rectangle {
                             out(a, b) => { root.out(a, b); }
                         }
                         Part {
-                            section: 1; title: "Only If"; text: "Looked at when it starts. Leave this empty to always do it."; more: "Add a Condition"; word: ""; parts: root.ifs;
+                            section: 1; title: "Only If"; more: "Add Condition"; word: ""; parts: root.ifs;
                             adding: root.adding; groups: root.groups; taken: root.taken;
                             add(a) => { root.add(a); }
                             kind(a, b) => { root.kind(a, b); }
@@ -398,7 +393,7 @@ export component AutoPage inherits Rectangle {
                             if root.ifs.length > 1: HorizontalLayout { alignment: start; Choice { width: 260px; model: ["All of These Are True", "One of These Is True"]; now: root.any; label: "How Many Have to Be True"; chosen(i) => { root.set-any(i); } } }
                         }
                         Part {
-                            section: 2; title: "Then"; text: "One after another."; more: "Add a Step"; word: ""; parts: root.then;
+                            section: 2; title: "Then"; more: "Add Action"; word: ""; parts: root.then;
                             adding: root.adding; groups: root.groups; taken: root.taken;
                             add(a) => { root.add(a); }
                             kind(a, b) => { root.kind(a, b); }
@@ -417,7 +412,7 @@ export component AutoPage inherits Rectangle {
                             Rectangle { height: 4px; }
                         }
                         if root.ends && root.end == 2: Part {
-                            section: 3; title: ""; text: ""; more: "Add a Step"; word: ""; parts: root.after;
+                            section: 3; title: ""; more: "Add Action"; word: ""; parts: root.after;
                             adding: root.adding; groups: root.groups; taken: root.taken;
                             add(a) => { root.add(a); }
                             kind(a, b) => { root.kind(a, b); }
@@ -441,14 +436,14 @@ export component AutoPage inherits Rectangle {
                 padding-left: 28px;
                 padding-right: 28px;
                 spacing: 8px;
-                if root.missing != "": Text { text: root.missing + (root.missing == "" ? "" : "."); color: Look.bad; wrap: word-wrap; }
+                if root.missing != "": Text { text: root.missing + "."; color: Look.bad; wrap: word-wrap; }
                 HorizontalLayout {
                     spacing: 8px;
                     Button { text: "Save"; primary: true; clicked => { root.save(); } }
                     Button { text: root.trying ? "Stop" : "Try It"; clicked => { root.try(); } }
                     Text { horizontal-stretch: 1; min-width: 0px; text: root.said; color: Look.text-dim; font-size: 12px; vertical-alignment: center; wrap: word-wrap; }
                     if !root.is-new: Button { text: "Duplicate"; clicked => { root.copy(); } }
-                    if !root.is-new: Button { text: root.sure ? "Really Remove It" : "Remove"; clicked => { if (root.sure) { root.remove(); } else { root.sure = true; } } }
+                    if !root.is-new: Button { text: root.sure ? "Really Remove" : "Remove"; clicked => { if (root.sure) { root.remove(); } else { root.sure = true; } } }
                 }
             }
         }

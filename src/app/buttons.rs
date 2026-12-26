@@ -341,14 +341,11 @@ impl App {
         }
     }
 
-    /// Name and icon are also on its tile and beside the clock.
+    /// Name and icon are also on its tile.
     fn button_changed(&mut self) {
         if let Some(b) = self.editor.open.as_ref().and_then(|id| self.settings.button(id)).cloned() {
             for t in self.settings.popup.tiles_mut().filter(|t| t.device == b.id) {
                 (t.name, t.icon) = (b.title().into(), Some(b.icon.clone()));
-            }
-            for p in self.settings.pins.iter_mut().filter(|p| p.device == b.id) {
-                (p.name, p.icon) = (b.title().into(), Some(b.icon.clone()));
             }
         }
         self.save();
@@ -389,9 +386,6 @@ impl App {
                     self.runs_now.retain(|r| r.button.id != id);
                     self.settings.buttons.retain(|b| b.id != id);
                     self.forget_tile(&id);
-                    if let Some(pin) = self.settings.pins.iter().find(|p| p.device == id).map(|p| p.id) {
-                        self.unpin(pin);
-                    }
                 }
             }
             what => {

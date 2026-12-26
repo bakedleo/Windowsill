@@ -1,4 +1,4 @@
-//! The panel beside a tray icon: the tiles, one of their devices, or a room that is pinned.
+//! The popup beside the clock: the tiles, one of their devices, a room, the notifications or the assistant.
 //!
 //! What it shows is laid out as a list of `El`ements; painting, clicking and the keyboard all work from
 //! that one list. A click leaves here as an `Act`.
@@ -36,10 +36,8 @@ use windowsill::core::settings::Bar;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Act {
-    PinRoom(String),
     /// A button beside a running timer.
     Timer(String, windowsill::core::timers::Do),
-    PinDevice(String),
     /// The page of a device.
     Open {
         device: String,
@@ -111,7 +109,6 @@ pub struct RoomRow {
     pub icon: String,
     pub sub: String,
     pub lit: bool,
-    pub pinned: bool,
 }
 
 /// A notification from Home Assistant.
@@ -157,13 +154,10 @@ pub enum View {
         id: String,
         name: String,
         device: Device,
-        pinned: bool,
-        /// Opened from its own icon beside the clock: there is no popup to go back to.
-        alone: Option<String>,
     },
     Notices(Vec<NoticeRow>),
     Assistant(Talk),
-    /// A room with an icon of its own.
+    /// The room that a notification is about.
     Room {
         row: RoomRow,
         devices: Vec<(String, Device)>,
@@ -464,13 +458,12 @@ fn field_back(p: &Palette) -> u32 {
 }
 
 fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
-    let popup = matches!(state.view, View::Grid { .. } | View::Page { alone: None, .. } | View::Notices(_) | View::Assistant(_));
+    let popup = matches!(state.view, View::Grid { .. } | View::Page { .. } | View::Notices(_) | View::Assistant(_));
     let (width, height) = if popup { popup_size(state.grid.0, state.grid.1) } else { (W, 0.0) };
     let height = height - FOOT + state.foot() + if state.bar == Some(Bar::Top) { BAR } else { 0.0 };
     let mut m = Maker::new(s, Zone::Head, width);
     let border = mix(p.line, p.text, 0.04);
     let card = Draw::Box { color: p.card, border: Some(p.line), radius: 7.0, hot: None };
-    let quiet = |hot: u32| Draw::Box { color: p.bg, border: None, radius: 6.0, hot: Some(hot) };
     let tint = |lit: bool| {
         if !lit {
             mix(p.card, p.accent, 0.14)
@@ -498,7 +491,8 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
     let head;
     match &state.view {
         View::Room { row, .. } => {
-            let x = 16.0;
+            m.tool(p, 8.0, "arrow-left", Act::Back);
+            let x = 50.0;
             m.put(x, 12.0, 36.0, 36.0, Draw::Box { color: tint(row.lit), border: None, radius: 8.0, hot: None }, None);
             m.icon(x, 12.0, 36.0, 36.0, &row.icon, 22.0, on_tint(row.lit));
             let can_off = state.online && row.lit;
@@ -521,11 +515,8 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
             }
             head = 58.0;
         }
-        View::Page { id, name, device, pinned, alone } => {
-            match alone {
-                None => m.tool(p, 8.0, "arrow-left", Act::Back),
-                Some(icon) => m.icon(8.0, 11.0, 36.0, 34.0, icon, 22.0, p.text),
-            }
+        View::Page { id, name, device } => {
+            m.tool(p, 8.0, "arrow-left", Act::Back);
             let power = cards::switch(device).filter(|_| device.available && state.online);
             let mut right = width - 14.0;
             if floats {
@@ -536,17 +527,8 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
                 right -= 52.0;
                 m.put(right, 10.0, 52.0, 36.0, Draw::Switch { on, enabled: true }, Some(Act::Do { device: id.clone(), action: if on { Action::Off } else { Action::On } }));
             }
-            if alone.is_none() {
-                right -= 38.0;
-                m.tool(p, right, if *pinned { "pin-off-outline" } else { "pin-outline" }, Act::PinDevice(id.clone()));
-            }
             m.text(50.0, 8.0, right - 58.0, 22.0, name, 15.0, 600, p.text);
-            let away = alone.is_some() && !state.online;
-            if away {
-                m.put(50.0, 34.0, 8.0, 8.0, Draw::Dot { color: status_color }, None);
-            }
-            let (x, sub) = if away { (63.0, state.status.clone()) } else { (50.0, cards::sub(device)) };
-            m.text(x, 29.0, right - 8.0 - x, 18.0, &sub, 12.0, 400, p.text_dim);
+            m.text(50.0, 29.0, right - 58.0, 18.0, &cards::sub(device), 12.0, 400, p.text_dim);
             head = 56.0;
         }
         View::Notices(rows) => {
@@ -697,7 +679,7 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
                     y,
                     W - 32.0,
                     30.0,
-                    if state.online { "There are no devices in this room." } else { "The devices appear once Home Assistant is reached." },
+                    "There are no devices in this room.",
                     13.0,
                     400,
                     p.text_dim,
@@ -743,32 +725,6 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
             m.bar(p, state, BOX - 44.0, typed);
         }
     }
-    // everything a menu would have is here
-    let pin = match &state.view {
-        View::Room { row, .. } => Some((row.pinned, Act::PinRoom(row.id.clone()))),
-        View::Page { id, pinned, alone: Some(_), .. } => Some((*pinned, Act::PinDevice(id.clone()))),
-        _ => None,
-    };
-    if let Some((pinned, act)) = pin {
-        let line = Draw::Box { color: p.line, border: None, radius: 0.0, hot: None };
-        m.put(0.0, foot, W, 1.0, line, None);
-        let (icon, label) = if pinned { ("pin-off-outline", "Unpin") } else { ("pin-outline", "Pin") };
-        let mut buttons = vec![(icon, label, act), ("cog-outline", "Settings", Act::Settings)];
-        if state.light != Light::Ok {
-            buttons.insert(0, ("refresh", "Try Again", Act::TryAgain));
-        }
-        let w = (W - 16.0) / buttons.len() as f32;
-        for (i, (icon, label, act)) in buttons.into_iter().enumerate() {
-            let x = 8.0 + i as f32 * w;
-            m.put(x + 2.0, foot + 6.0, w - 4.0, 36.0, quiet(p.hover), Some(act));
-            let f = font(13.0, 400, s);
-            let tw = measure(label, f) as f32 / s;
-            let left = x + (w - tw - 24.0) / 2.0;
-            m.icon(left, foot + 6.0, 18.0, 36.0, icon, 18.0, p.text);
-            m.text(left + 24.0, foot + 6.0, tw + 6.0, 36.0, label, 13.0, 400, p.text);
-        }
-        foot += 48.0;
-    }
     foot += strip;
     m.dy = 0.0;
     let mut over = 0.0;
@@ -807,8 +763,7 @@ struct Panel {
     hwnd: HWND,
     state: State,
     sheet: Sheet,
-    /// The tray icon it belongs to, and where that is.
-    icon: u32,
+    /// Where the icon beside the clock is.
     anchor: Rect,
     hidden_at: u64,
     /// Dragged away from its icon: it stays at this place until it is closed.
@@ -971,15 +926,15 @@ pub fn theme_frame(hwnd: HWND, pal: &Palette) {
 
 /// Opens the panel beside the tray icon `icon`, or at the place it was dragged to: then without taking the
 /// keyboard. `quiet`: beside the icon, but the keyboard stays where it is, too.
-pub fn show(state: State, icon: u32, at: Option<(i32, i32)>, quiet: bool) {
+pub fn show(state: State, at: Option<(i32, i32)>, quiet: bool) {
     let hwnd = window();
-    let anchor = crate::app::tray::icon_rect(icon).unwrap_or_else(|| {
+    let anchor = crate::app::tray::icon_rect().unwrap_or_else(|| {
         let m = crate::app::sys::monitor_for("").work;
         Rect::new(m.right() - 40, m.bottom() + 4, 24, 24)
     });
     let pal = look::popup(&theme::palette());
     theme_frame(hwnd, &pal);
-    let mut p = Panel { hwnd, state, sheet: Sheet::new(pal, 1.0, Plan::default(), 0), icon, anchor, hidden_at: 0, at, moving: None, typed: !field::is_empty(), wheel: (0, 0) };
+    let mut p = Panel { hwnd, state, sheet: Sheet::new(pal, 1.0, Plan::default(), 0), anchor, hidden_at: 0, at, moving: None, typed: !field::is_empty(), wheel: (0, 0) };
     let r = p.place();
     PANEL.with(|x| *x.borrow_mut() = Some(p));
     unsafe {
@@ -1065,7 +1020,7 @@ pub fn update(state: State) {
             View::Welcome => (0, String::new()),
             View::Grid { .. } => (1, String::new()),
             View::Empty { .. } => (3, String::new()),
-            View::Page { id, alone, .. } => (if alone.is_some() { 6 } else { 2 }, id.clone()),
+            View::Page { id, .. } => (2, id.clone()),
             View::Room { row, .. } => (4, row.id.clone()),
         };
         if which(&p.state) != which(&state) {
@@ -1134,10 +1089,10 @@ pub fn is_open() -> bool {
     PANEL.with(|p| p.borrow().as_ref().is_some_and(|p| unsafe { IsWindowVisible(p.hwnd) }.as_bool()))
 }
 
-/// The icon whose panel is open, or closed a moment ago because its icon was clicked (that click
-/// takes the focus away): the click is meant to close it.
-pub fn open_for() -> Option<u32> {
-    PANEL.with(|p| p.borrow().as_ref().filter(|p| unsafe { IsWindowVisible(p.hwnd) }.as_bool() || mono_ms().saturating_sub(p.hidden_at) < 350).map(|p| p.icon))
+/// It is open, or closed a moment ago because the icon was clicked (that click takes the focus away):
+/// the click is meant to close it.
+pub fn was_open() -> bool {
+    PANEL.with(|p| p.borrow().as_ref().is_some_and(|p| unsafe { IsWindowVisible(p.hwnd) }.as_bool() || mono_ms().saturating_sub(p.hidden_at) < 350))
 }
 
 /// Open at a place it was dragged to.
@@ -1384,7 +1339,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let act = with(|p| match wp.0 as u32 {
                 0x1B => Some(match p.state.view {
                     _ if p.plan.over > 0 => Act::NotNow,
-                    View::Page { alone: None, .. } | View::Assistant(_) => Act::Back,
+                    View::Page { .. } | View::Room { .. } | View::Assistant(_) => Act::Back,
                     // (one that was put somewhere stays there)
                     _ if p.at.is_some() => return None,
                     _ => Act::Close,

@@ -13,11 +13,8 @@ pub enum Chosen {
 
 #[derive(Debug)]
 pub enum Cmd {
-    /// A click on a tray icon (its id), with the right mouse button or another one.
-    TrayClick {
-        icon: u32,
-        right: bool,
-    },
+    /// A click on the tray icon, with any mouse button.
+    TrayClick,
     /// The app has started.
     Connect,
     /// Chosen in the list of a device's modes.
@@ -26,7 +23,7 @@ pub enum Cmd {
         mode: String,
     },
     MenuClosed,
-    /// The keyboard shortcut of this icon.
+    /// A keyboard shortcut (its number).
     Shortcut(u32),
     /// Something was done with a notification.
     Note(u32, crate::app::notes::Do),

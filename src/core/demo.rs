@@ -459,11 +459,6 @@ impl Demo {
         ];
         popup.settle(Tile { device: id, size: Size::Wide, name: b.name.clone(), icon: Some(b.icon.clone()), ..Default::default() }, 0, None);
         s.popup = popup;
-        s.set_pinned("Living room", "Living room", Some("mdi:sofa"), true);
-        for id in ["light.floor_lamp", "climate.thermostat", "lock.front_door", "sensor.kitchen_humidity"] {
-            let d = &self.devices[id];
-            s.set_device_pinned(id, &d.name, d.icon.as_deref().unwrap_or(""), true);
-        }
         s
     }
 }
@@ -515,13 +510,13 @@ mod tests {
     }
 
     #[test]
-    fn its_popup_and_icons_are_there() {
+    fn its_popup_is_there() {
         let home = Demo::default();
         let s = home.settings();
         assert!(s.paired());
-        assert_eq!((s.popup.pages.len(), s.pins.len()), (2, 5));
+        assert_eq!(s.popup.pages.len(), 2);
         for id in
-            s.popup.tiles().map(|t| &t.device).chain(s.pins.iter().map(|p| &p.device)).filter(|id| !id.is_empty() && !id.starts_with("pc:") && !crate::core::button::is_button(id))
+            s.popup.tiles().map(|t| &t.device).filter(|id| !id.starts_with("pc:") && !crate::core::button::is_button(id))
         {
             assert!(home.devices.contains_key(id), "{id}");
         }

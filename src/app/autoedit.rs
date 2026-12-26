@@ -9,7 +9,7 @@ use crate::{AutoField, AutoGroup, AutoKind, AutoPart, AutoRow, PictureLevels, Se
 use serde_json::json;
 use slint::{ComponentHandle, Model, SharedString};
 use windows::core::w;
-use windowsill::core::auto::{find, icon, kinds, End, Field, Part, Rule, Section, World, ANOTHER, MOST_PARTS, MOST_RULES};
+use windowsill::core::auto::{icon, kinds, End, Field, Part, Rule, Section, World, ANOTHER, MOST_PARTS, MOST_RULES};
 use windowsill::core::picture::Way;
 use windowsill::core::undo::{self, Kept};
 
@@ -133,12 +133,12 @@ pub fn wire(w: &SettingsWindow) {
 /// What should be known about a part.
 fn hint(p: &Part, sec: Section, w: &World) -> &'static str {
     match (sec, p.kind.as_str(), p.is.as_str()) {
-        (Section::When, "program", "running") => "From its start until it closes, also while you use another window.",
-        (Section::When, "program", "front") => "Only while you use it. Switching to another window counts as over.",
-        (Section::When, "idle", _) => "No key and no mouse. A movie or a game that is full-screen does not count.",
-        (Section::Then | Section::After, "power", _) => "The warning has Delay 30 Min, Cancel and Now.",
-        (Section::Then | Section::After, "device", _) if p.question(w).is_some() => "A notification asks you first. It never happens without your click.",
-        (Section::Then | Section::After, "nvidia" | "windows", _) if p.preset.is_none() => "The real monitor changes while you move the sliders.",
+        (Section::When, "program", "running") => "Until it closes.",
+        (Section::When, "program", "front") => "While you use it, until you switch to another window.",
+        (Section::When, "idle", _) => "Not during a full-screen movie or game.",
+        (Section::Then | Section::After, "power", _) => "With Delay 30 Min, Cancel and Now.",
+        (Section::Then | Section::After, "device", _) if p.question(w).is_some() => "A notification asks you first.",
+        (Section::Then | Section::After, "nvidia" | "windows", _) if p.preset.is_none() => "The monitor shows it while you move the sliders.",
         _ => "",
     }
 }
@@ -187,7 +187,7 @@ impl App {
         w.set_a_trying(tries.is_some());
         w.set_a_said(s(&match (tries, self.auto.results.get(&TRY)) {
             (Some((_, true)), _) => "Putting everything back".into(),
-            (Some((Some(i), _)), _) => format!("Step {} of {}", (i + 1).min(r.then.len()), r.then.len()),
+            (Some((Some(i), _)), _) => format!("Action {} of {}", (i + 1).min(r.then.len()), r.then.len()),
             (Some(_), _) => "Done".into(),
             (None, Some(text)) => format!("Not all of it worked. {text}"),
             _ => String::new(),
@@ -275,7 +275,6 @@ impl App {
             AutoAct::New if self.settings.rules.len() < MOST_RULES => {
                 let r = Rule { on: true, ..Default::default() };
                 self.open_rule(r.clone(), r);
-                self.auto.editor.adding = Some(Section::When);
             }
             AutoAct::Edit(i) => {
                 if let Some(r) = self.settings.rules.get(i).cloned() {

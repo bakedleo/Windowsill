@@ -1,8 +1,6 @@
-//! The icons in the notification area (Windowsill's own, and one for each pinned room or device), their menus and
-//! balloon notifications, on one hidden window.
+//! The icon in the notification area, menus and shortcuts, on one hidden window.
 
 use crate::app::sys::wide;
-use crate::app::text;
 use crate::app::theme;
 use crate::app::ui_queue::{post, push, Cmd};
 use std::cell::RefCell;
@@ -14,8 +12,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windowsill::core::appearance::{contrast, mix};
-use windowsill::core::glyph;
+use windowsill::core::appearance::mix;
 use windowsill::core::icon::{icon_style, render_icon};
 use windowsill::core::place::Rect;
 use windowsill::core::shortcut::Shortcut;
@@ -23,8 +20,10 @@ use windowsill::core::shortcut::Shortcut;
 const WM_TRAY: u32 = WM_APP + 10;
 /// Sent by a second start of Windowsill.
 pub const WM_SHOW_SETTINGS: u32 = WM_APP + 11;
-/// The id of Windowsill's own icon; pinned rooms and devices have ids above 100.
-pub const MAIN: u32 = 1;
+/// Windows remembers by it where the user put the icon.
+const ICON: u32 = 1;
+/// The shortcut that opens the popup.
+pub const POPUP: u32 = 1;
 
 /// One item of a menu.
 pub struct MenuItem {
@@ -36,38 +35,27 @@ pub struct MenuItem {
 /// GUID_SESSION_DISPLAY_STATUS: the monitors of this user's session.
 const SESSION_DISPLAY_STATUS: GUID = GUID::from_u128(0x2b84c20e_ad23_4ddf_93db_05ffbd7efca5);
 
-/// The hidden window behind the icons.
+/// The hidden window behind the icon.
 pub fn window() -> isize {
     TRAY.with(|t| t.borrow().as_ref().map_or(0, |t| t.hwnd.0 as isize))
 }
 
-/// How an icon looks.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Look {
-    /// The window, with a dot in this colour.
-    Main { icon: &'static str, dot: Option<u32> },
-    /// A room's own icon. Grey while Home Assistant cannot be reached.
-    Room { icon: String, lit: bool, reachable: bool },
-    /// A device: its icon or, for a reading, the number itself; in this colour while it is on. Grey like a room.
-    Device { icon: String, badge: Option<String>, color: Option<u32>, reachable: bool },
-}
-
+/// The icon: which one it is, the color of its dot, and what it says.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Spec {
-    pub id: u32,
-    pub look: Look,
+    pub icon: &'static str,
+    pub dot: Option<u32>,
     pub tip: String,
 }
 
 struct Shown {
     spec: Spec,
-    dark: bool,
     icon: HICON,
 }
 
 struct Tray {
     hwnd: HWND,
-    shown: Vec<Shown>,
+    shown: Option<Shown>,
 }
 
 thread_local! {
@@ -102,49 +90,8 @@ pub fn set_window_icon(hwnd: HWND) {
     }
 }
 
-/// A color that can be told from the taskbar, as close to `c` as that allows.
-fn on_taskbar(c: u32, dark: bool) -> u32 {
-    let (back, to, least) = if dark { (0x202020, 0xffffff, 5.0) } else { (0xeeeeee, 0x000000, 3.4) };
-    (0..=20).map(|i| mix(c, to, i as f32 / 20.0)).find(|c| contrast(back, *c) >= least).unwrap_or(to)
-}
-
-/// The pixels of a tray icon.
-pub fn pixels(look: &Look, size: u32, dark_taskbar: bool) -> Vec<u32> {
-    match look {
-        Look::Main { icon, dot } => render_icon(icon_style(icon), size, *dot),
-        Look::Room { icon, lit, reachable } => {
-            let color = match (reachable, lit, dark_taskbar) {
-                (false, _, true) => 0x7a7a7a,
-                (false, _, false) => 0x9a9a9a,
-                (true, true, true) => 0xffd76a,
-                (true, true, false) => 0xb86e00,
-                (true, false, true) => 0xffffff,
-                (true, false, false) => 0x1a1a1a,
-            };
-            glyph::argb(glyph::known(Some(icon), DEFAULT_ROOM), size, 1.15, color)
-        }
-        Look::Device { icon, badge, color, reachable } => {
-            let color = match (reachable, color, dark_taskbar) {
-                (false, _, true) => 0x7a7a7a,
-                (false, _, false) => 0x9a9a9a,
-                (true, Some(c), dark) => on_taskbar(*c, dark),
-                (true, None, true) => 0xffffff,
-                (true, None, false) => 0x1a1a1a,
-            };
-            // (a number that may be old is not shown at all)
-            match badge.as_ref().filter(|_| *reachable) {
-                Some(b) => text::fitted(b, size).into_iter().map(|a| (a as u32) << 24 | color).collect(),
-                None => glyph::argb(glyph::known(Some(icon), "gesture-tap"), size, 1.15, color),
-            }
-        }
-    }
-}
-
-/// The dot on Windowsill's own icon while all is well.
+/// The dot on the icon while all is well.
 pub const DOT_OK: u32 = 0x35c759;
-
-/// For a room without an icon of its own.
-pub const DEFAULT_ROOM: &str = "door";
 
 fn make_icon(size: u32, px: &[u32]) -> HICON {
     unsafe {
@@ -204,20 +151,20 @@ pub fn create() {
         if let Err(e) = RegisterPowerSettingNotification(HANDLE(hwnd.0), &SESSION_DISPLAY_STATUS, DEVICE_NOTIFY_WINDOW_HANDLE) {
             log::warn!("no word about the monitors: {e}");
         }
-        TRAY.with(|t| *t.borrow_mut() = Some(Tray { hwnd, shown: vec![] }));
+        TRAY.with(|t| *t.borrow_mut() = Some(Tray { hwnd, shown: None }));
     }
 }
 
-/// The shortcut of an icon, instead of the one it had before. False: Windows does not give it, because
+/// A shortcut, instead of the one it was before. False: Windows does not give it, because
 /// something else has it.
-pub fn set_hotkey(icon: u32, s: Option<Shortcut>) -> bool {
+pub fn set_hotkey(which: u32, s: Option<Shortcut>) -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_NOREPEAT};
     let Some(hwnd) = TRAY.with(|t| t.borrow().as_ref().map(|t| t.hwnd)) else {
         return false;
     };
     unsafe {
-        let _ = UnregisterHotKey(hwnd, icon as i32);
-        s.is_none_or(|s| RegisterHotKey(hwnd, icon as i32, HOT_KEY_MODIFIERS(s.mods) | MOD_NOREPEAT, s.key).is_ok())
+        let _ = UnregisterHotKey(hwnd, which as i32);
+        s.is_none_or(|s| RegisterHotKey(hwnd, which as i32, HOT_KEY_MODIFIERS(s.mods) | MOD_NOREPEAT, s.key).is_ok())
     }
 }
 
@@ -231,7 +178,7 @@ fn data(hwnd: HWND, s: &Shown) -> NOTIFYICONDATAW {
     let mut d = NOTIFYICONDATAW {
         cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: hwnd,
-        uID: s.spec.id,
+        uID: ICON,
         uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP,
         uCallbackMessage: WM_TRAY,
         hIcon: s.icon,
@@ -245,71 +192,47 @@ fn add(hwnd: HWND, s: &Shown) {
     unsafe {
         let mut d = data(hwnd, s);
         if !Shell_NotifyIconW(NIM_ADD, &d).as_bool() {
-            log::warn!("Windows did not take the icon {}", s.spec.id);
+            log::warn!("Windows did not take the icon");
         }
         d.Anonymous.uVersion = NOTIFYICON_VERSION_4;
         let _ = Shell_NotifyIconW(NIM_SETVERSION, &d);
     }
 }
 
-/// Shows exactly these icons. What did not change is left alone.
-pub fn show(specs: Vec<Spec>) {
+/// Shows the icon like this.
+pub fn show(spec: Spec) {
     let size = unsafe { GetSystemMetrics(SM_CXSMICON).max(16) as u32 };
-    let dark = theme::taskbar_is_dark();
     TRAY.with(|t| {
         let mut t = t.borrow_mut();
-        let Some(t) = t.as_mut() else { return };
-        let hwnd = t.hwnd;
-        t.shown.retain(|s| {
-            let stays = specs.iter().any(|n| n.id == s.spec.id);
-            if !stays {
-                unsafe {
-                    let _ = Shell_NotifyIconW(NIM_DELETE, &data(hwnd, s));
-                    let _ = DestroyIcon(s.icon);
-                }
-            }
-            stays
-        });
-        for spec in specs {
-            match t.shown.iter_mut().find(|s| s.spec.id == spec.id) {
-                Some(s) if s.spec == spec && s.dark == dark => {}
-                Some(s) => {
-                    let icon = make_icon(size, &pixels(&spec.look, size, dark));
-                    let old = std::mem::replace(s, Shown { spec, dark, icon });
-                    unsafe {
-                        let _ = Shell_NotifyIconW(NIM_MODIFY, &data(hwnd, s));
-                        let _ = DestroyIcon(old.icon);
-                    }
-                }
-                None => {
-                    let icon = make_icon(size, &pixels(&spec.look, size, dark));
-                    t.shown.push(Shown { spec, dark, icon });
-                    add(hwnd, t.shown.last().unwrap());
-                }
-            }
+        let Some(t) = t.as_mut().filter(|t| t.shown.as_ref().is_none_or(|s| s.spec != spec)) else { return };
+        let icon = make_icon(size, &render_icon(icon_style(spec.icon), size, spec.dot));
+        let old = t.shown.replace(Shown { spec, icon });
+        let new = t.shown.as_ref().unwrap();
+        match old {
+            Some(old) => unsafe {
+                let _ = Shell_NotifyIconW(NIM_MODIFY, &data(t.hwnd, new));
+                let _ = DestroyIcon(old.icon);
+            },
+            None => add(t.hwnd, new),
         }
     });
 }
 
-/// Test hook: the icons as they are now, at the sizes Windows uses, on a dark and on a light taskbar.
+/// Test hook: the icon as it is now, at the sizes Windows uses, on a dark and on a light taskbar.
 pub fn picture(file: &str) {
     const SIZES: [u32; 4] = [16, 20, 24, 32];
     const CELL: u32 = 40;
-    let looks: Vec<Look> = TRAY.with(|t| t.borrow().as_ref().map(|t| t.shown.iter().map(|s| s.spec.look.clone()).collect()).unwrap_or_default());
-    let mut out = image::RgbaImage::new(CELL * looks.len().max(1) as u32, CELL * 8);
-    for (row, dark) in [true, false].into_iter().enumerate() {
-        let back = if dark { 0x202020u32 } else { 0xeeeeee };
-        for (i, size) in SIZES.into_iter().enumerate() {
-            for (n, look) in looks.iter().enumerate() {
-                let px = pixels(look, size, dark);
-                let (left, top) = (n as u32 * CELL, (row * 4 + i) as u32 * CELL);
-                for (x, y) in (0..CELL * CELL).map(|k| (k % CELL, k / CELL)) {
-                    let gap = (CELL - size) / 2;
-                    let inside = (gap..gap + size).contains(&x) && (gap..gap + size).contains(&y);
-                    let p = if inside { px[((y - gap) * size + x - gap) as usize] } else { 0 };
-                    let c = mix(back, p & 0xffffff, (p >> 24) as f32 / 255.0);
-                    out.put_pixel(left + x, top + y, image::Rgba([(c >> 16) as u8, (c >> 8) as u8, c as u8, 255]));
-                }
+    let Some(spec) = TRAY.with(|t| t.borrow().as_ref().and_then(|t| t.shown.as_ref()).map(|s| s.spec.clone())) else { return };
+    let mut out = image::RgbaImage::new(CELL * 2, CELL * 4);
+    for (column, back) in [0x202020u32, 0xeeeeee].into_iter().enumerate() {
+        for (row, size) in SIZES.into_iter().enumerate() {
+            let px = render_icon(icon_style(spec.icon), size, spec.dot);
+            for (x, y) in (0..CELL * CELL).map(|k| (k % CELL, k / CELL)) {
+                let gap = (CELL - size) / 2;
+                let inside = (gap..gap + size).contains(&x) && (gap..gap + size).contains(&y);
+                let p = if inside { px[((y - gap) * size + x - gap) as usize] } else { 0 };
+                let c = mix(back, p & 0xffffff, (p >> 24) as f32 / 255.0);
+                out.put_pixel(column as u32 * CELL + x, row as u32 * CELL + y, image::Rgba([(c >> 16) as u8, (c >> 8) as u8, c as u8, 255]));
             }
         }
     }
@@ -392,7 +315,7 @@ unsafe fn choose(items: &[MenuItem], pt: POINT) -> Option<u32> {
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let tc = TASKBAR_CREATED.with(|t| *t.borrow());
     if msg == tc && tc != 0 {
-        // Explorer started again: it wants the icons once more
+        // Explorer started again: it wants the icon once more
         TRAY.with(|t| {
             if let Some(t) = t.try_borrow().ok().as_ref().and_then(|t| t.as_ref()) {
                 t.shown.iter().for_each(|s| add(t.hwnd, s));
@@ -402,12 +325,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     }
     match msg {
         WM_TRAY => {
-            let (ev, id) = ((lp.0 & 0xffff) as u32, (lp.0 >> 16 & 0xffff) as u32);
-            match ev {
-                // Either mouse button opens the panel. Version 4 icons send WM_RBUTTONUP and then WM_CONTEXTMENU
+            match (lp.0 & 0xffff) as u32 {
+                // Either mouse button opens the popup. A version 4 icon sends WM_RBUTTONUP and then WM_CONTEXTMENU
                 // (and WM_LBUTTONUP, then NIN_SELECT) for one click: act on one of each, or it closes again.
-                WM_CONTEXTMENU => push(Cmd::TrayClick { icon: id, right: true }),
-                0x400 | 0x401 => push(Cmd::TrayClick { icon: id, right: false }),
+                WM_CONTEXTMENU | 0x400 | 0x401 => push(Cmd::TrayClick),
                 _ => {}
             }
             LRESULT(0)
@@ -446,19 +367,22 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     }
 }
 
-/// Where an icon is on screen, when Windows says (it may be in the overflow area).
-pub fn icon_rect(id: u32) -> Option<Rect> {
+/// Where the icon is on screen, when Windows says (it may be in the overflow area).
+pub fn icon_rect() -> Option<Rect> {
     let hwnd = TRAY.with(|t| t.borrow().as_ref().map(|t| t.hwnd))?;
-    let id = NOTIFYICONIDENTIFIER { cbSize: std::mem::size_of::<NOTIFYICONIDENTIFIER>() as u32, hWnd: hwnd, uID: id, ..Default::default() };
+    let id = NOTIFYICONIDENTIFIER { cbSize: std::mem::size_of::<NOTIFYICONIDENTIFIER>() as u32, hWnd: hwnd, uID: ICON, ..Default::default() };
     let r = unsafe { Shell_NotifyIconGetRect(&id) }.ok()?;
     (r.right > r.left).then(|| Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top))
 }
 
-/// Takes every icon away; `create` and `show` bring them back.
+/// Takes the icon away; `create` and `show` bring it back.
 pub fn remove() {
-    show(vec![]);
     if let Some(t) = TRAY.with(|t| t.borrow_mut().take()) {
         unsafe {
+            if let Some(s) = &t.shown {
+                let _ = Shell_NotifyIconW(NIM_DELETE, &data(t.hwnd, s));
+                let _ = DestroyIcon(s.icon);
+            }
             let _ = DestroyWindow(t.hwnd);
         }
     }

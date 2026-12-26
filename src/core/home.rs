@@ -309,33 +309,6 @@ pub fn value(d: &Device) -> Option<f64> {
     text.trim().parse().ok().filter(|v: &f64| v.is_finite())
 }
 
-/// A number as short as it has to be for a tray icon: "70°", "45%", "1.2", "12k". None: it has none.
-pub fn badge(d: &Device) -> Option<String> {
-    let v = match d.kind.as_str() {
-        "sensor" => value(&Device { available: true, ..d.clone() })?,
-        "climate" | "weather" => d.current?,
-        _ => return None,
-    };
-    let unit = d.unit.as_deref().unwrap_or("");
-    let warm = unit.starts_with('°');
-    let short = |v: f64| {
-        // (0.04 is not nothing, but "0" says enough)
-        let v = if v.abs() < 9.95 && !warm && unit != "%" { (v * 10.0).round() / 10.0 } else { v.round() };
-        number(if v == 0.0 { 0.0 } else { v })
-    };
-    let text = match v.abs() {
-        a if a < 999.5 => short(v),
-        a if a < 999_500.0 => format!("{}k", (v / 1000.0).round()),
-        _ => return None,
-    };
-    let more = match unit {
-        _ if warm => "°",
-        "%" if text.len() < 3 => "%",
-        _ => "",
-    };
-    (text.len() <= 4).then(|| format!("{text}{more}"))
-}
-
 /// The state in a word.
 pub fn word(d: &Device) -> String {
     let text = d.text.clone().or_else(|| d.state.as_ref().map(|s| s.replace('_', " "))).unwrap_or_else(|| "Unknown".into());
@@ -413,27 +386,6 @@ mod tests {
         };
         assert_eq!(offered(&["heat_cool", "heat", "cool", "off"]), ["cool", "heat", "off"]);
         assert_eq!(offered(&["off", "heat_cool"]), ["heat_cool", "off"]);
-    }
-
-    #[test]
-    fn numbers_fit_on_an_icon() {
-        let of = |text: &str, unit: &str| badge(&Device { kind: "sensor".into(), text: Some(text.into()), unit: Some(unit.into()), ..Default::default() });
-        for (text, unit, want) in [
-            ("70.4", "°F", "70°"),
-            ("-3.6", "°C", "-4°"),
-            ("-0.2", "°C", "0°"),
-            ("45.2", "%", "45%"),
-            ("100", "%", "100"),
-            ("3.44", "kWh", "3.4"),
-            ("230.1", "V", "230"),
-            ("1234", "W", "1k"),
-            ("-15000", "W", "-15k"),
-        ] {
-            assert_eq!(of(text, unit).as_deref(), Some(want), "{text} {unit}");
-        }
-        assert_eq!(of("Cloudy", ""), None);
-        assert_eq!(of("4000000", "B"), None);
-        assert_eq!(badge(&Device { kind: "climate".into(), current: Some(21.5), unit: Some("°C".into()), ..Default::default() }).as_deref(), Some("22°"));
     }
 
     #[test]

@@ -5,7 +5,6 @@ Your home's devices beside the Windows clock.
 Windowsill is a small Windows tray app and an integration for Home Assistant that belong together.
 In Home Assistant you choose which rooms, and which devices in them, a PC may see. From those you put
 the ones you use on a popup beside the clock, and arrange them as you like, on as many pages as you want.
-A room or a device you use often can also have an icon of its own there.
 
 <p>
   <img src="docs/popup.png" alt="The popup with tiles for lights, music, a thermostat and more" width="300">
@@ -46,11 +45,6 @@ can be used, and the PC's own volume, monitors, lock and sleep. While it runs, t
 right-click it to see each step, or to stop it. If a step fails you are told which one, and the others still run,
 unless you choose that it stops there. A button that unlocks or opens something asks first.
 
-Under *Settings > Pins* a room or a single device gets an icon of its own beside the clock. The icon shows how the
-device is: a lamp in its color while it is on, a lock that is open or closed, the number of a temperature or humidity.
-A click opens the controls; for a device you can choose that a left click switches it instead. Each pin can have a
-keyboard shortcut. While Home Assistant cannot be reached, the icons are gray.
-
 Windowsill can tell you when a device changes, such as a door that opens or a lock that is unlocked. Choose
 the devices under *Settings > Notifications*; none is chosen to begin with. For a sensor that shows a number,
 such as a temperature or humidity, you can type a lowest and a highest number there, and are told once when it
@@ -88,11 +82,11 @@ movie is full-screen they wait, and come when it is over.
 
 *Settings > Automations* is for what the PC should do by itself. You put each one together from three parts: what starts it,
 such as a program that runs, a sound device that is plugged in, a time or a home device that changes; conditions, if there
-are any; and the steps, one after another, such as another picture on a monitor, another sound output or a light. When it
-is over, everything can go back to how it was. The app does this itself: only the steps for home devices need Home
-Assistant. Doors are never unlocked or opened without a click of yours, and no step starts a program.
+are any; and the actions, one after another, such as another picture on a monitor, another sound output or a light. When it
+is over, everything can go back to how it was. The app does this itself: only the actions for home devices need Home
+Assistant. Doors are never unlocked or opened without a click of yours, and no action starts a program.
 
-*Settings > This PC > Copy My Setup* saves the popup, pins, buttons and the rest to a file, as a backup or for another PC
+*Settings > This PC > Copy My Setup* saves the popup, buttons and the rest to a file, as a backup or for another PC
 of the same home. The connection is not in it, nor what Home Assistant may see and do on the PC.
 
 ## Set up

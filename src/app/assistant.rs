@@ -4,7 +4,7 @@ use crate::app::field;
 use crate::app::panel::{self, Talk};
 use crate::app::state::{App, Screen};
 use crate::app::ui::s;
-use crate::app::{sys, tray};
+use crate::app::sys;
 use crate::SettingsWindow;
 use windowsill::core::chat::{ideas, Doing, News, Then};
 use windowsill::core::protocol;
@@ -93,7 +93,7 @@ impl App {
                 self.leave_assistant();
                 return self.close_panel();
             }
-            self.open_panel(tray::MAIN);
+            self.open_panel();
         }
         self.screen = Screen::Assistant;
         self.refresh();
@@ -110,7 +110,7 @@ impl App {
         if !panel::is_open() {
             self.linger = Some(None);
             (self.note, self.ask) = (None, None);
-            panel::show(self.panel_state(), tray::MAIN, None, true);
+            panel::show(self.panel_state(), None, true);
         }
         self.refresh();
     }

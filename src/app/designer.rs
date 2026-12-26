@@ -1,13 +1,13 @@
-//! Settings > Popup, where the popup is designed, Settings > Pins and Settings > Notifications.
+//! Settings > Popup, where the popup is designed, and Settings > Notifications.
 
 use crate::app::assistant::SHORTCUT;
 use crate::app::panel;
 use crate::app::state::App;
 use crate::app::theme::{self, Palette};
-use crate::app::tiles::{kind_name, tap_words, Now, TileView};
+use crate::app::tiles::{kind_name, Now, TileView};
 use crate::app::ui::{image, q, s, UiAct};
 use crate::app::{cards, sys, tray};
-use crate::{DesignRow, DesignTile, IconTile, PinChoice, PinRow, SettingsWindow, WatchRow};
+use crate::{DesignRow, DesignTile, IconTile, SettingsWindow, WatchRow};
 use slint::{Image, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -165,8 +165,8 @@ pub fn wire(w: &SettingsWindow) {
     w.on_d_set_asks(move |on| d(Do::SetAsks(on)));
     w.on_d_icons_filtered(move || d(Do::IconsFiltered));
     w.on_d_pick_icon(move |n| d(Do::PickIcon(n.into())));
-    w.on_d_record(move |on| d(Do::Record(tray::MAIN, on)));
-    w.on_d_clear_shortcut(move || d(Do::NoShortcut(tray::MAIN)));
+    w.on_d_record(move |on| d(Do::Record(tray::POPUP, on)));
+    w.on_d_clear_shortcut(move || d(Do::NoShortcut(tray::POPUP)));
     w.on_a_record(move |on| d(Do::Record(SHORTCUT, on)));
     w.on_a_clear_shortcut(move || d(Do::NoShortcut(SHORTCUT)));
     let keys = move |icon: u32| {
@@ -174,15 +174,8 @@ pub fn wire(w: &SettingsWindow) {
             d(Do::Pressed(icon, s));
         }
     };
-    w.on_d_key_down(move || keys(tray::MAIN));
+    w.on_d_key_down(move || keys(tray::POPUP));
     w.on_a_key_down(move || keys(SHORTCUT));
-    w.on_pin_record(move |icon, on| d(Do::Record(icon as u32, on)));
-    w.on_pin_clear_shortcut(move |icon| d(Do::NoShortcut(icon as u32)));
-    w.on_pin_key_down(move |icon| keys(icon as u32));
-    w.on_pins_filtered(|| q(UiAct::Refill));
-    w.on_pin(|id, room, on| q(UiAct::Pin { id: id.into(), room, on }));
-    w.on_unpin(|icon| q(UiAct::Unpin(icon as u32)));
-    w.on_pin_click(|icon, acts| q(UiAct::PinClick(icon as u32, acts)));
     let weak = w.as_weak();
     w.on_d_tile_at(move |c, r| {
         let Some(w) = weak.upgrade() else { return -1 };
@@ -347,11 +340,11 @@ impl App {
                 if let Some(who) = self.who_has(icon, &new) {
                     self.design.note = (icon, format!("{new} is the shortcut of {who}"));
                     self.set_shortcuts();
-                } else if let Some(s) = self.shortcut_mut(icon) {
-                    let old = std::mem::replace(s, new.clone());
+                } else {
+                    let old = std::mem::replace(self.shortcut_mut(icon), new.clone());
                     if self.set_shortcuts().contains(&icon) {
                         self.design.note = (icon, format!("{new} is taken by Windows or another program"));
-                        self.shortcut_mut(icon).into_iter().for_each(|s| *s = old.clone());
+                        *self.shortcut_mut(icon) = old;
                         self.set_shortcuts();
                     } else {
                         self.save();
@@ -360,7 +353,7 @@ impl App {
             }
             Do::Pressed(..) => {}
             Do::NoShortcut(icon) => {
-                self.shortcut_mut(icon).into_iter().for_each(|s| s.clear());
+                self.shortcut_mut(icon).clear();
                 self.design.note = Default::default();
                 self.set_shortcuts();
                 self.save();
@@ -540,8 +533,8 @@ impl App {
         w.set_d_chosen(s(&self.design.chosen));
         self.fill_editor(w);
         w.set_d_shortcut(s(&self.settings.shortcut));
-        w.set_d_recording(self.design.recording == tray::MAIN);
-        w.set_d_shortcut_note(s(self.note_for(tray::MAIN)));
+        w.set_d_recording(self.design.recording == tray::POPUP);
+        w.set_d_shortcut_note(s(self.note_for(tray::POPUP)));
     }
 
     pub(super) fn note_for(&self, icon: u32) -> &str {
@@ -552,83 +545,10 @@ impl App {
         }
     }
 
-    /// Which other icon has this shortcut.
-    fn who_has(&self, icon: u32, shortcut: &str) -> Option<String> {
-        if icon != tray::MAIN && self.settings.shortcut == shortcut {
-            return Some("the popup".into());
-        }
-        self.settings.pins.iter().find(|p| p.id != icon && p.shortcut == shortcut).map(|p| p.name.clone())
-    }
-
-    // ---------------------------------------------------------------- pins
-
-    pub fn fill_pins(&self, w: &SettingsWindow) {
-        let pinned = self.settings.pins.iter().map(|p| {
-            let device = (!p.device.is_empty()).then(|| self.device(&p.device)).flatten();
-            let shared = device.is_some() || self.home.room(&p.room).is_some();
-            let sub = match &device {
-                _ if !shared && self.is_online() => "No longer shared with this PC".to_string(),
-                Some(d) => match self.room_of(&p.device) {
-                    Some(room) => format!("{}, {room}", kind_name(d)),
-                    None => kind_name(d).into(),
-                },
-                None if p.device.is_empty() => "Room".into(),
-                None => "Device".into(),
-            };
-            let icon = match &device {
-                Some(d) => self.icon_of(&p.device, d),
-                None => glyph::known(p.icon.as_deref(), if p.device.is_empty() { tray::DEFAULT_ROOM } else { "gesture-tap" }).to_string(),
-            };
-            PinRow {
-                id: p.id as i32,
-                name: s(&device.as_ref().map_or(p.name.clone(), |d| self.name_of(&p.device, d))),
-                sub: s(&sub),
-                icon: self.icon_image(&icon),
-                acts: s(device.as_ref().and_then(tap_words).unwrap_or("")),
-                click: p.click_acts as i32,
-                shortcut: s(&p.shortcut),
-                recording: self.design.recording == p.id,
-                note: s(self.note_for(p.id)),
-            }
-        });
-        renew(w.get_pins(), pinned.collect(), |m| w.set_pins(m));
-        let filter = w.get_pin_filter().to_string();
-        let mut rows = vec![];
-        let mut all: Vec<_> = self.by_room().into_iter().enumerate().collect();
-        all.rotate_left(1);
-        all.push((usize::MAX, self.own_buttons()));
-        for (i, (room, devices)) in all {
-            let own = i == 0 || i == usize::MAX;
-            let row = |id: &str, name: &str, kind: &str, icon: &str, room: bool, pinned: bool| PinChoice {
-                header: false,
-                id: s(id),
-                name: s(name),
-                kind: s(kind),
-                icon: self.icon_image(icon),
-                room,
-                pinned,
-            };
-            let mut list = vec![];
-            if let Some(r) = (!own).then(|| &self.home.rooms[i - 1]).filter(|r| matches(&filter, &format!("{} room", r.name))) {
-                let icon = glyph::known(r.icon.as_deref(), tray::DEFAULT_ROOM);
-                list.push(row(&r.id, "The Whole Room", "All its devices behind one icon", icon, true, self.settings.is_pinned(&r.id)));
-            }
-            for (id, d) in devices.iter().filter(|(_, d)| matches(&filter, &format!("{room} {} {}", d.name, kind_name(d)))) {
-                list.push(row(id, short_name(&d.name, &room), kind_name(d), &self.icon_of(id, d), false, self.settings.is_device_pinned(id)));
-            }
-            if !list.is_empty() {
-                rows.push(PinChoice { header: true, name: s(&room), ..Default::default() });
-                rows.extend(list);
-            }
-        }
-        renew(w.get_pin_choices(), rows, |m| w.set_pin_choices(m));
-        w.set_pin_nothing(s(match (self.settings.paired(), self.home.rooms.is_empty()) {
-            (false, _) => "Connect to Home Assistant first.",
-            (true, true) if self.is_online() => "In Home Assistant, open Settings > Devices & services > Windowsill and choose Share a room.",
-            (true, true) => "The rooms appear once Home Assistant is reached.",
-            _ if w.get_pin_choices().row_count() == 0 => "Nothing has that name",
-            _ => "",
-        }));
+    /// What else has this shortcut.
+    fn who_has(&self, icon: u32, shortcut: &str) -> Option<&'static str> {
+        let all = [(tray::POPUP, &self.settings.shortcut, "the popup"), (SHORTCUT, &self.settings.assistant.shortcut, "the assistant")];
+        all.into_iter().find(|(i, text, _)| *i != icon && *text == shortcut).map(|a| a.2)
     }
 
     // ---------------------------------------------------------------- notifications

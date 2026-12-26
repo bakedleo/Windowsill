@@ -8,7 +8,7 @@ use crate::app::ui::PAGE_AUTO;
 use crate::app::{pc, sys, tray};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use windowsill::core::auto::{complete, End, Part, Rule, World, TOGGLE};
+use windowsill::core::auto::{End, Part, Rule, World, TOGGLE};
 use windowsill::core::button::is_button;
 use windowsill::core::follow::{Follow, News, Now};
 use windowsill::core::pc::{is_own, MediaKey, PcAction, Plan, SoundUse, Wish};
@@ -168,7 +168,6 @@ impl App {
             self.auto_over(TRY);
         }
         if self.has_autos() {
-            self.name_devices();
             let signed_in = self.facts.is_some() && self.auto.just_signed_in(now, self.started);
             let news = self.follow_autos(signed_in);
             for n in news {
@@ -360,24 +359,6 @@ impl App {
             } else {
                 self.auto_over(r.id);
             }
-        }
-    }
-
-    /// The ready-made ones of older versions did not know what their devices are called.
-    fn name_devices(&mut self) {
-        if !self.is_online() || self.home.rooms.is_empty() {
-            return;
-        }
-        let mut rules = std::mem::take(&mut self.settings.rules);
-        let mut changed = false;
-        for p in rules.iter_mut().flat_map(|r| &mut r.then).filter(|p| p.kind == "device" && p.name.is_empty()) {
-            if let Some(d) = self.home.device(&p.id) {
-                changed |= complete(p, &self.name_with_room(&p.id, &d), &d);
-            }
-        }
-        self.settings.rules = rules;
-        if changed {
-            self.save();
         }
     }
 
@@ -653,7 +634,7 @@ impl App {
             "monitors" => self.auto_act(PcAction::Monitors(p.is == "on")),
             "lock" => self.auto_act(PcAction::Lock),
             "power" => {
-                let Some(a) = PcAction::read(&p.is, &serde_json::Value::Null).filter(|a| a.counts_down()) else { return Did::Failed("This version does not know a step".into()) };
+                let Some(a) = PcAction::read(&p.is, &serde_json::Value::Null).filter(|a| a.counts_down()) else { return Did::Failed("This version does not know an action".into()) };
                 let warn = number.clamp(1.0, 60.0) as u64;
                 self.announce_power(Plan::new(a, &serde_json::json!({ "warn": warn }), now, 0));
                 Did::Done
@@ -691,7 +672,7 @@ impl App {
             }
             "wait" => Did::Wait(Waits::Until(now + p.ms())),
             "stop" => Did::End,
-            _ => Did::Failed("This version does not know a step".into()),
+            _ => Did::Failed("This version does not know an action".into()),
         }
     }
 

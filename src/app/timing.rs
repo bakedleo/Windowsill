@@ -2,7 +2,7 @@
 //! announcements that are read out one after the other.
 
 use crate::app::state::{App, Screen};
-use crate::app::{notes, panel, sys, tray};
+use crate::app::{notes, panel, sys};
 use windowsill::core::chat::Doing;
 use windowsill::core::notice::Notice;
 use windowsill::core::timers::{self, Do, Over, Row, Timers, Told};
@@ -168,7 +168,7 @@ impl App {
     }
 
     pub(super) fn show_notices(&mut self) {
-        self.open_panel(tray::MAIN);
+        self.open_panel();
         self.see_notices();
         self.screen = Screen::Notices;
         self.refresh();

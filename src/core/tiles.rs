@@ -224,15 +224,6 @@ impl Layout {
             self.pages.remove(page);
         }
     }
-
-    /// The popup of version 0.4, which had an order and no places.
-    pub fn from_order(tiles: Vec<Tile>) -> Layout {
-        let mut l = Layout::default();
-        for t in tiles {
-            l.settle(t, 0, None);
-        }
-        l
-    }
 }
 
 fn overlap(t: &Tile, size: Size, at: Spot) -> bool {
@@ -318,14 +309,18 @@ mod tests {
     }
 
     #[test]
-    fn the_old_order_becomes_places() {
-        let old = [Wide, Tall, Tall, Wide, Large, Large, Small].iter().enumerate().map(|(i, s)| tile(&i.to_string(), *s, 0, 0)).collect();
-        let l = Layout::from_order(old);
+    fn each_new_tile_finds_a_place() {
+        let settled = |tiles: Vec<Tile>| {
+            let mut l = Layout::default();
+            tiles.into_iter().for_each(|t| drop(l.settle(t, 0, None)));
+            l
+        };
+        let l = settled([Wide, Tall, Tall, Wide, Large, Large, Small].iter().enumerate().map(|(i, s)| tile(&i.to_string(), *s, 0, 0)).collect());
         let all: Vec<_> = (0..7).map(|i| at(&l, &i.to_string())).collect();
         assert_eq!(all, [(0, 0, 0), (0, 2, 0), (0, 3, 0), (0, 0, 1), (0, 0, 2), (0, 2, 2), (0, 0, 4)]);
         whole(&l);
         // more than one page
-        let l = Layout::from_order((0..9).map(|i| tile(&i.to_string(), Large, 0, 0)).collect());
+        let l = settled((0..9).map(|i| tile(&i.to_string(), Large, 0, 0)).collect());
         assert_eq!((l.pages.len(), at(&l, "8")), (2, (1, 0, 0)));
     }
 

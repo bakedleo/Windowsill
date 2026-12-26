@@ -741,7 +741,7 @@ impl Rule {
             return Some("Add at least one trigger");
         }
         if self.then.is_empty() {
-            return Some("Add at least one step");
+            return Some("Add at least one action");
         }
         self.used().find_map(|(s, p)| p.gap(s))
     }
@@ -753,7 +753,7 @@ impl Rule {
     /// "When the PC is locked: Desk lamp: turn off. Put everything back when it is over."
     pub fn sentence(&self, w: &World) -> String {
         if self.when.is_empty() || self.then.is_empty() {
-            return "Add at least one trigger and one step.".into();
+            return String::new();
         }
         let all = |s: Section, with: &str| self.part(s).iter().map(|p| p.words(s, w)).map(|t| if matches!(s, Section::Then | Section::After) { start_low(&t) } else { t }).collect::<Vec<_>>().join(with);
         let mut t = format!("When {}", all(Section::When, ", or when "));
@@ -785,70 +785,6 @@ fn start_low(t: &str) -> String {
         "Set ", "Play ", "Use ", "Turn ", "Press ", "Show ", "Say ", "Lock the ", "Shut ", "Sleep ", "Restart ", "Hibernate ", "Sign out ", "Wait ", "Stop here", "Skip ", "Go back ",
     ];
     if OURS.iter().any(|o| t.starts_with(o)) { lower(t) } else { t.into() }
-}
-
-// ---------------------------------------------------------------- up to version 0.16
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Old {
-    on: bool,
-    devices: Vec<String>,
-    back: bool,
-    minutes: u32,
-}
-
-impl Default for Old {
-    fn default() -> Self {
-        Old { on: false, devices: vec![], back: true, minutes: 10 }
-    }
-}
-
-/// The four ready-made ones that there were. Only read.
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Olds {
-    lock: Old,
-    away: Old,
-    full: Old,
-    start: Old,
-}
-
-impl Olds {
-    /// Those that were on, as automations like all others.
-    pub fn rules(self) -> Vec<Rule> {
-        let of = |name: &str, kind: &str, is: &str, does: &str, o: Old| {
-            (o.on && !o.devices.is_empty()).then(|| Rule {
-                name: name.into(),
-                on: true,
-                when: vec![Part { kind: kind.into(), is: is.into(), number: (kind == "idle").then_some(o.minutes.max(1) as f64), ..Default::default() }],
-                then: o.devices.into_iter().map(|id| Part { kind: "device".into(), id, is: does.into(), ..Default::default() }).collect(),
-                end: if o.back { End::Back } else { End::Leave },
-                ..Default::default()
-            })
-        };
-        let all = [
-            of("When I lock this PC", "locked", "on", "off", self.lock),
-            of("When I am away from this PC", "idle", "", "off", self.away),
-            of("When something is full-screen", "full", "on", "off", self.full),
-            of("When I sign in to this PC", "signin", "", "on", self.start),
-        ];
-        all.into_iter().flatten().collect()
-    }
-}
-
-/// The old ones only knew "off", which means "pause" for a speaker that can do that. And they had no names.
-pub fn complete(p: &mut Part, name: &str, d: &Device) -> bool {
-    if p.kind != "device" || !p.name.is_empty() {
-        return false;
-    }
-    p.name = name.into();
-    let can = |what: &str| d.can.iter().any(|c| c == what);
-    if d.kind == "media_player" && can("play") && can("pause") {
-        p.is = if p.is == "on" { "play" } else { "pause" }.into();
-    }
-    p.text = commands(d).into_iter().find(|c| c.does == p.is).map(|c| c.label).unwrap_or_default();
-    true
 }
 
 #[cfg(test)]
@@ -979,18 +915,6 @@ mod tests {
         let at = |t: &str| NaiveTime::parse_from_str(t, "%H:%M").unwrap();
         assert!(between(at("23:00"), "22:00", "06:00") && between(at("05:59"), "22:00", "06:00") && !between(at("06:00"), "22:00", "06:00"));
         assert!(between(at("18:00"), "18:00", "23:30") && !between(at("17:59"), "18:00", "23:30"));
-    }
-
-    #[test]
-    fn the_old_ones_go_on() {
-        let old: Olds = serde_json::from_str(r#"{"lock":{"on":true,"devices":["l","s"]},"away":{"on":false,"devices":["l"]},"full":{"on":true},"start":{"on":true,"devices":["l"],"minutes":5}}"#).unwrap();
-        let mut r = old.rules();
-        assert_eq!(r.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["When I lock this PC", "When I sign in to this PC"]);
-        assert!(r.iter().all(|r| r.gap().is_none() && r.on));
-        assert_eq!((r[0].end, r[0].ends(), r[1].ends()), (End::Back, true, false));
-        let speaker = Device { kind: "media_player".into(), can: vec!["play".into(), "pause".into()], ..Default::default() };
-        assert!(complete(&mut r[0].then[1], "Speaker", &speaker) && !complete(&mut r[0].then[1], "Speaker", &speaker));
-        assert_eq!((r[0].then[1].is.as_str(), r[0].then[1].text.as_str()), ("pause", "Pause"));
     }
 
     #[test]

@@ -317,25 +317,6 @@ fn focus_assist() -> bool {
     }
 }
 
-/// Notifications of earlier versions were shown by Windows, under a name registered for them.
-pub fn forget_windows_notifications() {
-    use windows::UI::Notifications::ToastNotificationManager;
-    const APP: &str = r"Software\Classes\AppUserModelId\Windowsill.App";
-    const SERVER: &str = r"Software\Classes\CLSID\{7C0E6F0B-53A4-4D0E-9A5E-2F6B1A7D94C3}";
-    if is_demo() || std::env::var_os("WINDOWSILL_HOME").is_some() || reg_string(HKEY_CURRENT_USER, APP, "DisplayName").is_none() {
-        return;
-    }
-    std::thread::spawn(|| {
-        let _ = ToastNotificationManager::History().and_then(|h| h.ClearWithId(&HSTRING::from("Windowsill.App")));
-        for key in [APP, SERVER] {
-            unsafe {
-                let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(key));
-            }
-        }
-        let _ = std::fs::remove_dir_all(data_dir().join("notification-pictures"));
-    });
-}
-
 /// The monitor named `device`, else the primary one.
 pub fn monitor_for(device: &str) -> Monitor {
     let all = monitors();

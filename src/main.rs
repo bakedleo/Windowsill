@@ -107,8 +107,6 @@ fn main() {
         match a.as_str() {
             "--after-update" => args.after_update = argv.next().and_then(|p| p.parse().ok()),
             "--autostart" => {}
-            // (a click on a notification that a version before 0.13 left with Windows)
-            "-Embedding" => {}
             "--settings" => open_settings = true,
             // (seen to already)
             "--demo" => {}
@@ -169,7 +167,7 @@ fn main() {
     let tick = slint::Timer::default();
     tick.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(250), || push(Cmd::Tick));
     if app::sys::is_demo() && !open_settings {
-        slint::Timer::single_shot(std::time::Duration::from_millis(500), || push(Cmd::TrayClick { icon: app::tray::MAIN, right: false }));
+        slint::Timer::single_shot(std::time::Duration::from_millis(500), || push(Cmd::TrayClick));
     } else if first_run || open_settings {
         slint::Timer::single_shot(std::time::Duration::from_millis(300), || push(Cmd::ShowSettings));
     }
@@ -188,7 +186,7 @@ fn main() {
     app::sys::end_process();
 }
 
-/// Test hook: `--script "2000:trayclick=1;4000:press=2;6000:quit"` does these things at the given
+/// Test hook: `--script "2000:trayclick;4000:press=2;6000:quit"` does these things at the given
 /// times (ms after start), so that menus and windows can be checked without clicking.
 #[cfg(windows)]
 fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::App>>) {
@@ -206,8 +204,7 @@ fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::A
         let state = state.clone();
         slint::Timer::single_shot(std::time::Duration::from_millis(at), move || {
             match name.as_str() {
-                "trayclick" => push(Cmd::TrayClick { icon: number, right: false }),
-                "trayright" => push(Cmd::TrayClick { icon: number, right: true }),
+                "trayclick" => push(Cmd::TrayClick),
                 "shortcut" => push(Cmd::Shortcut(number)),
                 "press" => app::panel::press(number as usize),
                 "settings" => state.borrow_mut().open_settings(Some(number as i32)),
@@ -261,8 +258,6 @@ fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::A
                     std::env::set_var("WINDOWSILL_THEME", &arg);
                     push(Cmd::ThemeChanged);
                 }
-                // a left click on this icon acts at once
-                "clickacts" => push(Cmd::Ui(app::ui::UiAct::PinClick(number, 1))),
                 // "sensor.x,above,75"
                 // the button editor: see Edit::read
                 "button" => push(Cmd::Ui(app::ui::UiAct::Button(app::buttons::Edit::read(&arg)))),
