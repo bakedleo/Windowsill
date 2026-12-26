@@ -253,6 +253,9 @@ export component SettingsWindow inherits Window {
     in property <int> d-page;
     in property <[string]> d-pages;
     in property <string> d-title;
+    in property <image> d-empty;
+    in property <color> d-edge;
+    in property <length> d-edge-round;
     callback d-show-page(int);
     callback d-add-page();
     callback d-remove-page();
@@ -674,7 +677,6 @@ export component SettingsWindow inherits Window {
                 rows: root.d-rows;
                 filter <=> root.d-filter;
                 nothing: root.d-nothing;
-                conn-state: root.conn-state;
                 filtered => { root.d-filtered(); }
                 columns: root.d-columns;
                 free: root.d-free;
@@ -688,6 +690,9 @@ export component SettingsWindow inherits Window {
                 page: root.d-page;
                 pages: root.d-pages;
                 title: root.d-title;
+                empty: root.d-empty;
+                edge: root.d-edge;
+                edge-round: root.d-edge-round;
                 show-page(a) => { root.d-show-page(a); }
                 add-page => { root.d-add-page(); }
                 remove-page => { root.d-remove-page(); }

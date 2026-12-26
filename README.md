@@ -29,7 +29,8 @@ name or the icon of a tile can be hidden. *Size* makes the whole popup smaller o
 the gaps, and *Add Page* makes a page of a whole room.
 
 Tiles come in twelve styles: Classic, Fill, Big Number, Rail, Split, Ambient, Ruler, Keys, Cells, Display, Line and
-Side Keys. *Style* under *Popup* is the one all tiles have, and *Style* of a single tile or card gives it one of its own.
+Side Keys. *Style* under *Popup* is the one all tiles have, and *Style* of a single tile or card gives it one of its own. The popup's
+window and the text box for the assistant follow the style under *Popup*.
 
 <p><img src="docs/styles.png" alt="The same tiles in all twelve styles" width="900"></p>
 

@@ -12,8 +12,11 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windowsill::core::appearance::mix;
 
-const EM_SETCUEBANNER: u32 = 0x1501;
+/// In the empty field of the assistant.
+pub const HINT: &str = "Ask or tell Home Assistant";
+
 const EM_LIMITTEXT: u32 = 0x00C5;
 
 struct Field {
@@ -26,6 +29,8 @@ struct Field {
     color: u32,
     back: u32,
     brush: HBRUSH,
+    /// In it while it is empty.
+    hint: Vec<u16>,
 }
 
 thread_local! {
@@ -67,10 +72,20 @@ fn put(parent: HWND, at: Option<RECT>, font: Font, color: u32, back: u32, hint: 
         let style = WS_CHILD | WINDOW_STYLE(ES_AUTOHSCROLL as u32);
         let h = CreateWindowExW(WINDOW_EX_STYLE(0), w!("EDIT"), PCWSTR::null(), style, 0, 0, 10, 10, parent, None, hinst, None).expect("text field");
         SendMessageW(h, EM_LIMITTEXT, WPARAM(2000), LPARAM(0));
-        let words = wide(hint.unwrap_or("Ask or tell Home Assistant"));
-        SendMessageW(h, EM_SETCUEBANNER, WPARAM(1), LPARAM(words.as_ptr() as isize));
         let _ = SetWindowSubclass(h, Some(proc_), 1, 0);
-        FIELDS.with(|f| f.borrow_mut().push(Field { hwnd: h, parent, main: hint.is_none(), at: RECT::default(), font: None, color: 0, back: 0, brush: HBRUSH::default() }));
+        FIELDS.with(|f| {
+            f.borrow_mut().push(Field {
+                hwnd: h,
+                parent,
+                main: hint.is_none(),
+                at: RECT::default(),
+                font: None,
+                color: 0,
+                back: 0,
+                brush: HBRUSH::default(),
+                hint: hint.unwrap_or(HINT).encode_utf16().collect(),
+            })
+        });
         h
     });
     let changed = FIELDS.with(|f| {
@@ -204,6 +219,29 @@ pub fn colors(field: HWND, dc: HDC) -> LRESULT {
     })
 }
 
+/// How words are colored that are there while nothing is typed.
+pub fn hint_color(color: u32, back: u32) -> u32 {
+    mix(color, back, 0.38)
+}
+
+/// Those of Windows have one gray, whatever is behind them.
+fn paint_hint(h: HWND) {
+    let Some((mut words, color)) = FIELDS.with(|f| f.borrow().iter().find(|f| f.hwnd == h).map(|f| (f.hint.clone(), hint_color(f.color, f.back)))) else {
+        return;
+    };
+    unsafe {
+        let mut r = RECT::default();
+        let _ = GetClientRect(h, &mut r);
+        let dc = GetDC(h);
+        let was = SelectObject(dc, HGDIOBJ(SendMessageW(h, WM_GETFONT, WPARAM(0), LPARAM(0)).0 as *mut _));
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, colorref(color));
+        DrawTextW(dc, &mut words, &mut r, DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        SelectObject(dc, was);
+        ReleaseDC(h, dc);
+    }
+}
+
 unsafe extern "system" fn proc_(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> LRESULT {
     // the keys that belong to the window: Tab, Enter, Escape, up and down, the page keys
     let panels = |key: usize| matches!(key, 0x09 | 0x0D | 0x1B | 0x21 | 0x22 | 0x26 | 0x28);
@@ -223,6 +261,22 @@ unsafe extern "system" fn proc_(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: 
                 SendMessageW(p, msg, wp, lp);
             }
             LRESULT(0)
+        }
+        WM_PAINT => {
+            let done = DefSubclassProc(h, msg, wp, lp);
+            if empty(Some(h)) {
+                paint_hint(h);
+            }
+            done
+        }
+        // (the words come and go with what is typed)
+        WM_CHAR | WM_KEYDOWN | WM_SETTEXT | WM_PASTE | WM_CUT | WM_CLEAR | WM_UNDO | WM_IME_COMPOSITION | WM_IME_ENDCOMPOSITION => {
+            let was = empty(Some(h));
+            let done = DefSubclassProc(h, msg, wp, lp);
+            if was != empty(Some(h)) {
+                let _ = InvalidateRect(h, None, true);
+            }
+            done
         }
         _ => DefSubclassProc(h, msg, wp, lp),
     }

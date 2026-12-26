@@ -849,6 +849,7 @@ impl App {
         }
         State {
             grid: (self.settings.popup.columns, self.settings.popup.rows),
+            style: self.settings.popup.style,
             scale: self.settings.popup_size() as f32 / 100.0,
             aside: self.sizing.is_some_and(|s| s.1),
             // (what a menu on Windowsill's own icon would offer)

@@ -5,6 +5,7 @@
 
 use crate::app::cards;
 use crate::app::field;
+use crate::app::frame;
 use crate::app::gdi::Buffer;
 use crate::app::graph::{self, Graph};
 use crate::app::lists::{List, Shown};
@@ -33,6 +34,7 @@ use windowsill::core::chat::{Doing, Line};
 use windowsill::core::place::{flyout_rect, Rect};
 use windowsill::core::protocol::{Action, Device};
 use windowsill::core::settings::Bar;
+use windowsill::core::tiles::Style;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Act {
@@ -197,6 +199,8 @@ pub struct Question {
 pub struct State {
     /// Columns and rows of the popup.
     pub grid: (usize, usize),
+    /// The style of the popup itself.
+    pub style: Style,
     /// How large everything on it is: 1 is as large as Windows makes everything.
     pub scale: f32,
     /// On the other side of the screen, away from the mouse.
@@ -278,18 +282,10 @@ pub fn popup_size(columns: usize, rows: usize) -> (f32, f32) {
     (w, HEAD + h + FOOT)
 }
 
-impl Maker {
-    /// The switch for listening for "Okay Nabu": crossed out and red while it is muted.
-    fn mute(&mut self, p: &Palette, x: f32, muted: bool) {
-        self.put(x, 11.0, 36.0, 34.0, Draw::Box { color: p.bg, border: None, radius: 8.0, hot: Some(p.hover) }, Some(Act::Mute));
-        let (icon, color) = if muted { ("microphone-off", p.err) } else { ("microphone", p.text) };
-        self.icon(x, 11.0, 36.0, 34.0, icon, 20.0, color);
-    }
-    /// A button with an icon in the top bar.
-    fn tool(&mut self, p: &Palette, x: f32, icon: &str, act: Act) {
-        self.put(x, 11.0, 36.0, 34.0, Draw::Box { color: p.bg, border: None, radius: 8.0, hot: Some(p.hover) }, Some(act));
-        self.icon(x, 11.0, 36.0, 34.0, icon, 20.0, p.text);
-    }
+/// The switch for listening for "Okay Nabu": crossed out and red while it is muted.
+fn mute(p: &Palette, muted: bool) -> (&'static str, u32, Act) {
+    let (icon, color) = if muted { ("microphone-off", p.err) } else { ("microphone", p.text) };
+    (icon, color, Act::Mute)
 }
 
 /// The most timers that are shown; the others wait their turn.
@@ -424,11 +420,7 @@ impl Maker {
     }
 
     /// The text field and the round button beside it, from `y` on.
-    fn field(&mut self, p: &Palette, (doing, voice): (Doing, bool), y: f32, typed: bool, online: bool) {
-        let w = self.w;
-        let back = field_back(p);
-        self.put(14.0, y, w - 80.0, 44.0, Draw::Box { color: back, border: Some(mix(p.line, p.text, 0.12)), radius: 22.0, hot: None }, None);
-        self.put(30.0, y + 12.0, w - 112.0, 20.0, Draw::Field, None);
+    fn field(&mut self, p: &Palette, style: Style, (doing, voice): (Doing, bool), y: f32, typed: bool, online: bool) {
         let busy = doing != Doing::Nothing;
         let (icon, act) = match doing {
             Doing::Listening => ("microphone", Act::Listen),
@@ -437,39 +429,25 @@ impl Maker {
             Doing::Nothing => ("microphone", Act::Listen),
         };
         let can = online && (typed || voice || busy);
-        let (back, color) = match doing {
-            _ if !can => (clear(p.text, 0.08), p.text_faint),
-            Doing::Listening => (RED, 0x2d0703),
-            _ => (p.accent, p.on_accent),
-        };
-        let x = w - 58.0;
-        if doing == Doing::Listening {
-            self.put(x, y, 44.0, 44.0, Draw::Halo { color: back }, None);
-        }
-        self.put(x, y, 44.0, 44.0, Draw::Box { color: back, border: None, radius: 22.0, hot: Some(mix(back, p.text, 0.12)) }, can.then_some(act));
-        self.icon(x, y, 44.0, 44.0, icon, 22.0, color);
+        let lit = (can && doing == Doing::Listening).then_some((RED, 0x2d0703));
+        self.typing(p, style, y, icon, lit, can.then_some(act));
     }
 }
 
 impl Maker {
     /// The same among the tiles. (A list in front of it covers it, which a real text box would not let happen.)
     fn ask_bar(&mut self, p: &Palette, state: &State, y: f32, typed: bool) {
-        self.field(p, (Doing::Nothing, state.voice), y, typed, state.online);
+        self.field(p, state.style, (Doing::Nothing, state.voice), y, typed, state.online);
         if state.list.is_some() {
+            if !typed {
+                self.hint_for_typing(p, state.style);
+            }
             self.els.retain(|e| !matches!(e.draw, Draw::Field));
         }
     }
 }
 
 const RED: u32 = 0xff7a6b;
-
-fn field_back(p: &Palette) -> u32 {
-    if p.dark {
-        p.card
-    } else {
-        0xffffff
-    }
-}
 
 fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
     let popup = matches!(state.view, View::Grid { .. } | View::Page { .. } | View::Notices(_) | View::Assistant(_));
@@ -502,11 +480,15 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
         Light::Bad => p.err,
     };
 
+    let back = ("arrow-left", p.text, Act::Back);
+    // (where the name beside it begins)
+    let after = if frame::seen(state.style) { 58.0 } else { 50.0 };
+    let close = ("close", p.text, Act::Close);
     let head;
     match &state.view {
         View::Room { row, .. } => {
-            m.tool(p, 8.0, "arrow-left", Act::Back);
-            let x = 50.0;
+            m.tools(p, state.style, 8.0, vec![back]);
+            let x = after;
             m.put(x, 12.0, 36.0, 36.0, Draw::Box { color: tint(row.lit), border: None, radius: 8.0, hot: None }, None);
             m.icon(x, 12.0, 36.0, 36.0, &row.icon, 22.0, on_tint(row.lit));
             let can_off = state.online && row.lit;
@@ -525,93 +507,85 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
                 m.put(edge - 90.0, 12.0, 74.0, 36.0, Draw::Text { text: "All Off".into(), font: f, color: p.text, align: Align::Center }, None);
             }
             if floats {
-                m.tool(p, W - 44.0, "close", Act::Close);
+                m.tools(p, state.style, W - 44.0, vec![close]);
             }
             head = 58.0;
         }
         View::Page { name, device, .. } => {
-            m.tool(p, 8.0, "arrow-left", Act::Back);
+            m.tools(p, state.style, 8.0, vec![back]);
             let mut right = width - 14.0;
             if floats {
-                m.tool(p, width - 44.0, "close", Act::Close);
+                m.tools(p, state.style, width - 44.0, vec![close]);
                 right -= 36.0;
             }
-            m.text(50.0, 8.0, right - 58.0, 22.0, name, 15.0, 600, p.text);
-            m.text(50.0, 29.0, right - 58.0, 18.0, &cards::sub(device), 12.0, 400, p.text_dim);
+            m.text(after, 8.0, right - after - 8.0, 22.0, name, 15.0, 600, p.text);
+            m.text(after, 29.0, right - after - 8.0, 18.0, &cards::sub(device), 12.0, 400, p.text_dim);
             head = 56.0;
         }
         View::Notices(rows) => {
-            m.tool(p, 8.0, "arrow-left", Act::Back);
-            let mut right = width - 8.0;
-            if floats {
-                right -= 36.0;
-                m.tool(p, right, "close", Act::Close);
-            }
+            m.tools(p, state.style, 8.0, vec![back]);
+            let mut tools = vec![];
             if !rows.is_empty() {
-                right -= 38.0;
-                m.tool(p, right, "delete-outline", Act::ClearNotices);
+                tools.push(("delete-outline", p.text, Act::ClearNotices));
             }
-            m.text(50.0, 10.0, right - 56.0, 36.0, "Notifications", 15.0, 600, p.text);
+            tools.extend(floats.then_some(close));
+            let right = width - 6.0 - frame::STEP * tools.len() as f32;
+            m.tools(p, state.style, right, tools);
+            m.text(after, 10.0, right - after - 6.0, 36.0, "Notifications", 15.0, 600, p.text);
             head = HEAD;
         }
         View::Assistant(talk) => {
-            m.tool(p, 8.0, "arrow-left", Act::Back);
-            let mut right = width - 8.0;
-            if floats {
-                right -= 36.0;
-                m.tool(p, right, "close", Act::Close);
-            }
+            m.tools(p, state.style, 8.0, vec![back]);
+            let mut tools: Vec<_> = state.mute.map(|muted| mute(p, muted)).into_iter().collect();
             if !talk.lines.is_empty() {
-                right -= 38.0;
-                m.tool(p, right, "delete-outline", Act::StartOver);
+                tools.push(("delete-outline", p.text, Act::StartOver));
             }
-            if let Some(muted) = state.mute {
-                right -= 38.0;
-                m.mute(p, right, muted);
-            }
-            m.text(50.0, 10.0, right - 56.0, 36.0, "Assistant", 15.0, 600, p.text);
+            tools.extend(floats.then_some(close));
+            let right = width - 6.0 - frame::STEP * tools.len() as f32;
+            m.tools(p, state.style, right, tools);
+            m.text(after, 10.0, right - after - 6.0, 36.0, "Assistant", 15.0, 600, p.text);
             head = HEAD;
         }
         view => {
-            m.put(17.0, 24.0, 9.0, 9.0, Draw::Dot { color: status_color }, None);
-            let mut tools = vec![("cog-outline", Act::Settings), if floats { ("close", Act::Close) } else { ("power", Act::List(List::Power)) }];
+            let mut tools = vec![("cog-outline", p.text, Act::Settings), if floats { close } else { ("power", p.text, Act::List(List::Power)) }];
             let mut title = state.status.as_str();
             if let View::Empty { home: name } | View::Grid { title: name, .. } = view {
                 if state.light == Light::Ok {
                     title = name;
                 } else {
-                    tools.insert(0, ("refresh", Act::TryAgain));
+                    tools.insert(0, ("refresh", p.text, Act::TryAgain));
                 }
             }
             if let Some(new) = state.bell {
-                tools.insert(0, (if new { "bell-badge-outline" } else { "bell-outline" }, Act::Notices));
+                tools.insert(0, (if new { "bell-badge-outline" } else { "bell-outline" }, p.text, Act::Notices));
             }
             if state.update.is_some() {
-                tools.insert(0, ("arrow-up-circle-outline", Act::Update));
+                tools.insert(0, ("arrow-up-circle-outline", p.text, Act::Update));
             }
             if state.assistant {
-                tools.insert(0, ("message-processing", Act::Assistant));
+                tools.insert(0, ("message-processing", p.text, Act::Assistant));
             }
             // (a narrow popup has it on the page of the assistant only)
             let left = width - 8.0 - 38.0 * tools.len() as f32;
-            let mute = state.mute.filter(|_| state.light == Light::Ok && left >= 150.0);
-            let end = if mute.is_some() { left - 38.0 } else { left };
-            let (size, weight) = if state.light == Light::Ok { (15.0, 600) } else { (12.0, 400) };
+            let muted = state.mute.filter(|_| state.light == Light::Ok && left >= 150.0);
+            tools.splice(0..0, muted.map(|muted| mute(p, muted)));
+            let end = if muted.is_some() { left - 38.0 } else { left };
+            m.sign(p, state.style, end - 8.0);
+            m.lamp(state.style, status_color);
+            let (size, weight, mono, color) = Maker::title(state.style, p);
+            let (size, weight) = if state.light == Light::Ok { (size, weight) } else { (12.0, 400) };
+            let written = text::Font { mono, ..font(size, weight, s) };
+            let start = if state.style == Style::Display { 38.0 } else { 34.0 };
             // the pages by name
             let several = state.light == Light::Ok && matches!(view, View::Grid { pages, .. } if *pages > 1);
-            let room = end - 38.0 - if several { 22.0 } else { 0.0 };
+            let room = end - start - 4.0 - if several { 22.0 } else { 0.0 } - if state.style == Style::Display { 10.0 } else { 0.0 };
             if several {
-                let wide = (measure(title, font(size, weight, s)) as f32 / s + 2.0).min(room);
-                m.put(29.0, 12.0, wide + 30.0, 32.0, Draw::Box { color: p.bg, border: None, radius: 8.0, hot: Some(p.hover) }, Some(Act::List(List::Pages)));
-                m.icon(34.0 + wide + 3.0, 10.0, 18.0, 37.0, "chevron-down", 17.0, p.text_dim);
+                let wide = (measure(title, written) as f32 / s + 2.0).min(room);
+                m.put(start - 5.0, 12.0, wide + 30.0, 32.0, Draw::Box { color: p.bg, border: None, radius: 8.0, hot: Some(p.hover) }, Some(Act::List(List::Pages)));
+                m.icon(start + wide + 3.0, 10.0, 18.0, 37.0, "chevron-down", 17.0, if mono { color } else { p.text_dim });
             }
-            m.text(34.0, 10.0, room, 36.0, title, size, weight, p.text);
-            for (i, (icon, act)) in tools.into_iter().enumerate() {
-                m.tool(p, left + i as f32 * 38.0, icon, act);
-            }
-            if let Some(muted) = mute {
-                m.mute(p, end, muted);
-            }
+            m.put(start, 10.0, room, 36.0, Draw::Text { text: title.into(), font: written, color, align: Align::Left }, None);
+            m.tools(p, state.style, end, tools);
             head = if matches!(state.view, View::Grid { .. }) && state.bar == Some(Bar::Top) {
                 m.ask_bar(p, state, HEAD, typed);
                 HEAD + BAR
@@ -714,7 +688,7 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
         foot += 34.0;
     }
     if let View::Assistant(talk) = &state.view {
-        m.field(p, (talk.doing, talk.voice), foot + 8.0, typed, state.online);
+        m.field(p, state.style, (talk.doing, talk.voice), foot + 8.0, typed, state.online);
         foot += FIELD_FOOT;
     }
     if let View::Grid { page, pages, .. } = &state.view {
@@ -723,13 +697,7 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
         let below = state.bar == Some(Bar::Bottom);
         let y = if below { BOX + 2.0 } else { 7.0 };
         if *pages > 1 && state.note.is_none() {
-            let left = (width - *pages as f32 * 20.0) / 2.0;
-            for i in 0..*pages {
-                let color = if i == *page { p.text } else { mix(p.bg, p.text, 0.28) };
-                let x = left + i as f32 * 20.0;
-                m.put(x, y, 20.0, 24.0, Draw::Box { color: p.bg, border: None, radius: 0.0, hot: None }, Some(Act::Flip(i)));
-                m.put(x + 6.0, y + 8.0, 8.0, 8.0, Draw::Dot { color }, None);
-            }
+            m.page_marks(p, state.style, y, *page, *pages);
         }
         if below {
             m.ask_bar(p, state, BOX - 44.0, typed);
@@ -744,13 +712,15 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
     }
     let fixed = popup.then(|| m.px(height + strip));
     let (w, head, body, foot, over) = (m.px(width), m.px(head), m.px(body), m.px(foot), (m.px(over.0), m.px(over.1)));
-    let lights = match &state.view {
+    let mut lights = match &state.view {
         View::Grid { tiles, .. } => crate::app::tiles::lights(p, state.online, tiles, head as f32 / s),
         View::Page { id, device, .. } if state.online || windowsill::core::pc::is_own(id) => {
             look::light(p, id, device, width / 2.0, head as f32 / s + 90.0, false).into_iter().collect()
         }
         _ => vec![],
     };
+    let high = fixed.unwrap_or(head + body + foot) as f32 / s;
+    lights.splice(0..0, frame::light(p, state.style, width, high));
     Plan { els: m.els, w, head, body, foot, fixed, over, fly: RECT::default(), tips, lights }
 }
 
@@ -897,6 +867,30 @@ impl Panel {
     }
 }
 
+/// A picture of the popup without its tiles for Settings: its size, and premultiplied pixels.
+pub fn empty_picture(state: &State, pal: &Palette, s: f32) -> (i32, i32, Vec<u32>) {
+    let mut plan = plan(state, s, pal, false, false);
+    let (w, h) = (plan.w, plan.fixed.unwrap_or(plan.head + plan.body + plan.foot));
+    let mut m = Maker::new(s, Zone::Head, W);
+    m.els = std::mem::take(&mut plan.els);
+    m.hint_for_typing(pal, state.style);
+    plan.els = m.els;
+    let p = Sheet::new(*pal, s, plan, h);
+    let mut px = crate::app::gdi::pixels(w, h, |dc| p.paint(dc));
+    // (the corners of the window)
+    let r = frame::corners(state.style).1 * s;
+    for y in 0..h {
+        for x in 0..w {
+            let far = |v: i32, all: i32| (r - v as f32 - 0.5).max(r - (all - v) as f32 + 0.5).max(0.0);
+            let (dx, dy) = (far(x, w), far(y, h));
+            let k = if dx > 0.0 && dy > 0.0 { (r + 0.5 - dx.hypot(dy)).clamp(0.0, 1.0) } else { 1.0 };
+            let c = &mut px[(y * w + x) as usize];
+            *c = ((255.0 * k).round() as u32) << 24 | [16, 8, 0].iter().fold(0, |o, b| o | (((*c >> b & 0xff) as f32 * k).round() as u32) << b);
+        }
+    }
+    (w, h, px)
+}
+
 /// A picture of one tile for Settings: its size, and premultiplied pixels.
 pub fn picture(t: &TileView, now: &Now, pal: &Palette, s: f32) -> (i32, i32, Vec<u32>) {
     let (columns, rows) = t.cells;
@@ -937,17 +931,18 @@ fn window() -> HWND {
         RegisterClassExW(&wc);
         let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, PCWSTR(c.as_ptr()), PCWSTR(t.as_ptr()), WS_POPUP | WS_CLIPCHILDREN, 0, 0, 10, 10, None, None, hinst, None)
             .expect("panel");
-        let round = DWMWCP_ROUND;
-        let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as *const _, 4);
         h
     })
 }
 
-pub fn theme_frame(hwnd: HWND, pal: &Palette) {
+/// The edge of a popup window in its style.
+pub fn theme_frame(hwnd: HWND, pal: &Palette, style: Style) {
     unsafe {
         let dark: i32 = pal.dark as i32;
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as *const _, 4);
-        let border = colorref(mix(pal.line, pal.text, 0.06)).0;
+        let border = colorref(frame::edge(pal, style)).0;
+        let round = frame::corners(style).0;
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as *const _, 4);
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border as *const _ as *const _, 4);
     }
 }
@@ -960,8 +955,8 @@ pub fn show(state: State, at: Option<(i32, i32)>, quiet: bool) {
         let m = crate::app::sys::monitor_for("").work;
         Rect::new(m.right() - 40, m.bottom() + 4, 24, 24)
     });
-    let pal = look::popup(&theme::palette());
-    theme_frame(hwnd, &pal);
+    let pal = frame::palette(&theme::palette(), state.style);
+    theme_frame(hwnd, &pal, state.style);
     let mut p = Panel {
         hwnd,
         state,
@@ -1008,8 +1003,9 @@ fn now_at(h: HWND) -> Rect {
 /// Puts the text field where the plan has it, or takes it away.
 fn put_field() {
     let where_ = with(|p| {
+        let (f, color, back) = frame::typing(&p.pal, p.state.style, p.s);
         let r = p.plan.els.iter().find(|e| matches!(e.draw, Draw::Field)).map(|e| p.spot(e));
-        (p.hwnd, r, font(BUBBLE, 400, p.s), p.pal.text, field_back(&p.pal))
+        (p.hwnd, r, f, color, back)
     });
     if let Some((h, r, f, color, back)) = where_ {
         field::place(h, r, f, color, back);
@@ -1047,7 +1043,7 @@ pub fn update(state: State) {
     let place = PANEL.with(|x| {
         let mut x = x.borrow_mut();
         let p = x.as_mut()?;
-        if !unsafe { IsWindowVisible(p.hwnd) }.as_bool() || (p.state == state && p.pal == look::popup(&theme::palette())) {
+        if !unsafe { IsWindowVisible(p.hwnd) }.as_bool() || (p.state == state && p.pal == frame::palette(&theme::palette(), state.style)) {
             return None;
         }
         let which = |s: &State| match &s.view {
@@ -1085,7 +1081,7 @@ pub fn update(state: State) {
             _ => None,
         };
         p.state = state;
-        p.pal = look::popup(&theme::palette());
+        p.pal = frame::palette(&theme::palette(), p.state.style);
         let was = p.standing();
         let old = std::mem::take(&mut p.plan.els);
         let r = p.place();
@@ -1102,11 +1098,11 @@ pub fn update(state: State) {
                 SetTimer(p.hwnd, FLIP_TIMER, 12, None);
             }
         }
-        Some((p.hwnd, p.pal, r, still))
+        Some((p.hwnd, p.pal, p.state.style, r, still))
     });
     // (outside of the borrow: Windows may call the window back)
-    if let Some((h, pal, r, still)) = place {
-        theme_frame(h, &pal);
+    if let Some((h, pal, style, r, still)) = place {
+        theme_frame(h, &pal, style);
         unsafe {
             let keep = if still { SET_WINDOW_POS_FLAGS(0) } else { SWP_NOMOVE };
             let _ = SetWindowPos(h, None, r.x, r.y, r.w, r.h, SWP_NOACTIVATE | SWP_NOZORDER | keep);

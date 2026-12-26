@@ -1,11 +1,12 @@
 //! Settings > Popup, where the popup is designed, and Settings > Notifications.
 
 use crate::app::assistant::SHORTCUT;
-use crate::app::panel;
+use crate::app::frame;
+use crate::app::panel::{self, State, View};
 use crate::app::state::App;
 use crate::app::theme::{self, Palette};
 use crate::app::tiles::{kind_name, Now, TileView};
-use crate::app::ui::{image, q, s, UiAct};
+use crate::app::ui::{image, q, rgb, s, UiAct};
 use crate::app::{cards, sys, tray};
 use crate::{DesignRow, DesignTile, IconTile, PartRow, SettingsWindow, WatchRow};
 use slint::{Image, Model, ModelRc, SharedString, VecModel};
@@ -127,9 +128,23 @@ pub struct Designer {
     /// The icon whose shortcut is being pressed (0: none), and why the last one could not be had.
     pub(super) recording: u32,
     note: (u32, String),
+    /// The popup without its tiles as it was drawn last, with what it was drawn from.
+    empty: RefCell<Option<(State, Palette, u32, Image)>>,
     /// Pictures of tiles as they were drawn last, and of icons.
     drawn: RefCell<Pictures>,
     icons: RefCell<HashMap<String, Image>>,
+}
+
+/// How large the preview is, in pixels of the screen.
+fn zoom(w: &SettingsWindow) -> f32 {
+    use slint::ComponentHandle;
+    (w.get_d_zoom() * w.window().scale_factor()).clamp(0.2, 4.0)
+}
+
+/// From premultiplied pixels.
+fn from_pixels(w: i32, h: i32, px: &[u32]) -> Image {
+    let bytes: Vec<u8> = px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, (p >> 24) as u8]).collect();
+    Image::from_rgba8_premultiplied(slint::SharedPixelBuffer::clone_from_slice(&bytes, w as u32, h as u32))
 }
 
 pub fn model<T: Clone + 'static>(all: Vec<T>) -> ModelRc<T> {
@@ -528,9 +543,8 @@ impl App {
 
     /// A tile as it looks on the popup, at the size it has in the preview.
     fn picture(&self, w: &SettingsWindow, t: &TileView) -> Image {
-        use slint::ComponentHandle;
-        let scale = (w.get_d_zoom() * w.window().scale_factor()).clamp(0.2, 4.0);
-        let (pal, online) = (crate::app::look::popup(&theme::palette()), self.is_online());
+        let scale = zoom(w);
+        let (pal, online) = (frame::palette(&theme::palette(), self.settings.popup.style), self.is_online());
         let mut drawn = self.design.drawn.borrow_mut();
         // (where it stands does not change how it looks)
         let t = TileView { at: (0, 0), ..t.clone() };
@@ -538,9 +552,42 @@ impl App {
             return i.clone();
         }
         let (pw, ph, px) = panel::picture(&t, &Now { online, ran: None, art: &[], ages: &[], mates: &[], songs: &[] }, &pal, scale);
-        let bytes: Vec<u8> = px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, (p >> 24) as u8]).collect();
-        let i = Image::from_rgba8_premultiplied(slint::SharedPixelBuffer::clone_from_slice(&bytes, pw as u32, ph as u32));
+        let i = from_pixels(pw, ph, &px);
         drawn.insert(t.key.clone(), (t, online, pal, scale.to_bits(), i.clone()));
+        i
+    }
+
+    /// The popup without its tiles, in its style.
+    fn empty_picture(&self, w: &SettingsWindow, page: usize) -> Image {
+        let scale = zoom(w);
+        let popup = &self.settings.popup;
+        let pal = frame::palette(&theme::palette(), popup.style);
+        let view = View::Grid { tiles: vec![], title: self.page_title(page), page, pages: popup.pages.len() };
+        // (what comes and goes on it is no part of its look)
+        let state = State {
+            view,
+            scale: 1.0,
+            aside: false,
+            note: None,
+            list: None,
+            ran: None,
+            art: vec![],
+            ages: vec![],
+            mates: vec![],
+            songs: vec![],
+            graph: None,
+            forecast: None,
+            timers: vec![],
+            lines: vec![],
+            ..self.panel_state()
+        };
+        let mut drawn = self.design.empty.borrow_mut();
+        if let Some(d) = drawn.as_ref().filter(|d| d.0 == state && d.1 == pal && d.2 == scale.to_bits()) {
+            return d.3.clone();
+        }
+        let (pw, ph, px) = panel::empty_picture(&state, &pal, scale);
+        let i = from_pixels(pw, ph, &px);
+        *drawn = Some((state, pal, scale.to_bits(), i.clone()));
         i
     }
 
@@ -630,6 +677,10 @@ impl App {
         let names: Vec<SharedString> = (0..popup.pages.len()).map(|i| s(&self.page_title(i))).collect();
         renew(w.get_d_pages(), names, |m| w.set_d_pages(m));
         w.set_d_title(s(&self.page_title(page)));
+        w.set_d_empty(self.empty_picture(w, page));
+        let pal = frame::palette(&theme::palette(), popup.style);
+        w.set_d_edge(rgb(frame::edge(&pal, popup.style)));
+        w.set_d_edge_round(frame::corners(popup.style).1);
         if w.get_d_page_name() != popup.pages[page].name.as_str() {
             w.set_d_page_name(s(&popup.pages[page].name));
         }

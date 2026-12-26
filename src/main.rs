@@ -23,6 +23,7 @@ mod app {
     pub mod ears;
     pub mod field;
     pub mod film;
+    pub mod frame;
     pub mod gdi;
     pub mod graph;
     pub mod lists;
@@ -193,6 +194,7 @@ fn main() {
 #[cfg(windows)]
 fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::App>>) {
     use app::ui_queue::{push, Cmd};
+    use windowsill::core::settings::Bar;
     for step in script.split(';').filter(|s| !s.trim().is_empty()) {
         let Some((at, action)) = step.split_once(':') else {
             continue;
@@ -266,7 +268,7 @@ fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::A
                 // the assistant: its page, or a question
                 "assistant" => push(Cmd::Panel(if arg.is_empty() { app::panel::Act::Assistant } else { app::panel::Act::Ask(arg.clone()) })),
                 "type" => app::field::set(&arg),
-                "bar" => push(Cmd::Ui(app::ui::UiAct::Assistant(app::assistant::Set::Bar(number as i32)))),
+                "bar" => state.borrow_mut().settings.assistant.bar = [Bar::Off, Bar::Top, Bar::Bottom][number as usize],
                 "listen" => push(Cmd::Panel(app::panel::Act::Listen)),
                 "woken" => push(Cmd::Woken),
                 "mute" => push(Cmd::Panel(app::panel::Act::Mute)),
@@ -306,6 +308,8 @@ fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::A
                     }
                 }
                 "flip" => push(Cmd::Panel(app::panel::Act::Flip(number as usize))),
+                // the default style, by its number
+                "style" => state.borrow_mut().settings.popup.style = windowsill::core::tiles::STYLES[number as usize].0,
                 "size" => state.borrow_mut().resize_popup(number as u32),
                 // a room, as a notification opens it
                 "room" => state.borrow_mut().show_room(&arg),

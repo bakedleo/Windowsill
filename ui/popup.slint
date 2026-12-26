@@ -93,7 +93,10 @@ export component PopupPage inherits FocusScope {
     in property <int> page;
     in property <[string]> pages;
     in property <string> title;
-    in property <int> conn-state;
+    // the popup without its tiles, and its edge
+    in property <image> empty;
+    in property <color> edge;
+    in property <length> edge-round;
     callback show-page(int);
     callback add-page();
     callback remove-page();
@@ -383,36 +386,10 @@ export component PopupPage inherits FocusScope {
                 x: (parent.width - self.width) / 2;
                 width: root.full-w * root.zoom;
                 height: root.full-h * root.zoom;
-                border-radius: 14px;
-                background: Look.page;
-                border-width: 1px;
-                border-color: root.moving && root.over ? Look.accent : Look.text-faint;
+                // (pixel for pixel, as its tiles)
+                Image { x: round(parent.absolute-position.x / 1phx) * 1phx - parent.absolute-position.x; y: round(parent.absolute-position.y / 1phx) * 1phx - parent.absolute-position.y; width: root.empty.width * 1phx; height: root.empty.height * 1phx; source: root.empty; image-fit: fill; }
+                Rectangle { border-radius: root.edge-round * root.zoom; border-width: 1px; border-color: root.moving && root.over ? Look.accent : root.edge; }
 
-                Rectangle { x: 17px * root.zoom; y: 22px * root.zoom; width: 9px * root.zoom; height: self.width; border-radius: self.width / 2; background: root.conn-state == 0 ? Look.ok : (root.conn-state == 1 ? Look.warn : Look.bad); }
-                Text { x: 34px * root.zoom; y: 10px * root.zoom; width: parent.width - 130px * root.zoom; height: 36px * root.zoom; vertical-alignment: center; text: root.title; color: Look.text; font-size: 15px * root.zoom; font-weight: 600; overflow: elide; }
-                Icon { x: parent.width - 84px * root.zoom; y: 11px * root.zoom; width: 36px * root.zoom; height: 34px * root.zoom; text: "\u{E713}"; font-size: 16px * root.zoom; }
-                Icon { x: parent.width - 46px * root.zoom; y: 11px * root.zoom; width: 36px * root.zoom; height: 34px * root.zoom; text: "\u{E7E8}"; font-size: 16px * root.zoom; }
-
-                if root.bar-h > 0: Rectangle {
-                    x: 14px * root.zoom;
-                    y: root.bar == 1 ? 54px * root.zoom : root.grid-y + (root.lines * 86px) * root.zoom;
-                    width: parent.width - 80px * root.zoom;
-                    height: 44px * root.zoom;
-                    border-radius: self.height / 2;
-                    background: Look.card;
-                    border-width: 1px;
-                    border-color: Look.card-border;
-                    Text { x: 16px * root.zoom; height: parent.height; width: parent.width - 32px * root.zoom; vertical-alignment: center; text: "Ask or tell Home Assistant"; color: Look.text-dim; font-size: 13px * root.zoom; overflow: elide; }
-                }
-                if root.bar-h > 0: Rectangle {
-                    x: parent.width - 58px * root.zoom;
-                    y: root.bar == 1 ? 54px * root.zoom : root.grid-y + (root.lines * 86px) * root.zoom;
-                    width: 44px * root.zoom;
-                    height: self.width;
-                    border-radius: self.width / 2;
-                    background: Look.accent;
-                    Icon { text: "\u{E724}"; font-size: 16px * root.zoom; color: Look.dark ? #101010 : #ffffff; }
-                }
                 for free[i] in root.free: Rectangle {
                     property <int> across: mod(i, root.columns);
                     property <int> down: floor(i / root.columns);

@@ -144,6 +144,7 @@ pub enum Draw {
     /// Behind the microphone button while it listens: grows with the voice.
     Halo {
         color: u32,
+        radius: f32,
     },
 }
 
@@ -912,9 +913,10 @@ impl Sheet {
                     }
                     // (Windows draws it)
                     Draw::Field => {}
-                    Draw::Halo { color } => {
-                        let r = w as f32 / 2.0 + (3.0 + 6.0 * self.level as f32 / 100.0) * s;
-                        g.circle(cx, cy, r, mix(p.bg, *color, 0.32));
+                    Draw::Halo { color, radius } => {
+                        let k = ((3.0 + 6.0 * self.level as f32 / 100.0) * s).round();
+                        let more = 2 * k as i32;
+                        g.round_rect(r.left - k as i32, r.top - k as i32, w + more, h + more, radius * s + k, mix(p.bg, *color, 0.32), 255);
                     }
                     Draw::Dot { color } => g.circle(cx, cy, w as f32 / 2.0, *color),
                     Draw::Switch { on, enabled } => {

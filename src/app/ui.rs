@@ -671,7 +671,7 @@ fn dress(l: &Look, p: &theme::Palette) {
     l.set_bad(rgb(p.err));
 }
 
-fn rgb(c: u32) -> slint::Color {
+pub fn rgb(c: u32) -> slint::Color {
     slint::Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
 

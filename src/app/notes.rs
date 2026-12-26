@@ -20,7 +20,6 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_FLAGS, SND_LOOP, SND_NODEFAULT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -31,6 +30,7 @@ use windowsill::core::notice::Used;
 use windowsill::core::place::Rect;
 use windowsill::core::settings::Notes as Wanted;
 use windowsill::core::stack::{self, Corner, Member, Values};
+use windowsill::core::tiles::Style;
 
 /// So many are in the stack at once; then the oldest gives way.
 const MOST: usize = 5;
@@ -1008,9 +1008,7 @@ fn window() -> HWND {
         RegisterClassExW(&wc);
         let ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
         let h = CreateWindowExW(ex, PCWSTR(c.as_ptr()), PCWSTR(t.as_ptr()), WS_POPUP | WS_CLIPCHILDREN, 0, 0, 10, 10, None, None, hinst, None).expect("notification");
-        let round = DWMWCP_ROUND;
-        let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as *const _, 4);
-        panel::theme_frame(h, &look::popup(&theme::palette()));
+        panel::theme_frame(h, &look::popup(&theme::palette()), Style::Classic);
         h
     }
 }

@@ -739,7 +739,7 @@ fn skin(p: &Palette, w: &What, style: Style) -> Skin {
 }
 
 /// The screen of a tile that has one.
-const SCREEN: u32 = 0x0b1412;
+pub const SCREEN: u32 = 0x0b1412;
 
 /// Whether the tile itself is the slider, or a line along its edge.
 fn is_slider(w: &What, style: Style) -> bool {
