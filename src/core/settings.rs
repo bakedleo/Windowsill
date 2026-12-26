@@ -14,12 +14,18 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// The sizes of the popup, in percent.
+pub const SIZES: std::ops::RangeInclusive<u32> = 60..=130;
+const SIZE_STEP: u32 = 5;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub connection: Connection,
     /// The popup, as designed in Settings.
     pub popup: Layout,
+    /// How large the popup is on this PC, in percent. None: as large as Windows makes everything.
+    pub popup_size: Option<u32>,
     /// Opens and closes the popup: "Ctrl+Alt+H". Empty: none.
     pub shortcut: String,
     /// Devices whose changes are reported by a Windows notification.
@@ -197,6 +203,19 @@ impl Settings {
         std::fs::rename(new, file)
     }
 
+    /// In percent.
+    pub fn popup_size(&self) -> u32 {
+        self.popup_size.unwrap_or(100).clamp(*SIZES.start(), *SIZES.end())
+    }
+
+    /// To the nearest step. True: it is another one now.
+    pub fn set_popup_size(&mut self, percent: u32) -> bool {
+        let to = ((percent + SIZE_STEP / 2) / SIZE_STEP * SIZE_STEP).clamp(*SIZES.start(), *SIZES.end());
+        let other = to != self.popup_size();
+        self.popup_size = (to != 100).then_some(to);
+        other
+    }
+
     pub fn paired(&self) -> bool {
         !self.connection.key.is_empty() && !self.connection.address.is_empty()
     }
@@ -228,6 +247,18 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_popup_has_a_size() {
+        let mut s = Settings::default();
+        assert_eq!(s.popup_size(), 100);
+        assert!(s.set_popup_size(73) && s.popup_size() == 75 && !s.set_popup_size(76));
+        assert!(s.set_popup_size(5) && s.popup_size() == 60);
+        assert!(s.set_popup_size(500) && s.popup_size() == 130);
+        assert!(s.set_popup_size(101) && s.popup_size.is_none());
+        s.popup_size = Some(1000);
+        assert_eq!(s.popup_size(), 130);
+    }
 
     #[test]
     fn settings_survive_a_round_trip_and_odd_files() {

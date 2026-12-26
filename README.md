@@ -23,7 +23,7 @@ the ones you use on a popup beside the clock, and arrange them as you like, on a
 
 You design the popup under *Settings > Popup*: drag a device to any spot, drag it off to remove it. Pages can have
 names, tiles a name, an icon and a size of your choice, and the grid as many columns and rows as fit the screen. The
-name or the icon of a tile can be hidden. *Tidy Up* closes the gaps, and *Add Page* makes a page of a whole room.
+name or the icon of a tile can be hidden. *Size* makes the whole popup smaller or larger, for this PC. *Tidy Up* closes the gaps, and *Add Page* makes a page of a whole room.
 
 The PC itself has three cards. *Picture* has the presets, brightness, contrast, gamma and vibrance of one monitor or
 of all together, from NVIDIA or from Windows. *Sound* has the volume, the output and the microphone. *Power* has lock,

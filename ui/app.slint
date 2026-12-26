@@ -247,6 +247,8 @@ export component SettingsWindow inherits Window {
     callback d-set-bar(int);
     in property <int> d-lines: 8;
     callback d-grid-step(bool, bool);
+    in property <int> d-scale: 100;
+    callback d-set-scale(int);
     in property <int> d-page;
     in property <[string]> d-pages;
     in property <string> d-title;
@@ -675,6 +677,8 @@ export component SettingsWindow inherits Window {
                 set-bar(a) => { root.d-set-bar(a); }
                 lines: root.d-lines;
                 grid-step(a, b) => { root.d-grid-step(a, b); }
+                scale: root.d-scale;
+                set-scale(a) => { root.d-set-scale(a); }
                 page: root.d-page;
                 pages: root.d-pages;
                 title: root.d-title;

@@ -15,9 +15,14 @@ pub struct Font {
     pub weight: u16,
 }
 
+/// The smallest letters that can still be read.
+const LEAST: f32 = 10.0;
+
 /// Segoe UI at `size` (as in CSS px) and display scale `s`.
 pub fn font(size: f32, weight: u16, s: f32) -> Font {
-    Font { px: (size * 1.33 * s).round().max(6.0) as i32, weight }
+    let px = (size * 1.33 * s).round().max(LEAST);
+    // (so small, bold letters run into each other)
+    Font { px: px as i32, weight: if px <= LEAST { weight.min(400) } else { weight } }
 }
 
 /// Fonts for what lies over video: `smooth`, as a video has no colored edges.

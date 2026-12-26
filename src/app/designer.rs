@@ -83,6 +83,8 @@ pub enum Do {
         columns: bool,
         up: bool,
     },
+    /// In percent.
+    Scale(i32),
     ShowPage(i32),
     AddPage,
     RemovePage,
@@ -157,6 +159,7 @@ pub fn wire(w: &SettingsWindow) {
     w.on_d_filtered(|| q(UiAct::Refill));
     w.on_d_zoomed(|| q(UiAct::Refill));
     w.on_d_grid_step(move |columns, up| d(Do::Grid { columns, up }));
+    w.on_d_set_scale(move |percent| d(Do::Scale(percent)));
     w.on_d_show_page(move |i| d(Do::ShowPage(i)));
     w.on_d_add_page(move || d(Do::AddPage));
     w.on_d_remove_page(move || d(Do::RemovePage));
@@ -343,7 +346,7 @@ impl App {
         let chosen = self.design.chosen.clone();
         match what {
             Do::Grid { columns, up } => {
-                let (most_columns, most_rows) = most();
+                let (most_columns, most_rows) = most(self.settings.popup_size());
                 self.design("grid", |l| {
                     let (c, r) = (l.columns, l.rows);
                     if columns {
@@ -353,6 +356,7 @@ impl App {
                     }
                 });
             }
+            Do::Scale(percent) => self.resize_popup(percent.max(0) as u32),
             Do::ShowPage(i) => self.design.page = i.max(0) as usize,
             Do::AddPage => {
                 self.design("", |l| l.pages.push(Page::default()));
@@ -611,6 +615,7 @@ impl App {
         // the popup
         w.set_d_columns(popup.columns as i32);
         w.set_d_lines(popup.rows as i32);
+        w.set_d_scale(self.settings.popup_size() as i32);
         w.set_d_ask(self.assistant().0);
         w.set_d_bar(self.settings.assistant.bar as i32);
         w.set_d_page(page as i32);
@@ -786,10 +791,10 @@ impl App {
     }
 }
 
-/// The columns and rows that fit on the screen at full size. (With more, everything gets smaller.)
-fn most() -> (usize, usize) {
+/// The columns and rows that fit on the screen at the chosen size. (With more, everything gets smaller.)
+fn most(size: u32) -> (usize, usize) {
     let m = sys::monitor_for("").work;
-    let k = sys::scale_at(m);
+    let k = sys::scale_at(m) * size as f32 / 100.0;
     let (w, h) = (m.w as f32 / k - 24.0, m.h as f32 / k - 24.0);
     let fits = |all: std::ops::RangeInclusive<usize>, ok: &dyn Fn(usize) -> bool| all.rev().find(|n| ok(*n)).unwrap_or(0);
     (fits(COLUMNS, &|n| panel::popup_size(n, 3).0 <= w).max(4), fits(ROWS, &|n| panel::popup_size(4, n).1 <= h).max(8))

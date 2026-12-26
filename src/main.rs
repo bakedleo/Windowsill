@@ -305,6 +305,7 @@ fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::A
                     }
                 }
                 "flip" => push(Cmd::Panel(app::panel::Act::Flip(number as usize))),
+                "size" => state.borrow_mut().resize_popup(number as u32),
                 // a room, as a notification opens it
                 "room" => state.borrow_mut().show_room(&arg),
                 "camera" => push(Cmd::Panel(app::panel::Act::Camera(arg.clone()))),

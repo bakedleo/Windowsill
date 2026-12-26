@@ -11,6 +11,8 @@ export component Slide inherits HorizontalLayout {
     in property <int> least: 0;
     in property <int> most: 100;
     in property <int> middle: 50;
+    in property <int> step: 1;
+    in property <length> title-width: 140px;
     in property <string> shown;
     in property <bool> enabled: true;
     callback moved(int);
@@ -19,7 +21,7 @@ export component Slide inherits HorizontalLayout {
     }
     height: 34px;
     spacing: 12px;
-    Text { width: 140px; text: root.title; vertical-alignment: center; color: root.enabled ? Look.text : Look.text-faint; }
+    if root.title-width > 0px: Text { width: root.title-width; text: root.title; vertical-alignment: center; color: root.enabled ? Look.text : Look.text-faint; }
     area := Rectangle {
         horizontal-stretch: 1;
         min-width: 120px;
@@ -28,10 +30,10 @@ export component Slide inherits HorizontalLayout {
         accessible-value: root.value;
         accessible-value-minimum: root.least;
         accessible-value-maximum: root.most;
-        accessible-value-step: 1;
+        accessible-value-step: root.step;
         accessible-enabled: root.enabled;
-        accessible-action-increment => { root.go(root.value + 1); }
-        accessible-action-decrement => { root.go(root.value - 1); }
+        accessible-action-increment => { root.go(root.value + root.step); }
+        accessible-action-decrement => { root.go(root.value - root.step); }
         private property <length> way: self.width - 18px;
         private property <length> knob: 9px + self.way * (root.value - root.least) / (root.most - root.least);
         Rectangle { x: 9px; width: area.way; height: 4px; border-radius: 2px; background: Look.line; }
@@ -49,15 +51,15 @@ export component Slide inherits HorizontalLayout {
         fs := FocusScope {
             enabled: root.enabled;
             key-pressed(e) => {
-                if (e.text == Key.LeftArrow || e.text == Key.DownArrow) { root.go(root.value - 1); return accept; }
-                if (e.text == Key.RightArrow || e.text == Key.UpArrow) { root.go(root.value + 1); return accept; }
+                if (e.text == Key.LeftArrow || e.text == Key.DownArrow) { root.go(root.value - root.step); return accept; }
+                if (e.text == Key.RightArrow || e.text == Key.UpArrow) { root.go(root.value + root.step); return accept; }
                 return reject;
             }
         }
         ta := TouchArea {
             enabled: root.enabled;
             mouse-cursor: pointer;
-            function follow() { root.go(round(root.least + (root.most - root.least) * clamp((self.mouse-x - 9px) / area.way, 0, 1))); }
+            function follow() { root.go(root.least + root.step * round((root.most - root.least) * clamp((self.mouse-x - 9px) / area.way, 0, 1) / root.step)); }
             pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { self.follow(); } }
             moved => { self.follow(); }
         }

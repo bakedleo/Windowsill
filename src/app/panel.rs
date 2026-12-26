@@ -197,6 +197,10 @@ pub struct Question {
 pub struct State {
     /// Columns and rows of the popup.
     pub grid: (usize, usize),
+    /// How large everything on it is: 1 is as large as Windows makes everything.
+    pub scale: f32,
+    /// On the other side of the screen, away from the mouse.
+    pub aside: bool,
     pub view: View,
     pub online: bool,
     pub light: Light,
@@ -803,9 +807,10 @@ impl Panel {
             .filter(|m| m.full.intersects(&near))
             .max_by_key(|m| m.full.overlap_area(&near))
             .unwrap_or_else(|| crate::app::sys::monitor_for(""));
-        self.s = crate::app::sys::scale_at(mon.work);
+        let screen = crate::app::sys::scale_at(mon.work);
+        self.s = screen * self.state.scale;
         self.plan = plan(&self.state, self.s, &self.pal, self.at.is_some(), self.typed);
-        let edge = (EDGE * self.s) as i32;
+        let edge = (EDGE * screen) as i32;
         // (a small screen: everything on the popup gets smaller, so that all of it is there)
         if let Some(h) = self.plan.fixed {
             let k = ((mon.work.h - 2 * edge) as f32 / h as f32).min((mon.work.w - 2 * edge) as f32 / self.plan.w as f32);
@@ -822,7 +827,10 @@ impl Panel {
                 let (w, h) = (self.plan.w, want.min(mon.work.h));
                 Rect::new(x.clamp(mon.work.x, (mon.work.right() - w).max(mon.work.x)), y.clamp(mon.work.y, mon.work.bottom() - h), w, h)
             }
-            None => flyout_rect(self.anchor, mon.work, self.plan.w, want, edge),
+            None => {
+                let r = flyout_rect(self.anchor, mon.work, self.plan.w, want, edge);
+                Rect { x: if self.state.aside { mon.work.x + mon.work.right() - r.right() } else { r.x }, ..r }
+            }
         };
         self.h = r.h;
         self.scroll = self.scroll.clamp(0, self.max_scroll());
@@ -1109,6 +1117,14 @@ pub fn update(state: State) {
             tell_stack();
         }
     }
+}
+
+/// Whether the mouse is where the popup opens, however large it is.
+pub fn would_cover_the_mouse() -> bool {
+    let m = crate::app::tray::icon_rect().and_then(|i| crate::app::sys::monitors().into_iter().find(|m| m.full.intersects(&i))).unwrap_or_else(|| crate::app::sys::monitor_for(""));
+    let mut at = POINT::default();
+    let ok = unsafe { GetCursorPos(&mut at) }.is_ok();
+    ok && at.x < m.work.right() && at.x > m.work.x + m.work.w / 2
 }
 
 /// Whether Windows is set to show animations.

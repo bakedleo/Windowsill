@@ -84,6 +84,8 @@ const SLIDE_MS: u64 = 150;
 pub(super) const NOTE_MS: u64 = 6000;
 /// After the last press on plus or minus, until the number is sent.
 const STEP_MS: u64 = 600;
+/// How long the popup stays after its size was changed.
+const SHOWN_MS: u64 = 2500;
 /// How long a scene looks pressed.
 pub(super) const RAN_MS: u64 = 1500;
 /// After "Monitors off", until they go off: the hand is still on the mouse, and would wake them.
@@ -129,6 +131,8 @@ pub struct App {
     together: Option<(String, Vec<(String, u8)>)>,
     /// Numbers that are still being changed with plus and minus: what to send, and when.
     steps: HashMap<String, (Action, u64)>,
+    /// The popup is only open to show its new size: until when, and whether it is on the other side.
+    sizing: Option<(u64, bool)>,
     /// The list that is open on the popup.
     pub(super) list: Option<List>,
     pub(super) ran: Option<(String, u64)>,
@@ -213,6 +217,7 @@ impl App {
             slide: None,
             together: None,
             steps: HashMap::new(),
+            sizing: None,
             list: None,
             ran: None,
             chat: Chat::default(),
@@ -844,6 +849,8 @@ impl App {
         }
         State {
             grid: (self.settings.popup.columns, self.settings.popup.rows),
+            scale: self.settings.popup_size() as f32 / 100.0,
+            aside: self.sizing.is_some_and(|s| s.1),
             // (what a menu on Windowsill's own icon would offer)
             update: self.update.available.clone().filter(|_| !matches!(view, View::Page { .. } | View::Room { .. } | View::Notices(_) | View::Assistant(_))),
             assistant: self.assistant().0,
@@ -1088,8 +1095,31 @@ impl App {
         }
     }
 
+    /// Another size for the popup, which is seen while it is chosen.
+    pub fn resize_popup(&mut self, percent: u32) {
+        if !self.settings.set_popup_size(percent) {
+            return;
+        }
+        self.save();
+        if !panel::is_open() || self.sizing.is_some() {
+            let aside = match self.sizing {
+                Some(s) => s.1,
+                None => panel::would_cover_the_mouse(),
+            };
+            self.sizing = Some((sys::mono_ms() + SHOWN_MS, aside));
+            slint::Timer::single_shot(std::time::Duration::from_millis(SHOWN_MS + 20), || push(Cmd::Tick));
+        }
+        if !panel::is_open() {
+            self.screen = Screen::Grid;
+            (self.note, self.list) = (None, None);
+            panel::show(self.panel_state(), None, true);
+        }
+        self.refresh();
+    }
+
     pub(super) fn open_panel(&mut self) {
         self.close_panel();
+        self.sizing = None;
         self.page = self.page.min(self.settings.popup.pages.len() - 1);
         self.screen = Screen::Grid;
         (self.note, self.list) = (None, None);
@@ -1623,6 +1653,13 @@ impl App {
     fn tick(&mut self) {
         let now = sys::mono_ms();
         self.keep_accent();
+        if self.sizing.is_some_and(|s| now >= s.0) {
+            self.sizing = None;
+            // (unless it was clicked meanwhile: then it closes as always)
+            if !panel::is_active() && !panel::floats() {
+                panel::hide();
+            }
+        }
         if let Some(plan) = self.countdown {
             match plan.at.saturating_sub(now) {
                 0 => self.end_countdown(true),

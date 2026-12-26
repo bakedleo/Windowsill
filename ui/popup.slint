@@ -1,6 +1,7 @@
 import { Button, CheckBox, LineEdit, ScrollView, Switch } from "std-widgets.slint";
 import { Pick } from "pick.slint";
 import { Look, Icon, Hint, PageTitle, SectionTitle, Tool, ShortcutBox, IconButton } from "look.slint";
+import { Slide } from "slide.slint";
 import { ButtonEditor, StepRow } from "button.slint";
 
 export struct IconTile { name: string, image: image }
@@ -78,6 +79,9 @@ export component PopupPage inherits Rectangle {
     property <length> bar-h: !ask || bar == 0 ? 0px : bar == 1 ? 50px : pages.length > 1 ? 48px : 30px;
     in property <int> lines: 8;
     callback grid-step(bool, bool);
+    // in percent
+    in property <int> scale: 100;
+    callback set-scale(int);
     in property <int> page;
     in property <[string]> pages;
     in property <string> title;
@@ -564,6 +568,8 @@ export component PopupPage inherits Rectangle {
                 SectionTitle { text: "Popup"; }
                 Stepper { label: "Columns"; value: root.columns; step(up) => { root.grid-step(true, up); } }
                 Stepper { label: "Rows"; value: root.lines; step(up) => { root.grid-step(false, up); } }
+                Text { text: "Size"; color: Look.text; }
+                Slide { title: "Size of the Popup"; title-width: 0px; value: root.scale; least: 60; most: 130; middle: 100; step: 5; shown: root.scale + "%"; moved(v) => { root.set-scale(v); } }
                 if root.ask: VerticalLayout {
                     spacing: 5px;
                     Text { text: "Text Box for the Assistant"; color: Look.text; wrap: word-wrap; }
