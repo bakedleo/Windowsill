@@ -17,7 +17,7 @@ use windowsill::core::keep::{self, Kept};
 use windowsill::core::patch::Run;
 use windowsill::core::pc::{is_own, MediaKey, PcAction, Plan, SoundUse, Wish};
 use windowsill::core::picture::{Levels, Way, STANDARD};
-use windowsill::core::protocol::Device;
+use windowsill::core::protocol::{Cause, Device};
 use windowsill::core::run::{Next, Walk};
 
 /// A device that says nothing for this long is not waited for.
@@ -726,8 +726,14 @@ impl App {
 
     // ---------------------------------------------------------------- test hooks
 
-    /// "locked", "unlocked", "idle:12", "full", "clear", "runs:Game", "front:Game", "closed:Game".
+    /// "locked", "unlocked", "idle:12", "full", "clear", "runs:Game", "front:Game", "closed:Game",
+    /// "cause:Name of an automation:What started it:light.lamp".
     pub(super) fn pretend(&mut self, what: &str) {
+        if let Some([name, source, id]) = what.strip_prefix("cause:").and_then(|t| <[&str; 3]>::try_from(t.split(':').collect::<Vec<_>>()).ok()) {
+            let page = "/config/automation/dashboard".into();
+            self.home_did(&Cause { id: id.into(), turned: true, run: name.into(), by: name.into(), name: name.into(), source: source.into(), page });
+            return self.refresh();
+        }
         let p = self.auto.pretend.get_or_insert_with(Pretend::default);
         let (what, name) = what.split_once(':').unwrap_or((what, ""));
         match what {

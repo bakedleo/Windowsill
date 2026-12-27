@@ -122,6 +122,10 @@ conditions and waits on the way. Pull a cable from the left to the right to make
 ran, and which condition stopped the ones that did nothing: click an entry to see its way along the cable. This list stays
 on the PC.
 
+Dotted cables are automations and scripts of Home Assistant that lately changed a device this PC knows. They cannot be
+changed here: *Open in Home Assistant* leads to their page there. This needs the integration from version 0.33 on. It tells
+the PC the name of the automation and what triggered it, only for devices that are shared with the PC.
+
 <p><img src="docs/patch-bay.png" alt="The Patch Bay: triggers on the left, actions on the right, a cable for each automation" width="700"></p>
 
 <p><img src="docs/automation.png" alt="An automation: triggers, conditions and actions as cards that can be moved" width="700"></p>

@@ -82,6 +82,8 @@ pub enum FromHome {
         speaks: bool,
     },
     AssistEvent(News),
+    /// An automation or a script of Home Assistant has changed a device. From version 0.33 of the integration on.
+    Cause(Cause),
     /// All timers of this PC. `run` changes when Home Assistant starts anew; `done`: those that just ended.
     Timers {
         run: String,
@@ -145,6 +147,23 @@ pub struct Tilt {
     pub set: bool,
     /// It does not go up and down: its level is the tilt.
     pub only: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Cause {
+    pub id: String,
+    /// Its state is another one, not only something about it.
+    pub turned: bool,
+    /// The same for all that was done in one go.
+    pub run: String,
+    /// Home Assistant's own name of the automation, and what it is called.
+    pub by: String,
+    pub name: String,
+    /// What started it.
+    pub source: String,
+    /// Where to change it: a page of Home Assistant.
+    pub page: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]

@@ -204,6 +204,7 @@ class Pc:
         self.rooms: list[dict] = []
         self.devices: dict[str, dict] = {}
         self.seen: list[dict] = []
+        self.causes: list[dict] = []
         self.video: list[tuple[int, int, bytes]] = []
         self.seq = 0
 
@@ -258,6 +259,8 @@ class Pc:
                     self.rooms, self.devices = message["rooms"], message["devices"]
                 elif message["type"] == "state":
                     self.devices[message["id"]] = message["device"]
+                elif message["type"] == "cause":
+                    self.causes.append(message)
                 if message["type"] == wanted:
                     return message
 
@@ -270,6 +273,8 @@ class Pc:
                     self.rooms, self.devices = message["rooms"], message["devices"]
                 elif message["type"] == "state":
                     self.devices[message["id"]] = message["device"]
+                elif message["type"] == "cause":
+                    self.causes.append(message)
 
     async def command(self, **message) -> dict:
         self.seq += 1

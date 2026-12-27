@@ -10,6 +10,7 @@ from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
+from .causes import Causes
 from .const import CONF_ADAPTERS, CONF_ASSISTANT, CONF_KEY_HASH, CONF_PC_ID, DOMAIN, SUBENTRY_PC
 from .names import list_well, name_of, title_of
 from .notifications import EVENT_ACTION, MAX_REPLY, Sent
@@ -37,6 +38,7 @@ class Hub:
         self.version = version
         self.pairing = Pairing(hass)
         self.timers = Timers(hass, self)
+        self.causes = Causes(hass)
         self.connections: dict[str, Connection] = {}
         # the services of the PCs: each takes over while its app is not connected
         self.background: dict[str, Background] = {}
@@ -47,6 +49,7 @@ class Hub:
     def start(self) -> None:
         """Follow changes of the setup and of the entities."""
         self.timers.sync()
+        self.entry.async_on_unload(self.causes.listen())
         self.entry.async_on_unload(self.entry.add_update_listener(self._entry_changed))
         self.entry.async_on_unload(
             self.hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, self._registry_changed)
