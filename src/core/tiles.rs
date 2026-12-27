@@ -2,6 +2,7 @@
 //! which name.
 
 use crate::core::card::Card;
+use crate::core::hand::Held;
 use crate::core::protocol::Device;
 use serde::{Deserialize, Serialize};
 
@@ -165,6 +166,27 @@ impl Tile {
 pub struct Page {
     pub name: String,
     pub tiles: Vec<Tile>,
+    /// It shows its cards (see hand.rs). Its tiles wait until it shows them again: they are not on the popup.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub as_cards: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<Held>,
+}
+
+impl Page {
+    /// The tiles that are on the popup.
+    pub fn shown(&self) -> &[Tile] {
+        if self.as_cards {
+            &[]
+        } else {
+            &self.tiles
+        }
+    }
+
+    /// Its cards, if it shows cards.
+    pub fn held(&self) -> Option<&[Held]> {
+        self.as_cards.then_some(&self.cards[..])
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -192,15 +214,20 @@ pub type Cells = (usize, usize);
 
 impl Layout {
     pub fn tiles(&self) -> impl Iterator<Item = &Tile> {
-        self.pages.iter().flat_map(|p| &p.tiles)
+        self.pages.iter().flat_map(|p| p.shown())
+    }
+
+    /// The cards of all pages that show them.
+    pub fn held(&self) -> impl Iterator<Item = &Held> {
+        self.pages.iter().filter_map(|p| p.held()).flatten()
     }
 
     pub fn tiles_mut(&mut self) -> impl Iterator<Item = &mut Tile> {
-        self.pages.iter_mut().flat_map(|p| &mut p.tiles)
+        self.pages.iter_mut().filter(|p| !p.as_cards).flat_map(|p| &mut p.tiles)
     }
 
     pub fn is_empty(&self) -> bool {
-        self.tiles().next().is_none()
+        self.tiles().next().is_none() && self.held().next().is_none()
     }
 
     pub fn tile(&self, device: &str) -> Option<&Tile> {
@@ -213,7 +240,7 @@ impl Layout {
 
     /// The page a device is on.
     pub fn page_of(&self, device: &str) -> Option<usize> {
-        self.pages.iter().position(|p| p.tiles.iter().any(|t| t.device == device))
+        self.pages.iter().position(|p| p.shown().iter().any(|t| t.device == device))
     }
 
     /// The spot nearest to `at` where all of a tile is on the page.
@@ -249,7 +276,7 @@ impl Layout {
         let mut page = page.min(self.pages.len() - 1);
         let mut near = near;
         loop {
-            if let Some(at) = self.spot(page, t.cells(self.columns), near) {
+            if let Some(at) = self.spot(page, t.cells(self.columns), near).filter(|_| !self.pages[page].as_cards) {
                 (t.col, t.row) = at;
                 self.pages[page].tiles.push(t);
                 return page;
@@ -262,7 +289,7 @@ impl Layout {
     }
 
     pub fn remove(&mut self, device: &str) -> Option<Tile> {
-        self.pages.iter_mut().find_map(|p| p.tiles.iter().position(|t| t.device == device).map(|i| p.tiles.remove(i)))
+        self.pages.iter_mut().filter(|p| !p.as_cards).find_map(|p| p.tiles.iter().position(|t| t.device == device).map(|i| p.tiles.remove(i)))
     }
 
     /// Puts a tile, new or moved, at a spot of a page. What is in its way makes room: it takes the place
@@ -333,7 +360,8 @@ impl Layout {
 
     /// The id of a new card.
     pub fn new_card(&self) -> String {
-        let last = self.tiles().filter_map(|t| t.device.strip_prefix(CARD)?.parse::<u32>().ok()).max();
+        // (also those that wait)
+        let last = self.pages.iter().flat_map(|p| &p.tiles).filter_map(|t| t.device.strip_prefix(CARD)?.parse::<u32>().ok()).max();
         format!("{CARD}{}", last.unwrap_or(0) + 1)
     }
 
@@ -370,6 +398,11 @@ impl Layout {
         let mut seen = std::collections::HashSet::new();
         let mut homeless = vec![];
         for i in 0..self.pages.len() {
+            let mut held = std::collections::HashSet::new();
+            self.pages[i].cards.retain(|c| held.insert(c.device.clone()));
+            if self.pages[i].as_cards {
+                continue;
+            }
             for mut t in std::mem::take(&mut self.pages[i].tiles) {
                 self.narrow(&mut t);
                 if !seen.insert(t.device.clone()) {
@@ -384,6 +417,28 @@ impl Layout {
         }
         for (i, t) in homeless {
             self.settle(t, i, None);
+        }
+    }
+
+    /// Shows the cards of a page or its tiles. What it did not show stays as it was; a device that has its tile
+    /// elsewhere by now keeps that one. `new`: the cards of a page that never had any.
+    pub fn show_cards(&mut self, page: usize, cards: bool, new: Vec<Held>) {
+        let Some(p) = self.pages.get(page).filter(|p| p.as_cards != cards) else { return };
+        let there: Vec<String> = p.tiles.iter().filter(|t| cards || self.page_of(&t.device).is_none()).map(|t| t.device.clone()).collect();
+        let p = &mut self.pages[page];
+        p.as_cards = cards;
+        p.tiles.retain(|t| there.contains(&t.device));
+        if cards && p.cards.is_empty() {
+            p.cards = new;
+        }
+        self.tidy();
+    }
+
+    /// Nothing is left of a device, wherever it is.
+    pub fn forget(&mut self, device: &str) {
+        for p in &mut self.pages {
+            p.tiles.retain(|t| t.device != device);
+            p.cards.retain(|c| c.device != device);
         }
     }
 
@@ -690,6 +745,31 @@ mod tests {
         // and a fan stays on
         assert_eq!(level_there(2.0, 100.0, 0.0, 0, 3), 33);
         assert_eq!(level_there(60.0, 100.0, 0.0, 0, 3), 60);
+    }
+
+    #[test]
+    fn a_page_shows_tiles_or_cards() {
+        let t = |id: &str| Tile { device: id.into(), size: Size::Small, ..Default::default() };
+        let c = |id: &str| Held { device: id.into(), ..Default::default() };
+        let mut l = Layout::default();
+        l.settle(t("a"), 0, None);
+        l.settle(t("b"), 0, None);
+        l.show_cards(0, true, vec![c("a"), c("a")]);
+        assert_eq!((l.tiles().count(), l.held().count(), l.page_of("a"), l.is_empty()), (0, 1, None, false));
+        // nothing goes under the cards, and a tile that is elsewhere now stays there
+        assert_eq!(l.settle(t("a"), 0, None), 1);
+        l.tidy();
+        assert_eq!(l.pages[0].tiles.len(), 2);
+        let text = serde_json::to_string(&l).unwrap();
+        assert_eq!(serde_json::from_str::<Layout>(&text).unwrap(), l);
+        l.show_cards(0, false, vec![]);
+        assert_eq!((l.page_of("a"), l.page_of("b"), l.held().count()), (Some(1), Some(0), 0));
+        // and the cards are there again as they were
+        l.show_cards(0, true, vec![c("x")]);
+        assert_eq!(l.held().map(|c| c.device.as_str()).collect::<Vec<_>>(), ["a"]);
+        l.forget("a");
+        assert_eq!((l.held().count(), l.page_of("a")), (0, None));
+        assert!(!serde_json::to_string(&Layout::default()).unwrap().contains("ards"));
     }
 
     #[test]

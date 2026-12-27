@@ -2,18 +2,20 @@
 
 use crate::app::assistant::SHORTCUT;
 use crate::app::frame;
+use crate::app::hand::Hand;
 use crate::app::panel::{self, State, View};
 use crate::app::state::App;
 use crate::app::theme::{self, Palette};
 use crate::app::tiles::{kind_name, Now, TileView};
 use crate::app::ui::{image, q, rgb, s, UiAct};
 use crate::app::{cards, sys, tray};
-use crate::{DesignRow, DesignTile, IconTile, PartRow, SettingsWindow, WatchRow};
+use crate::{CardRow, DesignRow, DesignTile, IconTile, PartRow, SettingsWindow, WatchRow};
 use slint::{Image, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use windowsill::core::button::{is_button, titled};
 use windowsill::core::card::{Card, ALL, KINDS};
+use windowsill::core::hand;
 use windowsill::core::home::short_name;
 use windowsill::core::pc;
 use windowsill::core::picture::Way;
@@ -107,6 +109,11 @@ pub enum Do {
     Option(String, i32),
     /// A new page with everything of a room that is not on the popup yet.
     RoomPage(String),
+    /// The page that is shown has cards, or tiles again.
+    Cards(bool),
+    TakeCard(String),
+    /// The steps of one that is a button of the user's own.
+    EditCard(String),
     IconsFiltered,
     PickIcon(String),
     /// The shortcut of an icon beside the clock is about to be pressed, or no longer.
@@ -192,6 +199,9 @@ pub fn wire(w: &SettingsWindow) {
     w.on_d_set_asks(move |on| d(Do::SetAsks(on)));
     w.on_d_option(move |what, i| d(Do::Option(what.into(), i)));
     w.on_d_room_page(move |room| d(Do::RoomPage(room.into())));
+    w.on_d_show_cards(move |on| d(Do::Cards(on)));
+    w.on_d_take_card(move |id| d(Do::TakeCard(id.into())));
+    w.on_d_edit_card(move |id| d(Do::EditCard(id.into())));
     w.on_d_icons_filtered(move || d(Do::IconsFiltered));
     w.on_d_pick_icon(move |n| d(Do::PickIcon(n.into())));
     w.on_d_record(move |on| d(Do::Record(tray::POPUP, on)));
@@ -343,6 +353,14 @@ impl App {
         }
     }
 
+    /// A page shows cards, or its tiles again. One that never had cards gets them from its tiles.
+    pub fn show_cards(&mut self, page: usize, cards: bool) {
+        let Some(p) = self.settings.popup.pages.get(page) else { return };
+        let sound = |t: &Tile| matches!(&t.card, Some(Card::Sound { show }) if show.iter().any(|s| s == "volume"));
+        let new = p.tiles.iter().filter_map(|t| self.new_card(if sound(t) { "pc:volume" } else { &t.device })).collect();
+        self.design("", |l| l.show_cards(page, cards, new));
+    }
+
     /// A new page for a room.
     fn room_page(&mut self, name: &str) {
         let Some((_, devices)) = self.by_room().into_iter().find(|r| r.0 == name) else { return };
@@ -391,6 +409,23 @@ impl App {
                 let name = w.get_d_page_name().to_string();
                 self.design(&format!("page {page}"), |l| l.pages[page].name = name);
             }
+            Do::Cards(on) => {
+                self.show_cards(page, on);
+                self.design.chosen.clear();
+            }
+            Do::EditCard(id) => self.edit_button(&id),
+            Do::TakeCard(id) => self.design("", |l| l.pages[page].cards.retain(|c| c.device != id)),
+            Do::PickUp(id) if self.has_cards(page) => {
+                if let Some(c) = self.new_card(&id) {
+                    let scale = zoom(w);
+                    let (cw, ch, px) = &*crate::app::hand::shot(&theme::palette(), &self.card_view(&c).new_face(&theme::palette()), scale);
+                    w.set_d_held(from_pixels(*cw, *ch, px));
+                    w.set_d_held_w(1);
+                    w.set_d_held_h(1);
+                }
+                return;
+            }
+            Do::Drop(id, ..) if self.has_cards(page) => self.add_card(page, &id),
             Do::PickUp(id) => {
                 if let Some(t) = self.tile_for(&id) {
                     let (cw, ch) = t.cells(self.settings.popup.columns);
@@ -496,8 +531,25 @@ impl App {
         self.refresh();
     }
 
+    fn has_cards(&self, page: usize) -> bool {
+        self.settings.popup.pages.get(page).is_some_and(|p| p.as_cards)
+    }
+
+    fn add_card(&mut self, page: usize, id: &str) {
+        if let Some(c) = self.new_card(id) {
+            self.design("", |l| {
+                if !l.pages[page].cards.iter().any(|x| x.device == c.device) {
+                    l.pages[page].cards.push(c);
+                }
+            });
+        }
+    }
+
     /// Puts a new tile on the page that is shown, and chooses it.
     pub(super) fn place_tile(&mut self, t: Tile) {
+        if self.has_cards(self.design.page) {
+            return self.add_card(self.design.page, &t.device);
+        }
         let mut page = self.design.page;
         self.design.chosen = t.device.clone();
         self.design("", |l| page = l.settle(t, page, None));
@@ -516,7 +568,7 @@ impl App {
     pub(super) fn forget_tile(&mut self, id: &str) {
         let d = &mut self.design;
         for l in d.undo.iter_mut().chain(&mut d.redo).chain([&mut self.settings.popup]) {
-            l.remove(id);
+            l.forget(id);
         }
         d.chosen.clear();
     }
@@ -562,7 +614,7 @@ impl App {
         let scale = zoom(w);
         let popup = &self.settings.popup;
         let pal = frame::palette(&theme::palette(), popup.style);
-        let view = View::Grid { tiles: vec![], title: self.page_title(page), page, pages: popup.pages.len() };
+        let view = View::Grid { tiles: vec![], title: self.page_title(page), page, pages: popup.pages.len(), hand: self.hand_view(page).map(|h| Hand { save: false, ..h }) };
         // (what comes and goes on it is no part of its look)
         let state = State {
             view,
@@ -610,6 +662,10 @@ impl App {
         let popup = &self.settings.popup;
         // the list
         let filter = w.get_d_filter().to_string();
+        let as_cards = popup.pages[page].as_cards;
+        w.set_d_cards_page(as_cards);
+        let held = popup.pages[page].held().unwrap_or_default().iter().map(|h| self.card_view(h));
+        renew(w.get_d_cards(), held.map(|c| CardRow { id: s(&c.id), name: s(&c.name), icon: self.icon_image(&c.icon), own: is_button(&c.id) }).collect(), |m| w.set_d_cards(m));
         let mut rows = vec![];
         let mut all = self.by_room();
         all.insert(0, self.own_buttons());
@@ -617,7 +673,7 @@ impl App {
         for (room, devices) in all {
             let mut list: Vec<DesignRow> = vec![];
             // the cards of this PC, each with its controls one by one
-            for c in KINDS.iter().filter(|_| room == "This PC").filter_map(|k| Card::new(k, None, self.facts.as_deref())) {
+            for c in KINDS.iter().filter(|_| room == "This PC" && !as_cards).filter_map(|k| Card::new(k, None, self.facts.as_deref())) {
                 let kind = c.kind();
                 let whole = matches(&filter, &format!("{room} {kind} card"));
                 let parts: Vec<_> = c.all().iter().filter(|p| whole || matches(&filter, &format!("{room} {kind} {}", p.1))).collect();
@@ -638,8 +694,10 @@ impl App {
                 }
             }
             let mut free = 0;
-            for (id, d) in devices.iter().filter(|(id, _)| Card::of_device(id).is_none()).filter(|(_, d)| matches(&filter, &format!("{room} {} {}", d.name, kind_name(d)))) {
-                let place = popup.page_of(id).map(|p| match popup.pages[p].name.as_str() {
+            let offered = |id: &str, d: &Device| if as_cards { hand::plays(id, d) } else { Card::of_device(id).is_none() };
+            for (id, d) in devices.iter().filter(|(id, d)| offered(id, d)).filter(|(_, d)| matches(&filter, &format!("{room} {} {}", d.name, kind_name(d)))) {
+                let here = as_cards && popup.pages[page].cards.iter().any(|c| c.device == *id);
+                let place = if as_cards { here.then_some(page) } else { popup.page_of(id) }.map(|p| match popup.pages[p].name.as_str() {
                     "" => format!("Page {}", p + 1),
                     name => name.to_string(),
                 });
@@ -648,7 +706,7 @@ impl App {
             }
             if !list.is_empty() {
                 // (only a room of the home, and not while only a part of it is listed)
-                let page = free > 0 && filter.trim().is_empty() && self.home.rooms.iter().any(|r| r.name == room);
+                let page = free > 0 && !as_cards && filter.trim().is_empty() && self.home.rooms.iter().any(|r| r.name == room);
                 rows.push(DesignRow { header: true, id: s(&room), name: s(&room), place: s(if page { "Add Page" } else { "" }), ..Default::default() });
                 rows.extend(list);
             }
@@ -685,7 +743,7 @@ impl App {
             w.set_d_page_name(s(&popup.pages[page].name));
         }
         let tiles: Vec<DesignTile> = popup.pages[page]
-            .tiles
+            .shown()
             .iter()
             .map(|t| {
                 let (cw, ch) = t.cells(popup.columns);
@@ -693,7 +751,7 @@ impl App {
             })
             .collect();
         let taken = |c: usize, r: usize| tiles.iter().any(|t: &DesignTile| (t.col..t.col + t.w).contains(&(c as i32)) && (t.row..t.row + t.h).contains(&(r as i32)));
-        let free = (0..popup.rows).flat_map(|r| (0..popup.columns).map(move |c| (c, r))).map(|(c, r)| !taken(c, r)).collect();
+        let free = (0..popup.rows).flat_map(|r| (0..popup.columns).map(move |c| (c, r))).map(|(c, r)| !as_cards && !taken(c, r)).collect();
         renew(w.get_d_free(), free, |m| w.set_d_free(m));
         renew(w.get_d_tiles(), tiles, |m| w.set_d_tiles(m));
         w.set_d_can_undo(!self.design.undo.is_empty());

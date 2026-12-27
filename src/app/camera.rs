@@ -274,7 +274,7 @@ impl App {
     fn still_cameras(&self) -> Vec<String> {
         let all: Vec<String> = match &self.screen {
             Screen::Grid => {
-                self.settings.popup.pages.get(self.page).map(|p| p.tiles.iter().filter(|t| t.size != Size::Small).map(|t| t.device.clone()).collect()).unwrap_or_default()
+                self.settings.popup.pages.get(self.page).map(|p| p.shown().iter().filter(|t| t.size != Size::Small).map(|t| t.device.clone()).collect()).unwrap_or_default()
             }
             _ => self.shown_devices(),
         };

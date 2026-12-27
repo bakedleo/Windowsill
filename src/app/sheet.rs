@@ -4,6 +4,7 @@
 use crate::app::faces;
 use crate::app::gdi::fill;
 use crate::app::graph::{self, Graph};
+use crate::app::hand;
 use crate::app::look;
 use crate::app::paint::{Corners, ALL, G};
 use crate::app::panel::Act;
@@ -17,6 +18,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windowsill::core::appearance::{clear, mix};
 use windowsill::core::glyph;
+use windowsill::core::hand::Spot;
 use windowsill::core::protocol::Action;
 use windowsill::core::tiles;
 
@@ -176,6 +178,13 @@ pub enum Draw {
         /// The slider, where it stands, its low end, and how many pixels the mouse goes for all of it.
         slide: Option<(Act, u8, u8, f32)>,
         on: bool,
+    },
+    /// A playing card (see hand.rs), turned by so many degrees, and the slider it is for the arrow keys.
+    Card {
+        id: String,
+        face: hand::Face,
+        turn: f32,
+        slide: Option<Act>,
     },
     /// Where the text field goes.
     Field,
@@ -483,6 +492,10 @@ pub struct Sheet {
     pub held: Option<f32>,
     /// Sliders on their way: from where, to where, and since when.
     pub glides: HashMap<String, (f32, u8, u64)>,
+    /// The same for cards.
+    pub flights: HashMap<String, (Spot, Spot, u64)>,
+    /// The card that the mouse holds.
+    pub carry: Option<hand::Carry>,
 }
 
 impl Sheet {
@@ -503,6 +516,8 @@ impl Sheet {
             level: 0,
             held: None,
             glides: HashMap::new(),
+            flights: HashMap::new(),
+            carry: None,
         }
     }
 
@@ -925,6 +940,13 @@ impl Sheet {
             // (over the icon of a tile that is a slider only the icon lights up)
             let spot = |e: &El| matches!(e.draw, Draw::Zone { .. });
             let zoned = self.plan.els.iter().any(|e| spot(e) && is(&self.hover, e));
+            // (the card that is held or pointed at is in front of the others)
+            let mut all: Vec<(&El, i32)> = all.collect();
+            all.sort_by_key(|(e, _)| match &e.draw {
+                Draw::Card { id, .. } if self.carry.as_ref().is_some_and(|c| c.id == *id) => 2,
+                Draw::Card { .. } if self.carry.is_none() && (is(&self.hover, e) || is(&self.focus, e)) => 1,
+                _ => 0,
+            });
             for (e, dx) in all {
                 let mut r = self.spot(e);
                 (r.left, r.right) = (r.left + dx, r.right + dx);
@@ -1012,6 +1034,12 @@ impl Sheet {
                                 g.round_rect(x, r.bottom - line, len, line, 0.0, clear(*color, k), 255);
                             }
                         }
+                    }
+                    Draw::Card { id, face, .. } => {
+                        let held = self.carry.as_ref().filter(|c| c.moved && c.id == *id);
+                        let Some(at) = self.card_at(e) else { continue };
+                        let at = Spot { x: at.x + dx as f32, y: at.y + (r.top - e.r.top) as f32, ..at };
+                        hand::paint(&g, p, s, held.map_or(face, |c| &c.face), at, held.is_some(), hot && held.is_none());
                     }
                     // (Windows draws it)
                     Draw::Field => {}
@@ -1139,15 +1167,22 @@ impl Sheet {
             }
             if let Some(e) = self.focus.as_ref().and_then(|f| self.find(f)).filter(|e| e.zone == zone) {
                 let r = self.spot(e);
-                g.round_outline(
-                    r.left,
-                    r.top,
-                    r.right - r.left,
-                    r.bottom - r.top,
-                    6.0 * s,
-                    self.plan.head_ink.filter(|_| zone == Zone::Head).unwrap_or(p.text),
-                    (1.6 * s).max(2.0),
-                );
+                if let Some(at) = self.card_at(e) {
+                    // (it goes around the card, as it lies: a light card hides a light line)
+                    let (w, h, o) = (r.right - r.left, r.bottom - r.top, (3.0 * s) as i32);
+                    let up = (r.top - e.r.top) as f32;
+                    g.turned((at.x, at.y + up), at.turn, |g| g.round_outline(-w / 2 - o, -h / 2 - o, w + 2 * o, h + 2 * o, 11.0 * s, p.accent, (2.5 * s).max(2.0)));
+                } else {
+                    g.round_outline(
+                        r.left,
+                        r.top,
+                        r.right - r.left,
+                        r.bottom - r.top,
+                        6.0 * s,
+                        self.plan.head_ink.filter(|_| zone == Zone::Head).unwrap_or(p.text),
+                        (1.6 * s).max(2.0),
+                    );
+                }
             }
         }
         unsafe {

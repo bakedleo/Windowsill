@@ -375,6 +375,23 @@ impl G {
     }
 }
 
+impl G {
+    /// The same, as large as `to` (left, top, width, height).
+    pub fn image_in(&self, px: &[u32], (w, h): (i32, i32), to: (f32, f32, f32, f32)) {
+        if w <= 0 || h <= 0 || px.len() < (w * h) as usize {
+            return;
+        }
+        unsafe {
+            let mut bmp = std::ptr::null_mut();
+            let _ = GdipCreateBitmapFromScan0(w, h, w * 4, 0x000E_200B /* PixelFormat32bppPARGB */, Some(px.as_ptr() as *const u8), &mut bmp);
+            if !bmp.is_null() {
+                let _ = GdipDrawImageRect(self.g, bmp as *mut GpImage, to.0, to.1, to.2, to.3);
+                let _ = GdipDisposeImage(bmp as *mut GpImage);
+            }
+        }
+    }
+}
+
 impl Drop for G {
     fn drop(&mut self) {
         unsafe {

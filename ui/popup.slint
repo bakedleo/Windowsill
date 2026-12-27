@@ -7,6 +7,8 @@ import { ButtonEditor, StepRow } from "button.slint";
 export struct IconTile { name: string, image: image }
 // a line of the list: the name of a room, a device, or a card with its controls in the lines below it, two each
 export struct DesignRow { header: bool, id: string, name: string, kind: string, icon: image, place: string, a-id: string, a-name: string, b-id: string, b-name: string }
+// a card on a page of cards; one that is a button of the user's own can be edited
+export struct CardRow { id: string, name: string, icon: image, own: bool }
 export struct PartRow { name: string, on: bool }
 export struct DesignTile { id: string, picture: image, col: int, row: int, w: int, h: int }
 
@@ -156,6 +158,12 @@ export component PopupPage inherits FocusScope {
     in property <int> tile-style;
     callback option(string, int);
     callback room-page(string);
+    // the page has cards in place of tiles
+    in property <bool> cards-page;
+    in property <[CardRow]> cards;
+    callback show-cards(bool);
+    callback take-card(string);
+    callback edit-card(string);
     // it is a button of the user's own
     in property <bool> is-button;
     callback new-button();
@@ -271,7 +279,7 @@ export component PopupPage inherits FocusScope {
         Tool { icon: "\u{E7A7}"; label: "Undo"; enabled: root.can-undo; clicked => { root.undo(); } }
         Tool { icon: "\u{E7A6}"; label: "Redo"; enabled: root.can-redo; clicked => { root.redo(); } }
     }
-    Hint { x: 28px; y: 58px; width: root.width - 56px; text: "Drag a device to any spot. Drag it off the popup to remove it."; }
+    Hint { x: 28px; y: 58px; width: root.width - 56px; text: root.cards-page ? "Drag a device onto the table. What is off waits in the hand." : "Drag a device to any spot. Drag it off the popup to remove it."; }
 
     HorizontalLayout {
         x: 0; y: 84px;
@@ -403,7 +411,7 @@ export component PopupPage inherits FocusScope {
                     border-width: 1px;
                     border-color: Look.line;
                 }
-                if root.moving && root.over: Rectangle {
+                if root.moving && root.over && !root.cards-page: Rectangle {
                     x: root.grid-x + root.to-col * root.step;
                     y: root.grid-y + root.to-row * root.step;
                     width: root.held-width;
@@ -594,11 +602,24 @@ export component PopupPage inherits FocusScope {
                 Rectangle { height: 10px; }
                 SectionTitle { text: "This Page"; }
                 LineEdit { text <=> root.page-name; placeholder-text: root.title; accessible-label: "Name of the Page"; edited => { root.page-renamed(); } }
+                HorizontalLayout {
+                    spacing: 4px;
+                    Chip { text: "Tiles"; choice: true; on: !root.cards-page; clicked => { root.show-cards(false); } }
+                    Chip { text: "Cards"; choice: true; on: root.cards-page; clicked => { root.show-cards(true); } }
+                }
+                for c in root.cards: HorizontalLayout {
+                    height: 32px;
+                    spacing: 8px;
+                    VerticalLayout { alignment: center; Image { width: 18px; height: 18px; source: c.icon; colorize: Look.text; } }
+                    Text { text: c.name; color: Look.text; vertical-alignment: center; horizontal-stretch: 1; min-width: 0; overflow: elide; }
+                    if c.own: Tool { icon: "\u{E70F}"; label: "Edit " + c.name; clicked => { root.edit-card(c.id); } }
+                    Tool { icon: "\u{E711}"; label: "Remove " + c.name; clicked => { root.take-card(c.id); } }
+                }
                 if root.tiles.length > 1: Button { text: "Tidy Up"; clicked => { root.option("tidy", 0); } }
                 if root.pages.length > 1: Button { text: "Remove Page"; clicked => { root.remove-page(); } }
 
                 Rectangle { height: 10px; }
-                if root.chosen == "": Hint { text: "Click a tile on the popup to change it."; }
+                if root.chosen == "" && !root.cards-page: Hint { text: "Click a tile on the popup to change it."; }
             }
         }
     }

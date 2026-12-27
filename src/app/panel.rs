@@ -8,6 +8,7 @@ use crate::app::field;
 use crate::app::frame;
 use crate::app::gdi::Buffer;
 use crate::app::graph::{self, Graph};
+use crate::app::hand::{Carry, Hand};
 use crate::app::lists::{List, Shown};
 use crate::app::live::Line as LiveLine;
 use crate::app::look;
@@ -21,6 +22,7 @@ use crate::app::tiles::{grid_size, Mate, Now, TileView};
 use crate::app::ui_queue::{push, Cmd};
 use crate::app::weather::Forecast;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::Arc;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::*;
@@ -30,7 +32,10 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windowsill::core::appearance::{clear, mix};
+use windowsill::core::button::is_button;
 use windowsill::core::chat::{Doing, Line};
+use windowsill::core::hand::{Lies, Spot, Table};
+use windowsill::core::pc::is_own;
 use windowsill::core::place::{flyout_rect, Rect};
 use windowsill::core::protocol::{Action, Device};
 use windowsill::core::settings::Bar;
@@ -107,6 +112,15 @@ pub enum Act {
     /// The answers to a question. "NotNow" closes any list.
     Yes,
     NotNow,
+    /// A card is held over the table, so high (None: over the hand), or was put down there.
+    Lay {
+        device: String,
+        across: u8,
+        high: Option<u8>,
+        done: bool,
+    },
+    /// The table becomes a card.
+    Keep,
     Update,
     Settings,
     /// "Connect": Settings, at the connection.
@@ -181,6 +195,8 @@ pub enum View {
         title: String,
         page: usize,
         pages: usize,
+        /// It is a page of cards.
+        hand: Option<Hand>,
     },
     Page {
         id: String,
@@ -653,6 +669,10 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
             m.button(p, 30.0, y + 94.0, 124.0, 38.0, "Design It", cards::Face::Chosen, 9.0, Act::Design);
             y += 164.0;
         }
+        View::Grid { hand: Some(hand), .. } => {
+            let table = Table { w: width, h: height - head - state.foot() };
+            m.hand(p, hand, table, |id| state.online || is_own(id) || is_button(id));
+        }
         View::Grid { tiles, .. } => {
             m.grid(p, &state.now(), tiles);
             tips = crate::app::tiles::tips(tiles, s);
@@ -859,11 +879,62 @@ impl Panel {
 
     /// What moves the slider `e` is, or the one that covers this tile.
     fn slider(&self, e: &El) -> Option<Act> {
-        if let Draw::Word { slide, .. } = &e.draw {
-            return slide.as_ref().map(|s| s.0.clone());
+        match &e.draw {
+            Draw::Word { slide, .. } => return slide.as_ref().map(|s| s.0.clone()),
+            Draw::Card { slide, .. } => return slide.clone(),
+            _ => {}
         }
         let mut here = self.plan.els.iter().filter(|b| b.r == e.r && b.zone == e.zone);
         here.find_map(|b| b.act.clone().filter(|a| matches!(a, Act::Slide { .. })))
+    }
+
+    /// The card at this place of the window is held now, if there is one.
+    fn take_card(&self, x: i32, y: i32) -> Option<Carry> {
+        let e = self.hit(x, y)?;
+        let Draw::Card { id, face, .. } = &e.draw else { return None };
+        let at = self.card_at(e)?;
+        Some(Carry { id: id.clone(), from: (x, y), was: (at.x, at.y), at, moved: false, face: face.clone() })
+    }
+
+    fn table(&self) -> Table {
+        Table { w: self.plan.w as f32 / self.s, h: self.view_height() as f32 / self.s }
+    }
+
+    /// The held card follows the mouse. What that means for its device, if it is a new place.
+    fn carry_to(&mut self, x: i32, y: i32) -> Option<Act> {
+        let (table, s, pal) = (self.table(), self.s, self.pal);
+        let c = self.sheet.carry.as_mut()?;
+        let (dx, dy) = (x - c.from.0, y - c.from.1);
+        if !c.moved && dx.abs().max(dy.abs()) <= (5.0 * s) as i32 {
+            return None;
+        }
+        c.moved = true;
+        let (px, py) = table.within((c.was.0 + dx as f32) / s, (c.was.1 + dy as f32) / s);
+        let before = table.high(c.at.y / s);
+        c.at = Spot { x: px * s, y: py * s, turn: 0.0 };
+        let high = table.high(py);
+        let View::Grid { hand: Some(hand), .. } = &self.state.view else { return None };
+        let card = hand.cards.iter().find(|h| h.id == c.id)?;
+        let device = card.device.as_ref()?;
+        let level = windowsill::core::tiles::level(device).and(high);
+        c.face = card.face(&pal, high.map_or(Lies::Hand, |_| Lies::Table(level)));
+        (high != before && high.is_some()).then(|| Act::Lay { device: c.id.clone(), across: table.across(px), high, done: false })
+    }
+
+    /// The held card was let go: from there it goes to its place.
+    fn put_down(&mut self, c: Carry) -> Option<Act> {
+        let (table, s) = (self.table(), self.s);
+        let was = HashMap::from([(c.id.clone(), c.at)]);
+        let r = |v: f32, d: f32| ((v + d) * s) as i32;
+        let (x, y) = (c.at.x / s, c.at.y / s);
+        let top = self.plan.head as f32 / s;
+        self.click_at(RECT { left: r(x, -35.0), top: r(y + top, -49.0), right: r(x, 35.0), bottom: r(y + top, 49.0) });
+        if moves() {
+            let mut all = self.lying();
+            all.extend(was);
+            self.fly(all);
+        }
+        Some(Act::Lay { device: c.id, across: table.across(x), high: table.high(y), done: true })
     }
 
     /// Something was clicked here. (What is in a list keeps its place.)
@@ -939,7 +1010,12 @@ pub fn picture(t: &TileView, now: &Now, pal: &Palette, s: f32) -> (i32, i32, Vec
     let (left, top) = (crate::app::tiles::LEFT, crate::app::tiles::TOP);
     m.one(pal, now, t, (0.0, 0.0));
     let (w, h) = (m.px(w - 2.0 * left), m.px(h - top));
-    let plan = Plan { els: m.els, w, head: h, ..Plan::default() };
+    (w, h, see_through(pal, s, m.els, w, h))
+}
+
+/// What these draw on nothing, as premultiplied pixels.
+pub fn see_through(pal: &Palette, s: f32, els: Vec<El>, w: i32, h: i32) -> Vec<u32> {
+    let plan = Plan { els, w, head: h, ..Plan::default() };
     let mut p = Sheet::new(*pal, s, plan, h);
     // painted on black and on white: the difference is what shows through
     let mut on = |back: u32| {
@@ -951,7 +1027,7 @@ pub fn picture(t: &TileView, now: &Now, pal: &Palette, s: f32) -> (i32, i32, Vec
         let a = 255 - ((w >> 8 & 0xff) as i32 - (b >> 8 & 0xff) as i32).clamp(0, 255) as u32;
         a << 24 | [16, 8, 0].iter().fold(0, |c, s| c | (b >> s & 0xff).min(a) << s)
     });
-    (w, h, px.collect())
+    px.collect()
 }
 
 const CLASS: &str = "WindowsillPanel";
@@ -1122,11 +1198,11 @@ pub fn update(state: State) {
         };
         p.state = state;
         p.pal = frame::palette(&theme::palette(), p.state.style);
-        let was = p.standing();
+        let (was, lay) = (p.standing(), p.lying());
         let old = std::mem::take(&mut p.plan.els);
         let r = p.place();
         // (what is open already)
-        if moves() && unsafe { IsWindowVisible(p.hwnd) }.as_bool() && p.glide(was) {
+        if moves() && unsafe { IsWindowVisible(p.hwnd) }.as_bool() && (p.glide(was) | p.fly(lay)) {
             unsafe {
                 SetTimer(p.hwnd, FLIP_TIMER, 12, None);
             }
@@ -1269,6 +1345,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_MOUSEMOVE => {
             let mut slide = None;
             let mut go = None;
+            let mut carry = None;
             let changed = with(|p| {
                 if let Some((from, was, moved)) = p.moving {
                     let mut pt = POINT::default();
@@ -1279,6 +1356,10 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         go = Some((was.0 + dx, was.1 + dy));
                     }
                     return false;
+                }
+                if p.carry.is_some() {
+                    carry = p.carry_to(x, y);
+                    return true;
                 }
                 if let (Some(slide), Some(grip)) = (p.tapped.clone(), p.grip) {
                     if grip.moved(x, y) <= (5.0 * p.s) as i32 {
@@ -1303,7 +1384,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             if let Some((x, y)) = go {
                 let _ = SetWindowPos(hwnd, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
             }
-            if let Some(a) = slide {
+            if let Some(a) = slide.or(carry) {
                 push(Cmd::Panel(a));
             }
             let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
@@ -1325,6 +1406,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     return Some(Act::NotNow);
                 }
                 p.grip = None;
+                p.carry = p.take_card(x, y);
                 if let Some(c) = p.click(x, y) {
                     if let Some((slide, grip)) = c.slide {
                         // (a click beside a slider may be none at all)
@@ -1366,6 +1448,12 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     }
                     return moved.then_some(Act::Moved(r.left, r.top));
                 }
+                if let Some(c) = p.carry.take().filter(|c| c.moved) {
+                    p.pressed = None;
+                    let act = p.put_down(c);
+                    unsafe { SetTimer(p.hwnd, FLIP_TIMER, 12, None) };
+                    return act;
+                }
                 let was = p.standing();
                 let held = p.held.take();
                 match p.pressed.take()? {
@@ -1406,6 +1494,16 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_RBUTTONUP => {
             let act = with(|p| match &p.state.view {
                 _ if p.lists() => Some(Act::NotNow),
+                View::Grid { hand: Some(hand), .. } if p.pressed.is_none() => {
+                    let Draw::Card { id, .. } = &p.hit(x, y)?.draw else { return None };
+                    let act = match hand.cards.iter().any(|c| c.id == *id && c.is_scene()) {
+                        true if is_button(id) => Act::Open { device: id.clone() },
+                        true => return None,
+                        false => Act::List(List::Device(id.clone())),
+                    };
+                    p.click_at(RECT { left: x, top: y, right: x, bottom: y });
+                    Some(act)
+                }
                 View::Grid { tiles, .. } if p.pressed.is_none() && y >= p.plan.head && y < p.h - p.plan.foot => {
                     let i = p.plan.els.iter().find(|e| e.tile.is_some() && inside(&p.spot(e), x, y))?.tile?;
                     let t = tiles.get(i)?;
@@ -1429,7 +1527,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_CAPTURECHANGED => {
             with(|p| {
                 (p.pressed, p.moving) = (None, None);
-                (p.tapped, p.held) = (None, None);
+                (p.tapped, p.held, p.carry) = (None, None, None);
             });
             again();
             LRESULT(0)
@@ -1522,7 +1620,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 if !still {
                     p.flip = None;
                 }
-                !p.gliding() && !still
+                !(p.gliding() | p.flying()) && !still
             });
             if done != Some(false) {
                 let _ = KillTimer(hwnd, FLIP_TIMER);

@@ -28,6 +28,7 @@ mod app {
     pub mod frame;
     pub mod gdi;
     pub mod graph;
+    pub mod hand;
     pub mod lists;
     pub mod live;
     pub mod look;
@@ -309,6 +310,8 @@ fn run_script(script: &str, state: &std::rc::Rc<std::cell::RefCell<app::state::A
                         state.borrow_mut().pretend_tile(page.parse().unwrap_or(0), id, size.parse().unwrap_or(0), with);
                     }
                 }
+                // a page of the popup shows cards
+                "cards" => state.borrow_mut().show_cards(number as usize, true),
                 "flip" => push(Cmd::Panel(app::panel::Act::Flip(number as usize))),
                 // the default style, by its number
                 "style" => state.borrow_mut().settings.popup.style = windowsill::core::tiles::STYLES[number as usize].0,

@@ -35,6 +35,12 @@ under *Popup*.
 
 <p><img src="docs/styles.png" alt="The same tiles in all eighteen styles" width="900"></p>
 
+A page can show cards in place of tiles: choose *Cards* under *This Page*. What is off waits in your hand at the bottom,
+what is on lies on the table, and the higher a card lies, the brighter, louder or further open it is. Drag a card or click
+it. *Save as Card* keeps the whole table as one new card, and playing that card brings it all back.
+
+<p><img src="docs/hand.png" alt="A page of cards: lights, blinds and the volume on the table, the rest in the hand" width="600"></p>
+
 A large sensor shows the graph of its last day, large weather the days to come, and a large list of scenes a button for
 each.
 

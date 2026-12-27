@@ -14,6 +14,7 @@ pub mod core {
     pub mod follow;
     pub mod glyph;
     pub mod graph;
+    pub mod hand;
     pub mod home;
     pub mod icon;
     pub mod keep;

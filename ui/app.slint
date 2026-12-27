@@ -1,7 +1,7 @@
 import { Button, CheckBox, LineEdit, Switch, ScrollView, Palette } from "std-widgets.slint";
 import { Pick } from "pick.slint";
 import { Look, Icon, Hint, PageTitle, SectionTitle, ShortcutBox } from "look.slint";
-import { PopupPage, DesignRow, DesignTile, IconTile, PartRow } from "popup.slint";
+import { PopupPage, CardRow, DesignRow, DesignTile, IconTile, PartRow } from "popup.slint";
 import { StepRow } from "button.slint";
 import { Slide, PictureLevels } from "slide.slint";
 import { AutoPage, AutoRow, AutoLine, AutoField, AutoFrame, AutoChip, AutoGroup, AutoKind } from "auto.slint";
@@ -305,6 +305,11 @@ export component SettingsWindow inherits Window {
     in property <[PartRow]> d-parts;
     callback d-option(string, int);
     callback d-room-page(string);
+    in property <bool> d-cards-page;
+    in property <[CardRow]> d-cards;
+    callback d-show-cards(bool);
+    callback d-take-card(string);
+    callback d-edit-card(string);
     in-out property <bool> d-picking;
     in-out property <string> d-icon-filter;
     in property <[IconTile]> d-found;
@@ -741,6 +746,11 @@ export component SettingsWindow inherits Window {
                 tile-style: root.d-tile-style;
                 parts: root.d-parts;
                 option(a, b) => { root.d-option(a, b); }
+                cards-page: root.d-cards-page;
+                cards: root.d-cards;
+                show-cards(a) => { root.d-show-cards(a); }
+                take-card(a) => { root.d-take-card(a); }
+                edit-card(a) => { root.d-edit-card(a); }
                 room-page(a) => { root.d-room-page(a); }
                 picking <=> root.d-picking;
                 icon-filter <=> root.d-icon-filter;

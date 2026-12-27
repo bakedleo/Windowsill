@@ -121,6 +121,8 @@ pub struct App {
     pub(super) screen: Screen,
     /// The page of the popup.
     pub(super) page: usize,
+    /// The page of cards whose table was changed by hand.
+    pub(super) table: Option<usize>,
     pub(super) design: Designer,
     pub(super) note: Option<(String, u64)>,
     slid_at: u64,
@@ -210,6 +212,7 @@ impl App {
             seq: 0,
             screen: Screen::Grid,
             page: 0,
+            table: None,
             design: Designer::default(),
             note: None,
             slid_at: 0,
@@ -904,7 +907,7 @@ impl App {
     /// Where the songs on the page are.
     pub(super) fn songs(&self) -> Vec<(String, (u32, u32))> {
         let page = self.settings.popup.pages.get(self.page).filter(|_| self.screen == Screen::Grid);
-        let wide = page.into_iter().flat_map(|p| &p.tiles).filter(|t| t.size == Size::Banner);
+        let wide = page.into_iter().flat_map(|p| p.shown()).filter(|t| t.size == Size::Banner);
         wide.filter_map(|t| Some((t.device.clone(), song_at(&self.home.device(&t.device)?, sys::mono_ms())?))).collect()
     }
 
@@ -1020,8 +1023,8 @@ impl App {
         let known = !self.home.rooms.is_empty() || self.is_online();
         let page = self.page.min(popup.pages.len() - 1);
         // (what is no longer shared waits in case it comes back; Settings still shows it)
-        let tiles = popup.pages[page].tiles.iter().map(|t| self.tile_view(t)).filter(|t| t.device.is_some() || t.card.is_some() || t.key.starts_with(CARD) || !known).collect();
-        View::Grid { tiles, title: self.page_title(page), page, pages: popup.pages.len() }
+        let tiles = popup.pages[page].shown().iter().map(|t| self.tile_view(t)).filter(|t| t.device.is_some() || t.card.is_some() || t.key.starts_with(CARD) || !known).collect();
+        View::Grid { tiles, title: self.page_title(page), page, pages: popup.pages.len(), hand: self.hand_view(page) }
     }
 
     /// The devices on the screen now.
@@ -1030,7 +1033,7 @@ impl App {
             Screen::Room(id) => self.home.room(id).map(|r| r.devices.clone()).unwrap_or_default(),
             Screen::Page(id) => vec![id.clone()],
             Screen::Notices | Screen::Assistant => vec![],
-            Screen::Grid => self.settings.popup.tiles().map(|t| t.device.clone()).collect(),
+            Screen::Grid => self.settings.popup.tiles().map(|t| t.device.clone()).chain(self.settings.popup.held().map(|h| h.device.clone())).collect(),
         }
     }
 
@@ -1053,7 +1056,9 @@ impl App {
     /// Brings icon, panel and Settings up to date.
     pub fn refresh(&mut self) {
         // (this PC is looked at for Home Assistant, and for its tiles on the popup)
-        let own = self.settings.popup.tiles().any(|t| t.card.is_some() || pc_core::is_own(&t.device)) && (panel::is_open() || self.settings_open());
+        let popup = &self.settings.popup;
+        let own = popup.tiles().any(|t| t.card.is_some() || pc_core::is_own(&t.device)) || popup.held().any(|h| pc_core::is_own(&h.device));
+        let own = own && (panel::is_open() || self.settings_open());
         pc::shares(&self.settings.pc, self.needs_programs(), own && self.settings.popup.tile("pc:media").is_some());
         pc::watch(self.is_online() || own || self.holds_back() || self.has_autos() || self.settings_open());
         self.set_ears();
@@ -1179,7 +1184,8 @@ impl App {
             None if pc_core::is_own(&t.device) => vec![self.device(&t.device)],
             None => vec![],
         };
-        self.settings.popup.tiles().flat_map(of).collect()
+        let held = self.settings.popup.held().filter(|h| pc_core::is_own(&h.device)).map(|h| self.device(&h.device));
+        self.settings.popup.tiles().flat_map(of).chain(held).collect()
     }
 
     /// Something for this PC itself.
@@ -1309,7 +1315,7 @@ impl App {
     }
 
     /// A slider can open a garage door too: then the question comes first, and the slider goes back.
-    fn asks_to_open(&mut self, device: &str, level: u8) -> bool {
+    pub(super) fn asks_to_open(&mut self, device: &str, level: u8) -> bool {
         let stands = self.home.known().find(|k| k.0 == device).and_then(|k| k.1.level).unwrap_or(0);
         let Some((action, _)) = self.level(device, level).filter(|_| level > stands) else { return false };
         if !self.asks(device, &action) {
@@ -1322,8 +1328,13 @@ impl App {
         true
     }
 
+    /// What was left to send of a slider no longer counts.
+    pub(super) fn end_slide(&mut self, device: &str) {
+        self.slide = self.slide.take().filter(|s| s.0 != device);
+    }
+
     /// While a slider moves, only some of its steps are sent, and always the last one.
-    fn slide(&mut self, device: String, level: u8, done: bool) {
+    pub(super) fn slide(&mut self, device: String, level: u8, done: bool) {
         let now = sys::mono_ms();
         if let Some(id) = device.strip_prefix(TOGETHER) {
             if self.together.as_ref().is_none_or(|t| t.0 != id) {
@@ -1384,7 +1395,7 @@ impl App {
         self.steps.insert(device, (action, now + STEP_MS));
     }
 
-    fn on_panel(&mut self, a: Act) {
+    pub(super) fn on_panel(&mut self, a: Act) {
         self.note = None;
         let talk = matches!(a, Act::Assistant | Act::Ask(_) | Act::Listen | Act::StartOver | Act::Mute | Act::Moved(..));
         // (the words of an answer are controls)
@@ -1395,6 +1406,9 @@ impl App {
         // (a list closes with what is chosen in it, unless there may be more to choose)
         let stays = self.list_stays(&a);
         let list = self.list.take();
+        if self.at_table() && matches!(a, Act::Slide { done: true, .. } | Act::Nudge { .. } | Act::Step { .. }) {
+            self.table = Some(self.page);
+        }
         match a {
             Act::Open { device } => self.open_device(device),
             Act::Back => self.screen = Screen::Grid,
@@ -1453,8 +1467,18 @@ impl App {
                 if action == Action::Press("run") && !is_button(&device) {
                     self.ran = Some((device.clone(), sys::mono_ms() + RAN_MS));
                 }
+                if self.at_table() {
+                    // (a card that lays out all of it: there is nothing new to save)
+                    self.table = Some(self.page).filter(|_| !matches!(action, Action::Press("run" | "stop")));
+                }
                 self.act(&device, action);
             }
+            Act::Lay { device, across, high, done } => {
+                self.lay_card(device, across, high, done);
+                // (a question may have come up)
+                return self.refresh();
+            }
+            Act::Keep => self.keep_table(),
             Act::Step { device, up } => self.step(device, up),
             Act::List(l) => self.list = Some(l),
             Act::NotNow => {}
