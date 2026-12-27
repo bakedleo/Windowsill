@@ -1530,7 +1530,7 @@ async def test_assistant_typed_and_spoken(s, pc):
     answer = (await until_over(pc))[-1]
     assert (answer["event"], answer["seq"]) == ("answer", 5), answer
     assert answer["text"]
-    assert answer["changed"] == []
+    assert answer["changed"] == [s.ids["light.plain_light"]]
     await s.home.wait_state("light.plain_light", "on")
     await s.home.call("light.turn_off", "light.plain_light")
     # not a question
@@ -1608,6 +1608,56 @@ async def test_what_the_assistant_changed(s, pc):
     finally:
         await s.home.call("switch.turn_off", "switch.heater")
         await allow_assistant(s, False)
+
+
+async def test_a_device_the_assistant_changed_may_be_set(s, pc):
+    plain = s.ids["light.plain_light"]
+
+    async def on(seq: int) -> None:
+        command = {
+            "type": "command",
+            "seq": seq,
+            "id": plain,
+            "action": "turn_on",
+            "data": {"brightness": 40},
+        }
+        await pc.ws.send_json(command)
+
+    async def refused(seq: int) -> bool:
+        await on(seq)
+        while (m := await pc.read("result"))["seq"] != seq:
+            pass
+        return m.get("error") == "refused"
+
+    await s.home.call("light.turn_on", "light.plain_light")
+    await allow_assistant(s, True)
+    try:
+        assert await refused(60)
+        await pc.ws.send_json(
+            {"type": "assist", "seq": 61, "text": "Turn off the Plain Light", "fresh": True}
+        )
+        # what it is like comes before the answer
+        while (m := await pc.read("state"))["id"] != plain:
+            pass
+        assert (m["device"]["name"], m["device"]["kind"]) == ("Plain Light", "light")
+        assert m["device"]["room"]
+        assert (await until_over(pc))[-1]["changed"] == [plain]
+        await s.home.wait_state("light.plain_light", "off")
+        assert not await refused(62)
+        await s.home.wait_state("light.plain_light", "on")
+        # it is still in no room of the PC, and no other device came within reach
+        assert all(plain not in r["devices"] for r in pc.rooms)
+        other = {"type": "command", "seq": 63, "id": "lock.front_door", "action": "unlock"}
+        await pc.ws.send_json(other)
+        while (m := await pc.read("result"))["seq"] != 63:
+            pass
+        assert m["error"] == "refused"
+        # only as long as the PC may use the assistant
+        await allow_assistant(s, False)
+        assert await refused(64)
+    finally:
+        await allow_assistant(s, False)
+        await s.home.call("light.turn_off", "light.plain_light")
 
 
 async def test_speech(s, pc):

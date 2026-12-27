@@ -302,6 +302,18 @@ impl Default for Demo {
                 home.devices.insert(id.into(), d);
             }
         }
+        // (one that is not shared with this PC, but the assistant reaches it)
+        let cabinet = Device {
+            kind: "light".into(),
+            name: "Office Cabinet".into(),
+            room: s("Office"),
+            available: true,
+            on: Some(true),
+            can_dim: true,
+            brightness: Some(60),
+            ..Default::default()
+        };
+        home.devices.insert("light.cabinet".into(), cabinet);
         // (test hook: a large home, this many times the usual one)
         let times = std::env::var("WINDOWSILL_TIMES").ok().and_then(|n| n.parse().ok()).unwrap_or(1);
         for n in 2..=times {
@@ -322,7 +334,7 @@ impl Default for Demo {
 
 impl Demo {
     pub fn everything(&self) -> FromHome {
-        FromHome::Rooms { rooms: self.rooms.clone(), devices: self.devices.clone() }
+        FromHome::Rooms { rooms: self.rooms.clone(), devices: self.devices.iter().filter(|(_, d)| d.room.is_none()).map(|(id, d)| (id.clone(), d.clone())).collect() }
     }
 
     fn change(&mut self, id: &str, name: &str, data: &Value) -> Option<FromHome> {

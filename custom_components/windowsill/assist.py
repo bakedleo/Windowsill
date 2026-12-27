@@ -35,8 +35,9 @@ _TROUBLE = {
 _NO_ANSWER = "The assistant did not answer"
 
 type Send = Callable[[dict[str, Any]], None]
-# What a PC calls an entity that is shared with it.
-type Shared = Callable[[str], str | None]
+# What a PC calls those of these entities that it can set, now that the assistant has set them for it. The
+# second list: those of them that the assistant names itself. (The others changed along with them.)
+type Lend = Callable[[list[str], list[str]], list[str]]
 
 
 @callback
@@ -91,11 +92,11 @@ async def _pieces(sound: bytes) -> AsyncGenerator[bytes]:
 class Talk:
     """What a connected PC says to the assistant. One question at a time: a new one ends the one before."""
 
-    def __init__(self, hass: HomeAssistant, send: Send, shared: Shared) -> None:
+    def __init__(self, hass: HomeAssistant, send: Send, lend: Lend) -> None:
         """Start without a conversation."""
         self._hass = hass
         self._send = send
-        self._shared = shared
+        self._lend = lend
         self._conversation: str | None = None
         self._seq = 0
         self._task: asyncio.Task[None] | None = None
@@ -213,6 +214,7 @@ class Talk:
         context = Context()
         # The devices the assistant has set, in this order. (A script it runs has the same context.)
         changed: dict[str, None] = {}
+        named: dict[str, None] = {}
 
         @callback
         def set_by_it(event: Event[EventStateChangedData]) -> None:
@@ -238,9 +240,10 @@ class Talk:
                 delta = data.get("chat_log_delta") or {}
                 if delta.get("role") == "tool_result":
                     result = delta.get("result")
-                    changed.update(
+                    named.update(
                         dict.fromkeys(_acted_on(result.get("data") if isinstance(result, dict) else None))
                     )
+                    changed.update(named)
                 if delta.get("role") == "assistant":
                     say("part", text="", first=True)
                 if isinstance(delta.get("content"), str) and delta.get("role", "assistant") == "assistant":
@@ -249,13 +252,13 @@ class Talk:
                 output = data["intent_output"]
                 self._conversation = output.get("conversation_id")
                 speech = output["response"].get("speech", {}).get("plain", {}).get("speech") or ""
-                changed.update(dict.fromkeys(_acted_on(output["response"])))
+                named.update(dict.fromkeys(_acted_on(output["response"])))
+                changed.update(named)
                 say(
                     "answer",
                     text=speech,
                     more=output.get("continue_conversation") is True,
-                    # (the PC only knows what is shared with it)
-                    changed=[ref for e in changed if (ref := self._shared(e))],
+                    changed=self._lend(list(changed), list(named)),
                 )
             elif event.type is Event.ERROR:
                 LOGGER.debug("The assistant: %s", data)

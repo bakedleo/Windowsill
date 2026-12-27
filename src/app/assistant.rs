@@ -84,7 +84,7 @@ impl App {
                 Tap::Click => click(id, &d),
                 Tap::List => Some(Act::List(List::Device(id.clone()))),
             };
-            let slide = said::slide(&d).filter(|_| word.is_none_or(Word::slides));
+            let slide = said::slide(&d).filter(|_| word.is_none_or(|w| w.slides(&d)));
             Some(LiveWord {
                 at: word.map(|w| w.at.clone()),
                 name: self.name_of(id, &d),
@@ -98,13 +98,13 @@ impl App {
         words.filter_map(live).collect()
     }
 
-    /// What the assistant has set, for the answer that says so.
+    /// What the assistant has set, shared with this PC or not, for the answer that says so.
     fn known(&self, ids: &[String]) -> Vec<Known> {
         let one = |id: &String| {
             let device = self.device(id).filter(said::has_value)?;
-            let (name, room) = (self.name_of(id, &device), self.room_of(id).unwrap_or(""));
+            let (name, room) = (self.name_of(id, &device), self.room_of(id).or(device.room.as_deref()).unwrap_or("").to_string());
             let mut names = vec![name.clone(), device.name.clone()];
-            names.push(short_name(&device.name, room).into());
+            names.push(short_name(&device.name, &room).into());
             names.push(format!("{room} {name}"));
             Some(Known { id: id.clone(), names, device })
         };

@@ -15,7 +15,7 @@
       "initiate_flow": { "user": "Add PC", "reconfigure": "Change PC" },
       "entry_type": "PC",
       "step": {
-        "reconfigure": { "title": "Change PC", "data": { "name": "Name", "assistant": "Use the assistant on this PC" }, "data_description": { "assistant": "Whoever sits at the PC can then ask Home Assistant's assistant, and have it do everything it can do. That includes devices you have not shared with the PC. What the assistant can reach is under Settings > Voice assistants > Expose." } }
+        "reconfigure": { "title": "Change PC", "data": { "name": "Name", "assistant": "Use the assistant on this PC" }, "data_description": { "assistant": "Whoever sits at the PC can then ask Home Assistant's assistant, and have it do everything it can do. That includes devices you have not shared with the PC; one it has just changed can then also be set in its answer. What the assistant can reach is under Settings > Voice assistants > Expose." } }
       },
       "progress": {
         "wait_for_pc": "Open Windowsill on the PC and enter this code.\n\n# {code}\n\nIt works once and expires in 10 minutes. Waiting for the PC."

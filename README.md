@@ -91,7 +91,8 @@ microphone goes on again. See [Assistant](#assistant) for how to turn it on.
 
 When the assistant has set something, its answer stays in touch with the devices: "The ceiling light is at **70%**" shows
 how bright the light is now. Drag such a word left or right to change it, or click it to turn the device on or off. What
-the answer does not mention is listed below it. This works for the devices shared with this PC.
+the answer does not mention is listed below it. This works for every device the assistant changes, also for those that are
+not shared with this PC.
 
 <p><img src="docs/assistant.png" alt="The assistant: questions on the right, answers with the values of devices as controls on the left, a field to type in and a microphone below" width="280"></p>
 

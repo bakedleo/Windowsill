@@ -6,13 +6,27 @@ from dataclasses import dataclass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_DEVICE_CLASS
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import area_registry as ar, entity_registry as er
 
 from .const import CONF_DEVICES, CONF_ICON, CONF_PCS, CONF_POSITION, SUBENTRY_ROOM
 from .kinds import KINDS, SUGGESTED_CLASSES, kind_of
 from .names import name_of
 
 ORDER = list(KINDS)
+# Other devices may be built on these: they change along with them.
+HELPERS = {"input_boolean", "input_number", "input_select"}
+# These have nothing to set, or are over as soon as they have begun. (And a camera is only seen where it is shared.)
+NOT_LENT = {
+    "binary_sensor",
+    "button",
+    "camera",
+    "event",
+    "input_button",
+    "scene",
+    "script",
+    "sensor",
+    "weather",
+}
 
 
 @dataclass(frozen=True)
@@ -76,6 +90,27 @@ def rooms_for(hass: HomeAssistant, entry: ConfigEntry, pc: str) -> list[SharedRo
         )
         for s in rooms
     ]
+
+
+@callback
+def lendable(hass: HomeAssistant, entity_id: str) -> SharedDevice | None:
+    """Return a device that a PC may set after its assistant did, although it is not shared with it."""
+    registry = er.async_get(hass)
+    device = resolve(registry, device_ref(registry, entity_id))
+    if device is None or device.kind in NOT_LENT or hass.states.get(entity_id) is None:
+        return None
+    # (the hidden half of another one)
+    entry = registry.async_get(entity_id)
+    return None if entry and entry.hidden_by else device
+
+
+@callback
+def area_name(hass: HomeAssistant, entity_id: str) -> str | None:
+    """Return the name of the area a device is in."""
+    entry = er.async_get(hass).async_get(entity_id)
+    area_id = er.async_get_effective_area_id(hass, entry) if entry else None
+    area = ar.async_get(hass).async_get_area(area_id) if area_id else None
+    return area.name if area else None
 
 
 @callback

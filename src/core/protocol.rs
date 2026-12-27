@@ -152,6 +152,8 @@ pub struct Tilt {
 pub struct Device {
     pub kind: String,
     pub name: String,
+    /// Where it is, if it is in no shared room: the assistant has set it.
+    pub room: Option<String>,
     pub icon: Option<String>,
     pub available: bool,
     /// What sort of its kind it is, such as "temperature".

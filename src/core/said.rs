@@ -49,7 +49,7 @@ pub struct Word {
     form: Form,
     /// It began with a capital letter.
     capital: bool,
-    /// It comes before the name ("Turned off the lamp"): there is only room for one of two words.
+    /// It comes before the name ("Turned off the lamp"): one of two words has to stay there, with a number behind it.
     before: bool,
 }
 
@@ -152,13 +152,14 @@ impl Word {
             Form::Mode => mode(d).unwrap_or_else(|| word(d)).to_lowercase(),
             Form::Pair(i, was) => {
                 let (yes, no, _) = PAIRS[*i];
-                let level = tiles::level(d).map(|l| l.0).filter(|l| !self.before && Some(*l) != *was && !matches!(d.kind.as_str(), "media_player"));
+                let level = tiles::level(d).map(|l| l.0).filter(|l| Some(*l) != *was && !matches!(d.kind.as_str(), "media_player"));
+                // ("Closed the blinds" does not become "Open the blinds")
+                let yes = if self.before && yes == "open" { "opened" } else { yes };
                 match (is_first(*i, d), level) {
                     (false, _) => no.into(),
+                    (true, Some(l)) if self.before => format!("{yes} ({})", speed(d).map_or_else(|| format!("{l}%"), |s| s.to_lowercase())),
                     (true, Some(l)) if yes == "on" => format!("{l}%"),
                     (true, Some(l)) if l < 100 => format!("{l}% open"),
-                    // ("Closed the blinds" does not become "Open the blinds")
-                    _ if self.before && yes == "open" => "opened".into(),
                     _ => yes.into(),
                 }
             }
@@ -170,8 +171,9 @@ impl Word {
         }
     }
 
-    pub fn slides(&self) -> bool {
-        !matches!((&self.form, self.before), (Form::Pair(..), true) | (Form::Mode, _))
+    /// Whether it can be dragged: what the slider sets has to be seen in it.
+    pub fn slides(&self, d: &Device) -> bool {
+        !matches!((&self.form, d.kind.as_str()), (Form::Pair(..), "media_player") | (Form::Mode, _))
     }
 
     pub fn tap(&self, d: &Device) -> Tap {
@@ -408,14 +410,16 @@ mod tests {
         let lamp = light("Lamp", 70);
         assert_eq!(now("Lamp at 70 percent", &lamp, &light("Lamp", 55)), "55 percent");
         assert_eq!(now("Lamp at 70%", &lamp, &light("Lamp", 0)), "off");
-        // on stays on until it is changed; before the name there is no room for a number
+        // on stays on until it is changed; before the name the number is only added
         assert_eq!(now("The lamp is on", &lamp, &lamp), "on");
         assert_eq!(now("The lamp is on", &lamp, &light("Lamp", 55)), "55%");
-        assert_eq!(now("Turned on the lamp", &lamp, &light("Lamp", 55)), "on");
+        assert_eq!(now("Turned on the lamp", &lamp, &lamp), "on");
+        assert_eq!(now("Turned off the lamp", &light("Lamp", 0), &light("Lamp", 55)), "on (55%)");
+        assert_eq!(now("Turned off the fan", &fan(0), &fan(66)), "on (medium)");
         assert_eq!(now("Turned on the lamp", &lamp, &light("Lamp", 0)), "off");
         assert_eq!(now("Fan: Medium", &fan(66), &fan(33)), "Low");
         assert_eq!(now("Fan: Medium", &fan(66), &fan(0)), "Off");
-        assert_eq!(now("Closed the blinds", &cover("Blinds", "closed", 0), &cover("Blinds", "open", 30)), "Opened");
+        assert_eq!(now("Closed the blinds", &cover("Blinds", "closed", 0), &cover("Blinds", "open", 30)), "Opened (30%)");
         assert_eq!(now("The blinds are open", &cover("Blinds", "open", 100), &cover("Blinds", "open", 30)), "30% open");
         let mut warm = thermostat();
         warm.device.target = Some(71.5);

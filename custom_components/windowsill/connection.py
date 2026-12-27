@@ -16,6 +16,7 @@ from homeassistant.core import (
     callback,
 )
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
 
 from .assist import LONGEST_QUESTION, Talk, offers
@@ -27,7 +28,7 @@ from .kinds import KINDS, BadCommand, describe, service_call, when
 from .link import SEND_TIMEOUT, PcLink
 from .music import describe_group, group_call, with_age
 from .pc import read_report
-from .sharing import SharedDevice, SharedRoom, device_name, rooms_for
+from .sharing import HELPERS, SharedDevice, SharedRoom, area_name, device_name, lendable, resolve, rooms_for
 from .speech import LONGEST as LONGEST_SPEECH, Speech, has_voice
 from .video import Outbox, Watches, still
 from .words import load_icons
@@ -37,23 +38,27 @@ MAX_RUNNING_COMMANDS = 20
 LASTING = {"open", "unlocked", "on"}
 # (a cover is a few dozen KB; one far larger is not worth the wait)
 MAX_PICTURE = 2_000_000
+# So many devices that are not shared stay within reach after the assistant has set them.
+MOST_LENT = 100
 
 
 class Connection(PcLink):
-    """One connected PC. It sees the devices shared with it and nothing else."""
+    """One connected PC. It sees the devices shared with it, those its assistant has set, and nothing else."""
 
     def __init__(self, hub: Hub, pc: str, name: str, ws: web.WebSocketResponse) -> None:
         """Take over a socket whose PC has shown its key."""
         super().__init__(hub, pc, name, ws)
         self._rooms: list[SharedRoom] = []
         self._devices: dict[str, SharedDevice] = {}
+        # What the assistant has set for this PC without being shared with it, the latest last.
+        self._lent: dict[str, SharedDevice] = {}
         self._by_entity: dict[str, str] = {}
         self._untrack: Callable[[], None] | None = None
         # What still has to be sent. A device that changes ten times before it is sent goes out once.
         self._rooms_due = True
         self._devices_due: dict[str, None] = {}
         self._commands: set[asyncio.Task[None]] = set()
-        self._talk = Talk(self._hass, self._say, lambda entity_id: self._by_entity.get(entity_id))
+        self._talk = Talk(self._hass, self._say, self._lend)
         self._outbox = Outbox(self._wake.set)
         self._watches = Watches(self._hass, self._outbox, self._say)
         self._speech = Speech(self._hass, self._outbox)
@@ -91,6 +96,7 @@ class Connection(PcLink):
         """End the connection. From here on, nothing the PC asks for is done."""
         super().close(reason)
         self._devices = {}
+        self._lent = {}
         self._rooms = []
         self._talk.stop()
         self._speech.stop()
@@ -112,31 +118,77 @@ class Connection(PcLink):
     def refresh(self) -> None:
         """Look again at what is shared with this PC."""
         if self._closing is None:
-            self._share()
-            self._assist_due = True
             if not self._hub.may_use_assistant(self.pc):
+                self._lent = {}
                 self._talk.stop()
                 self._speech.stop()
+            self._share()
+            self._assist_due = True
+
+    @callback
+    def _device(self, ref: Any) -> SharedDevice | None:
+        """Return a device that this PC may see and set."""
+        return (self._devices.get(ref) or self._lent.get(ref)) if isinstance(ref, str) else None
+
+    @callback
+    def _lend(self, entities: list[str], named: list[str]) -> list[str]:
+        """Let the PC set what its assistant has just set. Return what it calls those devices.
+
+        `named`: those the assistant says it has set, and not only what changed along with them.
+        """
+        shared = {d.entity_id: d for d in self._devices.values()}
+        if self._closing is not None or not self._hub.may_use_assistant(self.pc):
+            return []
+        found = [d for e in entities if (d := shared.get(e) or lendable(self._hass, e))]
+        # (a group stands for what is in it)
+        states = [self._hass.states.get(d.entity_id) for d in found]
+        inside = {e for s in states if s for e in s.attributes.get(ATTR_ENTITY_ID) or ()}
+        found = [d for d in found if d.entity_id in shared or d.entity_id not in inside]
+        # (nor what a device is built on)
+        behind = [
+            d for d in found if d.kind in HELPERS and d.entity_id not in shared and d.entity_id not in named
+        ]
+        if len(behind) < len(found):
+            found = [d for d in found if d not in behind]
+        for d in found:
+            if d.entity_id not in shared:
+                self._lent.pop(d.ref, None)
+                self._lent[d.ref] = d
+                self._devices_due[d.ref] = None
+        for ref in list(self._lent)[:-MOST_LENT]:
+            del self._lent[ref]
+        self._track()
+        return [d.ref for d in found]
+
+    @callback
+    def _track(self) -> None:
+        """Listen to the devices this PC knows."""
+        entities = {d.entity_id: ref for ref, d in (self._lent | self._devices).items()}
+        if entities == self._by_entity:
+            return
+        if self._untrack:
+            self._untrack()
+        self._untrack = (
+            async_track_state_change_event(self._hass, list(entities), self._state_changed)
+            if entities
+            else None
+        )
+        self._by_entity = entities
 
     @callback
     def _share(self) -> None:
         rooms = rooms_for(self._hass, self._hub.entry, self.pc)
         devices = {d.ref: d for room in rooms for d in room.devices}
-        entities = {d.entity_id: ref for ref, d in devices.items()}
-        if entities != self._by_entity:
-            if self._untrack:
-                self._untrack()
-            self._untrack = (
-                async_track_state_change_event(self._hass, list(entities), self._state_changed)
-                if entities
-                else None
-            )
+        registry = er.async_get(self._hass)
+        # (one may have been shared, renamed or removed since)
+        self._lent = {ref: d for ref in self._lent if ref not in devices and (d := resolve(registry, ref))}
         if rooms != self._rooms:
             self._rooms_due = True
         else:
             # a name may be new
-            self._devices_due.update(dict.fromkeys(devices))
-        self._rooms, self._devices, self._by_entity = rooms, devices, entities
+            self._devices_due.update(dict.fromkeys((*devices, *self._lent)))
+        self._rooms, self._devices = rooms, devices
+        self._track()
         self._watches.keep(devices)
         self._wake.set()
 
@@ -144,7 +196,7 @@ class Connection(PcLink):
     def _state_changed(self, event: Event[EventStateChangedData]) -> None:
         if ref := self._by_entity.get(event.data["entity_id"]):
             self._devices_due[ref] = None
-            if self._devices[ref].kind == "media_player":
+            if ref in self._devices and self._devices[ref].kind == "media_player":
                 # who can play with whom may have changed
                 self._devices_due.update(
                     {r: None for r, d in self._devices.items() if d.kind == "media_player"}
@@ -164,16 +216,20 @@ class Connection(PcLink):
             out["since"] = state.last_changed.timestamp()
         if device.kind == "event" and (rang := when(state)):
             out["since"] = rang
-        if device.kind == "media_player":
+        if device.ref not in self._devices:
+            # (no shared room says where it is)
+            if room := area_name(self._hass, device.entity_id):
+                out["room"] = room
+        elif device.kind == "media_player":
             out |= describe_group(self._hass, device, self._devices)
         return out
 
     def _next_messages(self, sent: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         """Take what is due. `sent`: what the PC knows already."""
-        out, self._replies = self._replies, []
+        out: list[dict[str, Any]] = []
         if self._rooms_due:
             sent.clear()
-            sent.update({ref: self._describe(d) for ref, d in self._devices.items()})
+            sent.update({ref: self._describe(d) for ref, d in (self._devices | self._lent).items()})
             out.append(
                 {
                     "type": "rooms",
@@ -191,7 +247,7 @@ class Connection(PcLink):
             )
         else:
             for ref in self._devices_due:
-                if (device := self._devices.get(ref)) is None:
+                if (device := self._device(ref)) is None:
                     continue
                 now = self._describe(device)
                 if sent.get(ref) != now:
@@ -199,6 +255,9 @@ class Connection(PcLink):
                     out.append({"type": "state", "id": ref, "device": with_age(now)})
         self._rooms_due = False
         self._devices_due = {}
+        # (after the devices: an answer of the assistant is about how they are now)
+        out += self._replies
+        self._replies = []
         if self._assist_due:
             self._assist_due = False
             may = self._hub.may_use_assistant(self.pc)
@@ -438,7 +497,7 @@ class Connection(PcLink):
             self._reply(seq)
 
     def _calls(self, message: dict[str, Any]) -> list[tuple[str, str, dict[str, Any]]]:
-        """Return the service calls for a request, all of them on shared devices."""
+        """Return the service calls for a request, all of them on devices this PC may set."""
         action = message.get("action")
         if action == "all_off":
             room = next((r for r in self._rooms if r.room_id == message.get("room")), None)
@@ -455,11 +514,10 @@ class Connection(PcLink):
                 ):
                     by_service.setdefault((d.kind, service), []).append(d.entity_id)
             return [(*to, {ATTR_ENTITY_ID: ids}) for to, ids in by_service.items()]
-        ref = message.get("id")
-        device = self._devices.get(ref) if isinstance(ref, str) else None
+        device = self._device(message.get("id"))
         if device is None:
             raise BadCommand("no such device")
-        if device.kind == "media_player" and action == "group":
+        if device.kind == "media_player" and action == "group" and device.ref in self._devices:
             service, data = group_call(self._hass, device, self._devices, message.get("data", {}))
             return [(device.kind, service, data)]
         service, data = service_call(
