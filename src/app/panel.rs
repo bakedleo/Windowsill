@@ -669,7 +669,7 @@ fn plan(state: &State, s: f32, p: &Palette, floats: bool, typed: bool) -> Plan {
             y += 164.0;
         }
         View::Grid { hand: Some(hand), .. } => {
-            let table = Table { w: width, h: height - head - state.foot() };
+            let table = hand.table(width, height - head - state.foot());
             m.hand(p, hand, table, |id| state.online || is_own(id) || is_button(id));
         }
         View::Grid { tiles, .. } => {
@@ -896,7 +896,11 @@ impl Panel {
     }
 
     fn table(&self) -> Table {
-        Table { w: self.plan.w as f32 / self.s, h: self.view_height() as f32 / self.s }
+        let (w, h) = (self.plan.w as f32 / self.s, self.view_height() as f32 / self.s);
+        match &self.state.view {
+            View::Grid { hand: Some(hand), .. } => hand.table(w, h),
+            _ => Table { w, h, marked: false },
+        }
     }
 
     /// The held card follows the mouse. What that means for its device, if it is a new place.
@@ -921,7 +925,7 @@ impl Panel {
         let c = self.sheet.carry.as_mut()?;
         let card = hand.cards.iter().find(|h| h.id == c.id)?;
         let device = card.device.as_ref()?;
-        let level = windowsill::core::tiles::level(device).and(high);
+        let level = high.filter(|h| windowsill::core::hand::slider(device, *h).is_some());
         c.face = card.face(&pal, &hand.colors, high.map_or(Lies::Hand, |_| Lies::Table(level)));
         (high != before && high.is_some()).then(|| Act::Lay { device: c.id.clone(), across: table.across(px), high, done: false })
     }

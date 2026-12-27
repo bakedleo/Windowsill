@@ -37,7 +37,7 @@ under *Popup*.
 
 A page can show cards in place of tiles: choose *Cards* under *This Page*. What is off waits in your hand at the bottom,
 what is on lies on the table, and the higher a card lies, the brighter, louder or further open it is. Drag a card or click
-it. *Save as Card* keeps the whole table as one new card, and playing that card brings it all back. Each page of cards can
+it. A fan with a few speeds goes from L to H at the right edge. *Save as Card* keeps the whole table as one new card, and playing that card brings it all back. Each page of cards can
 have its own colors for the table, the hand, the cards and the icons, under *Colors*.
 
 <p><img src="docs/hand.png" alt="A page of cards: lights, blinds and the volume on the table, the rest in the hand" width="600"></p>

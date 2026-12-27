@@ -75,6 +75,17 @@ pub struct Carry {
     pub face: Face,
 }
 
+impl Hand {
+    /// How many speeds the devices have that have only a few.
+    fn speeds(&self) -> impl Iterator<Item = (&str, u32)> {
+        self.cards.iter().filter_map(|c| Some((c.id.as_str(), hand::few(c.device.as_ref()?).filter(|n| *n > 1)?)))
+    }
+
+    pub fn table(&self, w: f32, h: f32) -> Table {
+        Table { w, h, marked: self.speeds().next().is_some() }
+    }
+}
+
 impl CardView {
     pub fn is_scene(&self) -> bool {
         self.device.as_ref().is_some_and(|d| hand::is_scene(&self.id, d))
@@ -131,8 +142,20 @@ impl Maker {
         for (high, name) in [(100, "100%"), (50, "50%"), (0, "On")] {
             // (the middle of a card is on the line)
             let y = table.y(high);
-            self.put(44.0, y - self.hair() / 2.0, table.w - 52.0, self.hair(), Draw::Dashes { color: mix(middle, full, 0.3), down: false }, None);
+            let wide = table.w - if table.marked { 68.0 } else { 52.0 };
+            self.put(44.0, y - self.hair() / 2.0, wide, self.hair(), Draw::Dashes { color: mix(middle, full, 0.3), down: false }, None);
             self.text(8.0, y - 8.0, 34.0, 16.0, name, 11.0, 600, ink);
+        }
+        if table.marked {
+            let middle_speed = h.speeds().any(|(_, n)| n % 2 == 1);
+            for (high, name) in [(100, "H"), (50, "M"), (0, "L")].into_iter().filter(|m| m.0 != 50 || middle_speed) {
+                self.centered(table.w - 22.0, table.y(high) - 8.0, 16.0, 16.0, name, 11.0, 600, ink);
+            }
+            // (one with more speeds shows them while it is moved)
+            let held = h.speeds().find(|(id, n)| *n > 3 && h.held.as_deref() == Some(*id));
+            for high in held.into_iter().flat_map(|(_, n)| hand::places(n)) {
+                self.put(table.w - 32.0, table.y(high) - 1.0, 8.0, 2.0, Draw::Box { color: ink, border: None, radius: 1.0, hot: None }, None);
+            }
         }
         // where the hand is
         let tray = table.hand();

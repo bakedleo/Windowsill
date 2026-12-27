@@ -2,7 +2,6 @@
 
 use crate::core::appearance::{contrast, mix};
 use crate::core::button::{choices, is_button, Step};
-use crate::core::home::{at_step, speeds};
 use crate::core::pc::is_own;
 use crate::core::protocol::{Action, Device};
 use crate::core::tiles;
@@ -17,6 +16,8 @@ const LEAST: u8 = 1;
 /// Between the edges of the table and the middle of a card. (Left of the cards is how high they lie.)
 const LEFT: f32 = 78.0;
 const RIGHT: f32 = 40.0;
+/// With the marks for speeds there.
+const RIGHT_MARKED: f32 = 58.0;
 const TOP: f32 = 66.0;
 /// Between the lower edge and the middle of the card in the middle of the hand.
 const HELD: f32 = 72.0;
@@ -141,6 +142,21 @@ pub fn plays(id: &str, d: &Device) -> bool {
     }
 }
 
+/// How many speeds a device has, if they are few enough to have a place each.
+pub fn few(d: &Device) -> Option<u32> {
+    d.steps.filter(|n| d.kind == "fan" && (1..=20).contains(n))
+}
+
+/// Which of its few speeds that is, from 1.
+fn speed(level: u8, n: u32) -> u32 {
+    ((level as u32 * n + 50) / 100).clamp(1, n)
+}
+
+/// Where the speeds of a device with so many lie: the lowest at the bottom, the highest at the top.
+pub fn places(n: u32) -> impl Iterator<Item = u8> {
+    (0..n).map(move |i| (100 * i + (n - 1) / 2).checked_div(n - 1).unwrap_or(0) as u8)
+}
+
 /// How far a cover is open. Slats that close both ways are the higher, the nearer they are to where they are open.
 fn openness(d: &Device, level: u8) -> u8 {
     let Some(t) = d.only_tilt() else { return level };
@@ -165,11 +181,21 @@ pub fn lies(d: &Device) -> Lies {
             level => high(level),
         },
         ("light", Some((level, _))) if d.on == Some(true) => high(level.max(1)),
-        ("fan", Some((level, _))) => high(level),
+        ("fan", Some((0, _))) => Lies::Hand,
+        ("fan", Some((level, _))) => match few(d) {
+            Some(1) => Lies::Table(None),
+            Some(n) => Lies::Table(places(n).nth(speed(level, n) as usize - 1)),
+            None => high(level),
+        },
         ("cover" | "valve", None) => on(matches!(d.state.as_deref(), Some("open" | "opening"))),
         ("lock", _) => on(matches!(d.state.as_deref(), Some("unlocked" | "unlocking" | "open" | "opening" | "jammed"))),
         _ => on(d.on == Some(true)),
     }
+}
+
+/// Which of so many speeds lies nearest to there, from 1.
+fn nearest(high: u8, n: u32) -> u32 {
+    places(n).zip(1..).min_by_key(|p| p.0.abs_diff(high)).map_or(1, |p| p.1)
 }
 
 /// What stands on a card.
@@ -185,11 +211,13 @@ pub fn word(d: &Device, lies: Lies) -> String {
         Lies::Hand => off.into(),
         Lies::Table(None) => on.into(),
         Lies::Table(Some(100)) if on == "Open" => on.into(),
-        Lies::Table(Some(level)) => {
-            let near = at_step(level, d.steps).max(1);
-            let speed = speeds(d).into_iter().filter(|_| d.kind == "fan").min_by_key(|s| s.1.abs_diff(near));
-            speed.map_or_else(|| format!("{level}%"), |s| if s.0 == "Medium" { "Med".into() } else { s.0 })
-        }
+        Lies::Table(Some(high)) => match few(d).map(|n| (nearest(high, n), n)) {
+            None => format!("{high}%"),
+            Some((1, 2 | 3)) => "Low".into(),
+            Some((2, 3)) => "Med".into(),
+            Some((_, 2 | 3)) => "High".into(),
+            Some((speed, n)) => format!("{speed} of {n}"),
+        },
     }
 }
 
@@ -197,8 +225,10 @@ pub fn word(d: &Device, lies: Lies) -> String {
 pub fn slider(d: &Device, high: u8) -> Option<u8> {
     let (now, _) = tiles::level(d)?;
     let high = high.clamp(LEAST, 100);
-    Some(match (d.kind.as_str(), d.only_tilt()) {
-        ("fan", _) => at_step(high, d.steps).max(d.steps.filter(|n| *n > 0).map_or(1, |n| (100 / n).max(1) as u8)),
+    Some(match (few(d), d.only_tilt()) {
+        (Some(1), _) => return None,
+        // (rounded down, as Home Assistant names them: 33, 66, 100)
+        (Some(n), _) => (100 * nearest(high, n) / n) as u8,
         (_, Some(t)) => {
             let closed = t.nearest_closed(now) as f32;
             // (one that lies on the table is not closed)
@@ -281,9 +311,16 @@ const ASKEW: [f32; 7] = [-2.2, 1.6, -0.9, 2.8, -1.7, 2.1, 0.8];
 pub struct Table {
     pub w: f32,
     pub h: f32,
+    /// Speeds are marked at its right edge.
+    pub marked: bool,
 }
 
 impl Table {
+    /// How far the middles of the cards go from left to right.
+    fn wide(&self) -> f32 {
+        self.w - LEFT - if self.marked { RIGHT_MARKED } else { RIGHT }
+    }
+
     /// Below this a card is in the hand.
     pub fn hand(&self) -> f32 {
         self.h - (self.h * 0.45).min(170.0)
@@ -305,7 +342,7 @@ impl Table {
     }
 
     pub fn across(&self, x: f32) -> u8 {
-        ((x - LEFT) / (self.w - LEFT - RIGHT) * 100.0).round().clamp(0.0, 100.0) as u8
+        ((x - LEFT) / self.wide() * 100.0).round().clamp(0.0, 100.0) as u8
     }
 
     /// Where a card can be dragged to.
@@ -336,7 +373,7 @@ impl Table {
                 Lies::Table(high) => {
                     // (one that was never moved has its own place, whatever the others do)
                     let across = across.map_or(FREE[i % FREE.len()], f32::from);
-                    Spot { x: LEFT + across.min(100.0) / 100.0 * (self.w - LEFT - RIGHT), y: self.y(high.unwrap_or(0)), turn: ASKEW[i % ASKEW.len()], up: 0.0 }
+                    Spot { x: LEFT + across.min(100.0) / 100.0 * self.wide(), y: self.y(high.unwrap_or(0)), turn: ASKEW[i % ASKEW.len()], up: 0.0 }
                 }
             })
             .collect()
@@ -377,6 +414,26 @@ mod tests {
     }
 
     #[test]
+    fn speeds_are_spread_over_the_table() {
+        let fan = |steps: u32, level: u8| Device { on: Some(level > 0), steps: Some(steps), ..with_level("fan", level) };
+        let at = |steps: u32, level: u8| (lies(&fan(steps, level)), word(&fan(steps, level), lies(&fan(steps, level))));
+        let table = |high: u8, word: &str| (Lies::Table(Some(high)), word.to_string());
+        assert_eq!([33, 66, 100].map(|l| at(3, l)), [table(0, "Low"), table(50, "Med"), table(100, "High")]);
+        assert_eq!([50, 100].map(|l| at(2, l)), [table(0, "Low"), table(100, "High")]);
+        assert_eq!([16, 33, 100].map(|l| at(6, l)), [table(0, "1 of 6"), table(20, "2 of 6"), table(100, "6 of 6")]);
+        assert_eq!((at(3, 0).0, at(1, 100), at(100, 40)), (Lies::Hand, (Lies::Table(None), "On".to_string()), table(40, "40%")));
+        assert_eq!((slider(&fan(1, 100), 50), slider(&fan(100, 40), 7)), (None, Some(7)));
+        // put down where it lies, it stays at its speed
+        for n in 2..=20 {
+            for i in 1..=n {
+                let level = (100 * i / n) as u8;
+                let Lies::Table(Some(high)) = lies(&fan(n, level)) else { panic!() };
+                assert_eq!(slider(&fan(n, 100), high), Some(level), "{i} of {n}");
+            }
+        }
+    }
+
+    #[test]
     fn slats_are_highest_where_they_are_open() {
         let tilt = Some(Tilt { open: 50, closed: vec![0, 100], now: None, set: true, only: true });
         let at = |level: u8| Device { tilt: tilt.clone(), ..with_level("cover", level) };
@@ -404,7 +461,7 @@ mod tests {
     #[test]
     fn cards_have_their_places() {
         for (w, h) in [(362.0, 690.0), (276.0, 252.0), (706.0, 860.0)] {
-            let t = Table { w, h };
+            let t = Table { w, h, marked: false };
             assert!(t.y(100) < t.y(50) && t.y(50) < t.y(1) && t.y(1) < t.hand());
             for high in [1, 5, 20, 50, 77, 100] {
                 assert!(t.high(t.y(high)).unwrap().abs_diff(high) <= 1);
@@ -417,7 +474,7 @@ mod tests {
                 assert!((all[0].x + all[n - 1].x - w).abs() < 0.1);
             }
         }
-        let t = Table { w: 362.0, h: 690.0 };
+        let t = Table { w: 362.0, h: 690.0, marked: false };
         let some = t.lay(&[(Lies::Table(Some(100)), Some(50)), (Lies::Hand, None), (Lies::Table(None), None)], None);
         // each has a place of its own
         let full = t.lay(&[(Lies::Table(Some(100)), None); 7], None);
