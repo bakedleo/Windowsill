@@ -105,18 +105,16 @@ export component FieldBox inherits VerticalLayout {
 // The sliders of a picture.
 export component Levels inherits VerticalLayout {
     in property <AutoLine> line;
+    // one below the other
+    in property <bool> stacked;
     callback level(int, int);
     callback normal();
-    HorizontalLayout {
-        spacing: 26px;
-        Slide { horizontal-stretch: 1; title-width: 104px; title: "Brightness"; value: root.line.now.brightness; shown: root.line.now.brightness + "%"; moved(v) => { root.level(0, v); } }
-        Slide { horizontal-stretch: 1; title-width: 104px; title: "Contrast"; value: root.line.now.contrast; shown: root.line.now.contrast + "%"; moved(v) => { root.level(1, v); } }
-    }
-    HorizontalLayout {
-        spacing: 26px;
-        Slide { horizontal-stretch: 1; title-width: 104px; title: "Gamma"; value: root.line.now.gamma; least: 30; most: 280; middle: 100; shown: floor(root.line.now.gamma / 100) + "." + (mod(root.line.now.gamma, 100) < 10 ? "0" : "") + mod(root.line.now.gamma, 100); moved(v) => { root.level(2, v); } }
-        if root.line.nvidia: Slide { horizontal-stretch: 1; title-width: 104px; title: "Digital Vibrance"; value: root.line.now.vibrance; shown: root.line.now.vibrance + "%"; moved(v) => { root.level(3, v); } }
-        if !root.line.nvidia: Rectangle { horizontal-stretch: 1; }
+    GridLayout {
+        spacing-horizontal: 26px;
+        Slide { row: 0; col: 0; horizontal-stretch: 1; title-width: 104px; title: "Brightness"; value: root.line.now.brightness; shown: root.line.now.brightness + "%"; moved(v) => { root.level(0, v); } }
+        Slide { row: root.stacked ? 1 : 0; col: root.stacked ? 0 : 1; horizontal-stretch: 1; title-width: 104px; title: "Contrast"; value: root.line.now.contrast; shown: root.line.now.contrast + "%"; moved(v) => { root.level(1, v); } }
+        Slide { row: root.stacked ? 2 : 1; col: 0; horizontal-stretch: 1; title-width: 104px; title: "Gamma"; value: root.line.now.gamma; least: 30; most: 280; middle: 100; shown: floor(root.line.now.gamma / 100) + "." + (mod(root.line.now.gamma, 100) < 10 ? "0" : "") + mod(root.line.now.gamma, 100); moved(v) => { root.level(2, v); } }
+        if root.line.nvidia: Slide { row: root.stacked ? 3 : 1; col: root.stacked ? 0 : 1; horizontal-stretch: 1; title-width: 104px; title: "Digital Vibrance"; value: root.line.now.vibrance; shown: root.line.now.vibrance + "%"; moved(v) => { root.level(3, v); } }
     }
     HorizontalLayout { alignment: start; padding-top: 4px; Button { text: "Reset"; clicked => { root.normal(); } } }
 }
@@ -149,15 +147,15 @@ export component PartBody inherits VerticalLayout {
 }
 
 // One of a few, side by side. The chosen one is filled with `tone`.
-export component Pills inherits HorizontalLayout {
+export component Pills inherits FlexboxLayout {
     in property <[string]> names;
     in property <int> now;
     in property <color> tone: Look.accent;
     in property <color> ink: Look.page;
     in property <string> label;
     callback chosen(int);
-    alignment: start;
-    spacing: 6px;
+    spacing-horizontal: 6px;
+    spacing-vertical: 6px;
     for name[i] in root.names: pill := Rectangle {
         property <bool> on: root.now == i;
         height: 34px;

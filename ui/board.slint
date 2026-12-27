@@ -1,15 +1,49 @@
-import { Button, Switch } from "std-widgets.slint";
-import { Look, Icon, Hint, SectionTitle } from "look.slint";
-import { AutoLine, Bar, FieldBox, Levels, Pills } from "fields.slint";
+import { Button, Switch, ScrollView } from "std-widgets.slint";
+import { Look, Icon, Hint, PageTitle, SectionTitle, Tool } from "look.slint";
+import { AutoLine, Bar, FieldBox, Levels, Pills, Typing } from "fields.slint";
 
 // The Patch Bay (src/app/board.rs, which draws the board and knows what is where on it). Places are in pixels of the board.
 export struct BoardRun { time: string, what: string, why: string, stopped: bool, chosen: bool, now: bool }
-export struct BoardShelf { image: image, label: string }
-// seek: what should be in view (-1: nothing). drags: the mouse holds something that may go out of view.
+// lamp: whether it is so now: 1 no, 2 yes (0: it has none)
+export struct BoardShelf { icon: image, label: string, color: color, lamp: int }
+// height: how far down the cards go. seek: what should be in view (-1: nothing). drags: the mouse holds something that may go out of view.
 // What follows is what is chosen. kind: 1 a cable, 2 a card, 3 a box on a cable. join: how its triggers belong together (-1: there is only one). block: there is more in the box.
+// open: its settings are shown, beside the place with x, y and wide. side: that is 1 a trigger, 2 an action, 0 something in the middle.
 export struct BoardView {
     runs: [BoardRun], height: float, seek: float, drags: bool,
-    kind: int, title: string, text: string, said: string, bad: bool, on: bool, trying: bool, join: int, block: bool, color: color, part: AutoLine,
+    kind: int, title: string, name: string, text: string, said: string, bad: bool, on: bool, trying: bool, join: int, block: bool, color: color, part: AutoLine,
+    open: bool, x: float, y: float, wide: float, side: int,
+}
+
+// "List | Patch Bay"
+export component Views inherits Rectangle {
+    in property <bool> board;
+    callback chosen(bool);
+    width: 190px;
+    height: 34px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Look.card-border;
+    background: Look.card;
+    HorizontalLayout {
+        padding: 2px;
+        for name[i] in ["List", "Patch Bay"]: view := Rectangle {
+            property <bool> on: root.board == (i == 1);
+            border-radius: 5px;
+            background: self.on ? Look.accent : (vta.has-hover ? Look.nav-hover : transparent);
+            accessible-role: radio-button;
+            accessible-label: name;
+            accessible-checked: self.on;
+            accessible-action-default => { root.chosen(i == 1); }
+            vta := TouchArea { mouse-cursor: pointer; clicked => { root.chosen(i == 1); } }
+            vfs := FocusScope {
+                focus-on-click: false;
+                key-pressed(e) => { if (e.text == Key.Space || e.text == Key.Return) { root.chosen(i == 1); return accept; } return reject; }
+            }
+            Rectangle { visible: vfs.has-focus; border-radius: 5px; border-width: 2px; border-color: Look.text; }
+            HorizontalLayout { padding-left: 12px; padding-right: 12px; Text { horizontal-stretch: 1; text: name; color: view.on ? Look.page : Look.text; vertical-alignment: center; horizontal-alignment: center; } }
+        }
+    }
 }
 
 component Add inherits Rectangle {
@@ -37,186 +71,136 @@ component Add inherits Rectangle {
     }
 }
 
-export component BoardPage inherits VerticalLayout {
-    in property <BoardView> v;
-    in property <image> image;
-    in property <bool> moves;
-    // 0 the usual, 1 something to click, 2 to take, 3 something is held
-    in property <int> cursor;
-    // how wide the board is, and where it is in the window
-    out property <length> board-width: board.width;
-    out property <length> board-left: board.absolute-position.x;
-    out property <length> board-top: board.absolute-position.y;
-    // 0 down, 1 moves, 2 up, 3 gone
-    callback mouse(int, float, float);
-    callback frame();
-    // a new trigger, or a new action
-    callback add(bool);
-    callback run(int);
-    callback delete();
-    spacing: 14px;
-
-    Timer { interval: 15ms; running: root.moves; triggered => { root.frame(); } }
-
-    board := Rectangle {
-        height: root.v.height * 1px;
-        Image { x: 0; y: 0; source: root.image; width: self.source.width * 1phx; height: self.source.height * 1phx; }
-        keys := FocusScope {
-            focus-on-click: false;
-            key-pressed(e) => { if (e.text == Key.Delete && root.v.kind > 0) { root.delete(); return accept; } return reject; }
-        }
-        ta := TouchArea {
-            mouse-cursor: root.cursor == 1 ? pointer : (root.cursor == 2 ? grab : (root.cursor == 3 ? grabbing : default));
-            pointer-event(e) => {
-                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { keys.focus(); root.mouse(0, self.mouse-x / 1px, self.mouse-y / 1px); }
-                if (e.kind == PointerEventKind.move) { root.mouse(1, self.mouse-x / 1px, self.mouse-y / 1px); }
-                if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) { root.mouse(2, self.mouse-x / 1px, self.mouse-y / 1px); }
-                if (e.kind == PointerEventKind.cancel) { root.mouse(3, 0, 0); }
-            }
-            changed has-hover => { if (!self.has-hover && !self.pressed) { root.mouse(3, 0, 0); } }
-        }
-        Text { x: 16px; y: 11px; text: "When"; font-size: 14px; font-weight: 600; color: Look.text-dim; }
-        Text { x: board.width - 16px - self.width; y: 11px; text: "Then"; font-size: 14px; font-weight: 600; color: Look.text-dim; }
-        Add { x: 66px; y: 6px; label: "Add When"; clicked => { root.add(true); } }
-        Add { x: board.width - 62px - self.width; y: 6px; label: "Add Then"; clicked => { root.add(false); } }
-    }
-    VerticalLayout {
-        spacing: 2px;
-        SectionTitle { text: "What Just Happened"; }
-        Rectangle { height: 4px; }
-        if root.v.runs.length == 0: Hint { text: "No automation was triggered yet."; }
-        for r[i] in root.v.runs: Rectangle {
-            border-radius: 5px;
-            background: r.chosen ? Look.nav-hover : (rta.has-hover ? Look.card-hover : transparent);
-            accessible-role: button;
-            accessible-label: r.time + ", " + r.what + ", " + r.why;
-            accessible-action-default => { root.run(i); }
-            rta := TouchArea { mouse-cursor: pointer; clicked => { root.run(i); } }
-            rfs := FocusScope {
-                focus-on-click: false;
-                key-pressed(e) => { if (e.text == Key.Space || e.text == Key.Return) { root.run(i); return accept; } return reject; }
-            }
-            Rectangle { visible: rfs.has-focus; border-radius: 5px; border-width: 2px; border-color: Look.text; }
-            HorizontalLayout {
-                padding: 6px;
-                padding-left: 8px;
-                spacing: 10px;
-                Text { width: 70px; text: r.time; font-size: 12px; color: Look.text-dim; }
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    Text { min-width: 0px; text: r.what; color: Look.text; wrap: word-wrap; }
-                    Hint { text: r.now ? r.why + ", still running" : r.why; color: r.stopped ? Look.bad : Look.text-dim; }
-                }
-            }
-        }
-    }
-}
-
-component ShelfBox inherits VerticalLayout {
+// Something for a cable: to drag there, or to click for the chosen one.
+component ShelfChip inherits Rectangle {
     in property <BoardShelf> box;
+    in property <bool> tight;
     // where in the window the mouse is. 0: it takes the box, 1: it moves, 2: it lets go, 3: it was only a click
     callback mouse(int, length, length);
     property <bool> holds;
-    alignment: center;
-    spacing: 1px;
-    ground := Rectangle {
-        height: 46px;
-        min-width: 60px;
-        accessible-role: button;
-        accessible-label: root.box.label;
-        accessible-action-default => { root.mouse(3, 0px, 0px); }
-        Image { source: root.box.image; width: self.source.width * 1phx; height: self.source.height * 1phx; opacity: root.holds ? 0.4 : 1; }
-        sfs := FocusScope {
-            focus-on-click: false;
-            key-pressed(e) => { if (e.text == Key.Space || e.text == Key.Return) { root.mouse(3, 0px, 0px); return accept; } return reject; }
+    height: 28px;
+    border-radius: 8px;
+    background: sta.has-hover ? root.box.color.mix(white, 0.82) : root.box.color;
+    opacity: root.holds ? 0.4 : 1;
+    accessible-role: button;
+    accessible-label: root.box.label;
+    accessible-action-default => { root.mouse(3, 0px, 0px); }
+    sfs := FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => { if (e.text == Key.Space || e.text == Key.Return) { root.mouse(3, 0px, 0px); return accept; } return reject; }
+    }
+    Rectangle { visible: sfs.has-focus; border-radius: 8px; border-width: 2px; border-color: Look.text; }
+    HorizontalLayout {
+        padding-left: 7px;
+        padding-right: 7px;
+        spacing: 4px;
+        if !root.tight: VerticalLayout { alignment: center; Image { width: 15px; height: 15px; source: root.box.icon; colorize: #10181c; } }
+        Text { text: root.box.label; font-size: 12px; font-weight: 600; color: #10181c; vertical-alignment: center; }
+        if root.box.lamp > 0: VerticalLayout {
+            alignment: center;
+            Rectangle { width: 10px; height: 10px; border-radius: 5px; background: #10181c; Rectangle { width: 7px; height: 7px; border-radius: 3.5px; background: root.box.lamp == 2 ? #4dff9a : #ff4a4a; } }
         }
-        Rectangle { visible: sfs.has-focus; border-radius: 7px; border-width: 2px; border-color: Look.text; }
-        sta := TouchArea {
-            mouse-cursor: root.holds ? grabbing : grab;
-            moved => {
-                if (!root.holds && abs(self.mouse-x - self.pressed-x) + abs(self.mouse-y - self.pressed-y) > 5px) {
-                    root.holds = true;
-                    root.mouse(0, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                } else if (root.holds) {
-                    root.mouse(1, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                }
+    }
+    sta := TouchArea {
+        mouse-cursor: root.holds ? grabbing : grab;
+        moved => {
+            if (!root.holds && abs(self.mouse-x - self.pressed-x) + abs(self.mouse-y - self.pressed-y) > 5px) {
+                root.holds = true;
+                root.mouse(0, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            } else if (root.holds) {
+                root.mouse(1, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
-            pointer-event(e) => {
-                if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
-                    root.mouse(root.holds ? 2 : 3, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                    root.holds = false;
-                }
+        }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                root.mouse(root.holds ? 2 : 3, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                root.holds = false;
             }
         }
     }
-    Text { text: root.box.label; font-size: 12px; color: Look.text; horizontal-alignment: center; }
 }
 
-// Below the board: the boxes for the cables, and what is chosen.
-export component BoardPanel inherits VerticalLayout {
+component Shelf inherits HorizontalLayout {
+    in property <[BoardShelf]> boxes;
+    // there is no room for the icons
+    in property <bool> tight;
+    callback mouse(int, int, length, length);
+    alignment: center;
+    spacing: 4px;
+    for b[i] in root.boxes: ShelfChip { box: b; tight: root.tight; mouse(what, x, y) => { root.mouse(i, what, x, y); } }
+}
+
+// The settings of what was clicked.
+component Settings inherits Rectangle {
     in property <BoardView> v;
-    in property <[BoardShelf]> shelf;
-    in property <color> shelf-back;
     in property <int> taken;
-    callback shelf-mouse(int, int, length, length);
     callback try();
     callback open();
     callback turn(bool);
     callback join(int);
     callback unplug();
     callback delete();
+    callback close();
+    callback named(string);
     callback choose(int, int);
     callback typed(int, string, bool);
     callback chip(int, int);
     callback level(int, int);
     callback normal();
-    Rectangle {
-        height: 76px;
-        background: root.shelf-back;
-        HorizontalLayout {
-            padding-left: 28px;
-            padding-right: 28px;
-            alignment: space-around;
-            for b[i] in root.shelf: ShelfBox { box: b; mouse(what, x, y) => { root.shelf-mouse(i, what, x, y); } }
-        }
-    }
-    panel := Rectangle {
-        background: Look.card;
-        // (as high as with a row to fill in: the board stays as large as it is)
-        min-height: 178px;
-        VerticalLayout {
-            alignment: space-between;
-            padding: 14px;
-            padding-left: 28px;
-            padding-right: 28px;
-            spacing: 10px;
+    property <length> room: root.width - 32px;
+    width: 380px;
+    in property <length> most;
+    height: min(all.preferred-height, root.most);
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Look.dark ? #5a6a73 : #9fb0b9;
+    background: Look.card;
+    // (what is below it is not meant)
+    TouchArea { scroll-event(e) => { return accept; } }
+    ScrollView {
+        width: root.width;
+        height: root.height;
+        content-width: root.width;
+        content-height: all.preferred-height;
+        all := VerticalLayout {
+            width: root.width;
+            padding: 16px;
+            padding-top: 12px;
+            spacing: 12px;
             HorizontalLayout {
-                spacing: 14px;
-                // (as high as two lines: the board stays where it is)
-                Text { horizontal-stretch: 1; min-width: 0px; min-height: 42px; text: root.v.said != "" ? root.v.said : root.v.text; color: root.v.said != "" && root.v.bad ? Look.bad : Look.text; font-size: 15px; font-weight: root.v.said != "" ? 600 : 400; wrap: word-wrap; }
-                if root.v.kind == 1: VerticalLayout { alignment: start; Switch { property <bool> now: root.v.on; changed now => { self.checked = self.now; } checked: root.v.on; accessible-label: root.v.title; toggled => { root.turn(self.checked); } } }
+                spacing: 8px;
+                Text { horizontal-stretch: 1; min-width: 0px; text: root.v.title; font-size: 15px; font-weight: 600; color: Look.text; wrap: word-wrap; vertical-alignment: center; }
+                if root.v.kind == 1: VerticalLayout { alignment: start; padding-top: 4px; Switch { property <bool> now: root.v.on; changed now => { self.checked = self.now; } checked: root.v.on; accessible-label: root.v.title; toggled => { root.turn(self.checked); } } }
+                VerticalLayout { alignment: start; Tool { icon: "\u{E8BB}"; size: 11px; label: "Close"; clicked => { root.close(); } } }
             }
-            if root.v.kind > 0: FlexboxLayout {
+            if root.v.text != "": Text { text: root.v.text; color: root.v.kind == 1 ? Look.text : Look.text-dim; wrap: word-wrap; }
+            if root.v.said != "": Text { text: root.v.said; color: root.v.bad ? Look.bad : Look.text; font-weight: 600; wrap: word-wrap; }
+            if root.v.kind == 2: VerticalLayout {
+                spacing: 4px;
+                Text { text: "Name"; font-size: 12px; color: Look.text-dim; }
+                Typing { value: root.v.name; taken: root.taken; placeholder-text: "Optional"; accessible-label: "Name"; typed(t, left) => { root.named(t); } }
+            }
+            if root.v.join >= 0 || root.v.part.fields.length > 0: FlexboxLayout {
                 spacing-horizontal: 14px;
                 spacing-vertical: 10px;
                 if root.v.join >= 0: VerticalLayout { alignment: end; Pills { names: ["OR", "AND", "NOR"]; now: root.v.join; tone: root.v.color; ink: #10181c; label: "Triggers"; chosen(i) => { root.join(i); } } }
                 for f in root.v.part.fields: VerticalLayout {
                     alignment: end;
                     if f.pills: Pills { names: f.choices; now: f.index; tone: root.v.color; ink: #10181c; label: f.label; chosen(i) => { root.choose(f.no, i); } }
-                    if f.slides: Bar { width: 260px; value: f.value; least: f.least; most: f.most; unit: f.unit; label: f.label; tone: root.v.color; set(to) => { root.typed(f.no, to, true); } }
+                    if f.slides: Bar { width: root.room; value: f.value; least: f.least; most: f.most; unit: f.unit; label: f.label; tone: root.v.color; set(to) => { root.typed(f.no, to, true); } }
                     if !f.pills && !f.slides: FieldBox {
                         field: f;
                         taken: root.taken;
                         bad: root.v.said != "";
-                        room: panel.width - 56px;
+                        room: root.room;
                         choose(to) => { root.choose(f.no, to); }
                         typed(t, left) => { root.typed(f.no, t, left); }
                         chip(n) => { root.chip(f.no, n); }
                     }
                 }
             }
-            if root.v.kind > 0 && root.v.part.levels: Levels { line: root.v.part; level(w, v) => { root.level(w, v); } normal => { root.normal(); } }
-            if root.v.kind > 0: HorizontalLayout {
+            if root.v.part.levels: Levels { stacked: true; line: root.v.part; level(w, v) => { root.level(w, v); } normal => { root.normal(); } }
+            HorizontalLayout {
                 alignment: start;
                 spacing: 8px;
                 if root.v.kind != 3: Button { text: root.v.trying ? "Stop" : "Try It"; clicked => { root.try(); } }
@@ -224,6 +208,243 @@ export component BoardPanel inherits VerticalLayout {
                 if root.v.kind == 1: Button { text: "Unplug"; clicked => { root.unplug(); } }
                 Button { text: root.v.kind == 3 ? "Take Off" : "Delete"; clicked => { root.delete(); } }
             }
+        }
+    }
+}
+
+// The whole page: the board goes on behind all of it.
+export component BoardPage inherits Rectangle {
+    in property <BoardView> v;
+    in property <image> image;
+    // the board without anything on it, one pixel wide
+    in property <image> ground;
+    in property <bool> moves;
+    // 0 the usual, 1 something to click, 2 to take, 3 something is held
+    in property <int> cursor;
+    in property <[BoardShelf]> shelf;
+    in property <int> taken;
+    // a box the mouse holds
+    in property <image> ghost;
+    in property <bool> ghost-on;
+    // how wide the board is, and how much of it is seen
+    out property <length> board-width: view.width;
+    out property <length> board-tall: view.height;
+    callback views(bool);
+    // 0 down, 1 moves, 2 up, 3 gone
+    callback mouse(int, float, float);
+    callback on-shelf(int, int, float, float);
+    callback frame();
+    // a new trigger, or a new action
+    callback add(bool);
+    callback run(int);
+    callback try();
+    callback open();
+    callback turn(bool);
+    callback join(int);
+    callback unplug();
+    callback delete();
+    callback close();
+    callback named(string);
+    callback choose(int, int);
+    callback typed(int, string, bool);
+    callback chip(int, int);
+    callback level(int, int);
+    callback normal();
+    // where in the window the mouse is
+    property <length> hold-x;
+    property <length> hold-y;
+    // a box was just taken from the top, where it scrolls
+    property <bool> on-shelf-now;
+    property <bool> narrow: root.width < 805px;
+    clip: true;
+
+    Timer { interval: 15ms; running: root.moves; triggered => { root.frame(); } }
+
+    FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => { if (e.text == Key.Escape && root.v.open) { root.close(); return accept; } return reject; }
+
+        head := Rectangle {
+            y: 0;
+            // (the lines of the board go on below it)
+            height: root.narrow ? 144px : 108px;
+            clip: true;
+            Image { x: 0; y: 0; width: parent.width; height: self.source.height * 1phx; image-fit: fill; source: root.ground; }
+            VerticalLayout {
+                y: 0;
+                width: parent.width;
+                height: self.preferred-height;
+                padding-top: 20px;
+                HorizontalLayout {
+                    padding-left: 28px;
+                    padding-right: 28px;
+                    PageTitle { horizontal-stretch: 1; text: "Automations"; }
+                    VerticalLayout { alignment: center; Views { board: true; chosen(on) => { root.views(on); } } }
+                }
+            }
+            HorizontalLayout {
+                y: 72px;
+                height: 28px;
+                padding-left: 20px;
+                padding-right: 20px;
+                Add { label: "Add When"; clicked => { root.add(true); } }
+                Rectangle { horizontal-stretch: 1; }
+                if !root.narrow: Shelf { boxes: root.shelf; mouse(i, what, x, y) => { root.shelf-mouse(i, what, x, y); } }
+                Rectangle { horizontal-stretch: 1; }
+                Add { label: "Add Then"; clicked => { root.add(false); } }
+            }
+            if root.narrow: Shelf { y: 108px; height: 28px; tight: root.width < 620px; boxes: root.shelf; mouse(i, what, x, y) => { root.shelf-mouse(i, what, x, y); } }
+        }
+        view := ScrollView {
+            y: head.height;
+            width: root.width;
+            height: root.height - head.height;
+            content-width: self.width;
+            content-height: max(self.height, root.v.height * 1px + list.preferred-height);
+            Image { x: 0; y: board.height; width: view.width; height: self.source.height * 1phx; image-fit: fill; source: root.ground; }
+            board := Rectangle {
+                x: 0;
+                y: 0;
+                width: view.width;
+                height: root.image.height * 1phx;
+                Image { x: 0; y: 0; source: root.image; width: self.source.width * 1phx; height: self.source.height * 1phx; }
+                keys := FocusScope {
+                    focus-on-click: false;
+                    key-pressed(e) => { if (e.text == Key.Delete && root.v.kind > 0) { root.delete(); return accept; } return reject; }
+                }
+                TouchArea {
+                    function tell(what: int) {
+                        root.hold-x = self.absolute-position.x + self.mouse-x;
+                        root.hold-y = self.absolute-position.y + self.mouse-y;
+                        root.mouse(what, self.mouse-x / 1px, self.mouse-y / 1px);
+                    }
+                    mouse-cursor: root.cursor == 1 ? pointer : (root.cursor == 2 ? grab : (root.cursor == 3 ? grabbing : default));
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { keys.focus(); self.tell(0); }
+                        if (e.kind == PointerEventKind.move) { self.tell(1); }
+                        if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) { self.tell(2); }
+                        if (e.kind == PointerEventKind.cancel) { root.mouse(3, 0, 0); }
+                    }
+                    changed has-hover => { if (!self.has-hover && !self.pressed) { root.mouse(3, 0, 0); } }
+                }
+            }
+            list := VerticalLayout {
+                x: 0;
+                y: root.v.height * 1px;
+                width: view.width;
+                height: self.preferred-height;
+                padding: 20px;
+                spacing: 2px;
+                SectionTitle { text: "What Just Happened"; }
+                Rectangle { height: 4px; }
+                if root.v.runs.length == 0: Hint { text: "No automation was triggered yet."; }
+                for r[i] in root.v.runs: Rectangle {
+                    border-radius: 5px;
+                    background: r.chosen ? Look.nav-hover : (rta.has-hover ? Look.card-hover : transparent);
+                    accessible-role: button;
+                    accessible-label: r.time + ", " + r.what + ", " + r.why;
+                    accessible-action-default => { root.run(i); }
+                    rta := TouchArea { mouse-cursor: pointer; clicked => { root.run(i); } }
+                    rfs := FocusScope {
+                        focus-on-click: false;
+                        key-pressed(e) => { if (e.text == Key.Space || e.text == Key.Return) { root.run(i); return accept; } return reject; }
+                    }
+                    Rectangle { visible: rfs.has-focus; border-radius: 5px; border-width: 2px; border-color: Look.text; }
+                    HorizontalLayout {
+                        padding: 6px;
+                        padding-left: 8px;
+                        spacing: 10px;
+                        Text { width: 70px; text: r.time; font-size: 12px; color: Look.text-dim; }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            Text { min-width: 0px; text: r.what; color: Look.text; wrap: word-wrap; }
+                            Hint { text: r.now ? r.why + ", still running" : r.why; color: r.stopped ? Look.bad : Look.text-dim; }
+                        }
+                    }
+                }
+            }
+        }
+        // (what is below it goes on there)
+        Rectangle { y: head.height - 1px; height: 1px; background: Look.line; visible: view.content-y < 0; }
+        if !root.v.open && (root.v.said != "" || (root.v.kind < 2 && root.v.text != "")): Rectangle {
+            y: root.height - self.height - 18px;
+            width: min(root.width - 40px, note.preferred-width);
+            height: note.preferred-height;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Look.card-border;
+            background: Look.card;
+            note := HorizontalLayout {
+                padding: 10px;
+                padding-left: 18px;
+                padding-right: 18px;
+                Text { text: root.v.said != "" ? root.v.said : root.v.text; color: root.v.said != "" && root.v.bad ? Look.bad : Look.text; font-weight: 600; overflow: elide; }
+            }
+        }
+        if root.v.open: Settings {
+            most: root.height - 24px;
+            property <length> at-x: root.v.x * 1px;
+            property <length> at-y: head.height + view.content-y + root.v.y * 1px;
+            property <length> beside: root.v.side == 1 ? self.at-x + root.v.wide * 1px + 46px : (root.v.side == 2 ? self.at-x - 46px - self.width : self.at-x - self.width / 2);
+            property <length> below: root.v.side != 0 ? self.at-y : (self.at-y + 26px + self.height + 12px <= root.height ? self.at-y + 26px : (self.at-y - 26px - self.height >= 12px ? self.at-y - 26px - self.height : self.at-y + 26px));
+            x: max(12px, min(self.beside, root.width - self.width - 12px));
+            y: max(12px, min(self.below, root.height - self.height - 12px));
+            v: root.v;
+            taken: root.taken;
+            try => { root.try(); }
+            open => { root.open(); }
+            turn(on) => { root.turn(on); }
+            join(j) => { root.join(j); }
+            unplug => { root.unplug(); }
+            delete => { root.delete(); }
+            close => { root.close(); }
+            named(t) => { root.named(t); }
+            choose(f, to) => { root.choose(f, to); }
+            typed(f, t, left) => { root.typed(f, t, left); }
+            chip(f, n) => { root.chip(f, n); }
+            level(w, v) => { root.level(w, v); }
+            normal => { root.normal(); }
+        }
+    }
+    if root.ghost-on: Image {
+        source: root.ghost;
+        width: self.source.width * 1phx;
+        height: self.source.height * 1phx;
+        x: root.hold-x - root.absolute-position.x - self.width / 2;
+        y: root.hold-y - root.absolute-position.y - self.height / 2;
+    }
+
+    function shelf-mouse(i: int, what: int, x: length, y: length) {
+        if (what == 0) { root.on-shelf-now = true; }
+        if (what > 1 || y > board.absolute-position.y - view.content-y + 40px) { root.on-shelf-now = false; }
+        root.hold-x = x;
+        root.hold-y = y;
+        root.on-shelf(i, what, (x - board.absolute-position.x) / 1px, (y - board.absolute-position.y) / 1px);
+    }
+
+    // what was just added comes into view
+    property <float> seek: root.v.seek;
+    property <bool> sought;
+    changed seek => { root.sought = false; }
+    Timer {
+        interval: 60ms;
+        running: !root.sought;
+        triggered => {
+            root.sought = true;
+            if (root.seek >= 0 && (root.seek * 1px + view.content-y < 40px || root.seek * 1px + view.content-y > view.height - 40px)) {
+                view.content-y = max(min(0px, view.height - view.content-height), min(0px, view.height / 2 - root.seek * 1px));
+            }
+        }
+    }
+    // (what is dragged to the edge moves the page)
+    Timer {
+        interval: 16ms;
+        running: root.ghost-on || root.v.drags;
+        triggered => {
+            let was = view.content-y;
+            if (!root.on-shelf-now && root.hold-y < view.absolute-position.y + 34px) { view.content-y = min(0px, view.content-y + 7px); }
+            if (root.hold-y > view.absolute-position.y + view.height - 34px) { view.content-y = max(min(0px, view.height - view.content-height), view.content-y - 7px); }
+            if (was != view.content-y) { root.mouse(1, (root.hold-x - board.absolute-position.x) / 1px, (root.hold-y - board.absolute-position.y) / 1px); }
         }
     }
 }

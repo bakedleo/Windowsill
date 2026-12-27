@@ -280,6 +280,8 @@ pub fn wire(w: &SettingsWindow) {
     w.on_a_bay_turn(move |on| e(AutoAct::Bay(BayAct::On(on))));
     w.on_a_unplug(move || e(AutoAct::Bay(BayAct::Unplug)));
     w.on_a_bay_delete(move || e(AutoAct::Bay(BayAct::Delete)));
+    w.on_a_bay_close(move || e(AutoAct::Bay(BayAct::Close)));
+    w.on_a_bay_name(move |no, t| e(AutoAct::Bay(BayAct::Named(no, t.into()))));
     w.on_a_back(move || e(AutoAct::Back));
     w.on_a_drop(move || e(AutoAct::Drop));
     w.on_a_named(move |t| e(AutoAct::Name(t.into())));

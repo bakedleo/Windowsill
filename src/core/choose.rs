@@ -382,7 +382,7 @@ fn said(p: &Part, d: &Device, section: Section) -> Vec<(String, String)> {
 
 fn list_word(section: Section, all: &[Part], w: &World) -> String {
     // (names stay as they are)
-    let named = |p: &Part| !p.id.is_empty() && !matches!(p.kind.as_str(), "defout" | "defin") || p.kind == "days";
+    let named = |p: &Part| !p.called.is_empty() || !p.id.is_empty() && !matches!(p.kind.as_str(), "defout" | "defin") || p.kind == "days";
     let title = |p: &Part| {
         let t = p.title(section, w);
         if named(p) {
@@ -662,8 +662,16 @@ impl Part {
         }
     }
 
-    /// How it reads on its card.
+    /// How it reads on its card: the name it was given, or what it is.
     pub fn title(&self, section: Section, w: &World) -> String {
+        match self.called.trim() {
+            "" => self.says(section, w),
+            name => name.into(),
+        }
+    }
+
+    /// What it is, also if it was given a name.
+    pub fn says(&self, section: Section, w: &World) -> String {
         let fields = self.fields(section, w);
         // what is written in the field: "..." if nothing is chosen
         let at = |i: usize| match fields.get(i).map(|f| &f.what) {

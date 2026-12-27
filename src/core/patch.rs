@@ -10,10 +10,10 @@ use serde::{Deserialize, Serialize};
 pub const COLORS: [u32; 5] = [0xffbd4a, 0xff6f91, 0x54d1b8, 0x8fa0ff, 0xff8a5c];
 
 /// Of the board: the middle of the first card, from one to the next, and how high they are.
-pub const TOP: f32 = 74.0;
-pub const EACH: f32 = 86.0;
-pub const CARD: f32 = 74.0;
-const EDGE: f32 = 14.0;
+pub const TOP: f32 = 41.0;
+pub const EACH: f32 = 74.0;
+pub const CARD: f32 = 62.0;
+const EDGE: f32 = 20.0;
 /// From a card to the middle of its socket.
 const BESIDE: f32 = 25.0;
 /// So many boxes a cable has room for; more of them are put together.
@@ -48,24 +48,84 @@ impl Loose {
     }
 
     /// Returns its number, which is only its own among these. None: there are too many.
-    pub fn add(&mut self, left: bool, at: usize, p: Part) -> Option<u32> {
+    pub fn add(&mut self, left: bool, p: Part) -> Option<u32> {
         let all = self.list_mut(left);
         let no = all.iter().map(|p| p.no).max().unwrap_or(0) + 1;
-        (all.len() < MOST_LOOSE).then(|| all.insert(at.min(all.len()), Part { no, off: false, ..p }))?;
+        (all.len() < MOST_LOOSE).then(|| all.push(Part { no, off: false, ..p }))?;
         Some(no)
     }
+}
 
-    /// Returns where it was.
-    pub fn take(&mut self, left: bool, no: u32) -> Option<(usize, Part)> {
-        let all = self.list_mut(left);
-        let i = all.iter().position(|p| p.no == no)?;
-        Some((i, all.remove(i)))
+/// Goes through all that is a card on the board. True: a trigger.
+fn cards(rules: &mut [Rule], loose: &mut Loose, what: &mut dyn FnMut(bool, &mut Part)) {
+    fn deeds(list: &mut [Part], what: &mut dyn FnMut(bool, &mut Part)) {
+        for p in list {
+            match p.kind.as_str() {
+                "wait" | "await" | "stop" => {}
+                "if" | "choose" | "repeat" => {
+                    for s in p.slots().into_iter().filter(|s| s.section() == Section::Do) {
+                        deeds(p.list_mut(s).map_or(&mut [], |l| l), what);
+                    }
+                }
+                _ => what(false, p),
+            }
+        }
+    }
+    for r in rules {
+        r.when.iter_mut().for_each(|p| what(true, p));
+        deeds(&mut r.then, what);
+    }
+    loose.when.iter_mut().for_each(|p| what(true, p));
+    deeds(&mut loose.then, what);
+}
+
+/// A number no card has yet.
+pub fn next_card(rules: &mut [Rule], loose: &mut Loose) -> u32 {
+    let mut most = 0;
+    cards(rules, loose, &mut |_, p| most = most.max(p.card));
+    most + 1
+}
+
+/// Gives this card a name.
+pub fn call(rules: &mut [Rule], loose: &mut Loose, card: u32, name: &str) {
+    cards(rules, loose, &mut |_, p| {
+        if p.card == card {
+            p.called = name.into();
+        }
+    });
+}
+
+/// Gives every card its number. Those that have none yet join one that is the same; one that was changed in the editor
+/// is not the card any more that it was.
+pub fn number_cards(rules: &mut [Rule], loose: &mut Loose) {
+    let mut next = next_card(rules, loose);
+    let bare = |p: &Part| Part { no: 0, off: false, card: 0, name: String::new(), ..p.clone() };
+    let mut all: Vec<(bool, u32, Part)> = vec![];
+    for new in [false, true] {
+        cards(rules, loose, &mut |left, p| {
+            if (p.card == 0) != new {
+                return;
+            }
+            let me = bare(p);
+            if new {
+                p.card = all.iter().find(|a| a.0 == left && a.2 == me).map_or(0, |a| a.1);
+            }
+            if p.card == 0 || all.iter().any(|a| a.1 == p.card && (a.0 != left || a.2 != me)) {
+                p.card = next;
+                next += 1;
+            }
+            if !all.iter().any(|a| a.1 == p.card) {
+                all.push((left, p.card, me));
+            }
+        });
     }
 }
 
 /// Something that starts automations, or that they do.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Node {
+    /// Its number.
+    pub card: u32,
     pub title: String,
     pub icon: &'static str,
     /// The device it is about, for its own icon.
@@ -144,7 +204,7 @@ pub enum Spot {
 
 impl Lay {
     pub fn new(width: f32) -> Lay {
-        Lay { width, card: (width * 0.215).clamp(112.0, 176.0) }
+        Lay { width, card: (width * 0.19).clamp(108.0, 156.0) }
     }
 
     /// The upper left corner of a card.
@@ -182,7 +242,7 @@ impl Lay {
     }
 
     pub fn height(&self, b: &Board) -> f32 {
-        TOP + b.whens.len().max(b.thens.len()).max(2) as f32 * EACH - EACH / 2.0 + 10.0
+        TOP + b.whens.len().max(b.thens.len()).max(2) as f32 * EACH - EACH / 2.0
     }
 }
 
@@ -198,8 +258,8 @@ pub fn places(n: usize) -> &'static [f32] {
 /// How wide a box is.
 pub fn wide(m: &Mark) -> f32 {
     match (m.is, m.parts.len()) {
-        (Is::Condition, 1) => 68.0,
-        _ => m.label.chars().count() as f32 * 7.0 + 44.0,
+        (Is::Condition, 1) => 56.0,
+        _ => m.label.chars().count() as f32 * 6.8 + 38.0,
     }
 }
 
@@ -224,6 +284,9 @@ fn short(t: &str) -> String {
 /// How it reads in the middle of a sentence. (Names stay as they are.)
 fn inside(p: &Part, section: Section, w: &World) -> String {
     let t = p.title(section, w);
+    if !p.called.is_empty() {
+        return t;
+    }
     if section == Section::Do {
         return deed(p, &t);
     }
@@ -245,6 +308,7 @@ fn device(p: &Part) -> String {
 /// An action in the middle of a sentence: "turn on Desk lamp" for "Desk lamp: Turn On".
 fn deed(p: &Part, title: &str) -> String {
     match title.split_once(": ").filter(|_| matches!(p.kind.as_str(), "device" | "monitors")) {
+        _ if !p.called.is_empty() => title.into(),
         Some((name, does)) if does.chars().any(|c| c.is_ascii_digit()) => format!("{name}: {}", small(does)),
         Some((name, does)) => format!("{} {}", does.to_lowercase(), if p.kind == "device" { name } else { "the monitors" }),
         None => small(title),
@@ -310,10 +374,8 @@ fn done<'a>(list: &'a [Part], way: &[Mark], out: &mut Vec<(&'a Part, Vec<Mark>)>
 }
 
 fn node(all: &mut Vec<Node>, section: Section, p: &Part, w: &World) -> usize {
-    let title = p.title(section, w);
-    let icon = icon(section, p);
-    all.iter().position(|n| n.title == title && n.icon == icon).unwrap_or_else(|| {
-        all.push(Node { title, icon, device: device(p), part: Part { no: 0, ..p.clone() }, loose: 0 });
+    all.iter().position(|n| n.card == p.card).unwrap_or_else(|| {
+        all.push(Node { card: p.card, title: p.title(section, w), icon: icon(section, p), device: device(p), part: Part { no: 0, ..p.clone() }, loose: 0 });
         all.len() - 1
     })
 }
@@ -326,6 +388,7 @@ fn end(ends: &mut Vec<End>, node: usize, no: u32, mark: Option<Mark>) {
 }
 
 impl Board {
+    /// (The cards have their numbers.)
     pub fn of(rules: &[Rule], loose: &Loose, world: &World) -> Board {
         let mut b = Board::default();
         for r in rules {
@@ -376,20 +439,12 @@ impl Board {
         self.wires.iter().filter(move |w| if left { &w.whens } else { &w.thens }.iter().any(|e| e.node == node))
     }
 
-    /// The cards stay where they were; new ones come below them. `was`: their names, on both sides.
-    pub fn stay(&mut self, was: &[Vec<String>; 2]) {
+    /// The cards stay where they were; new ones come below them. `was`: their numbers, on both sides.
+    pub fn stay(&mut self, was: &[Vec<u32>; 2]) {
         for (side, was) in was.iter().enumerate() {
             let left = side == 0;
             let mut all: Vec<(usize, Node)> = std::mem::take(if left { &mut self.whens } else { &mut self.thens }).into_iter().enumerate().collect();
-            // (one that was changed has another name)
-            let gone: Vec<usize> = (0..was.len()).filter(|i| all.iter().all(|n| n.1.title != was[*i])).collect();
-            let new: Vec<usize> = all.iter().filter(|n| !was.contains(&n.1.title)).map(|n| n.0).collect();
-            let place = |i: usize, title: &str| match was.iter().position(|w| w == title) {
-                Some(at) => at,
-                None if gone.len() == 1 && new.len() == 1 => gone[0],
-                None => was.len() + i,
-            };
-            all.sort_by_key(|(i, n)| place(*i, &n.title));
+            all.sort_by_key(|(i, n)| was.iter().position(|w| *w == n.card).unwrap_or(was.len() + i));
             for e in self.wires.iter_mut().flat_map(|w| if left { &mut w.whens } else { &mut w.thens }) {
                 e.node = all.iter().position(|n| n.0 == e.node).unwrap_or(0);
             }
@@ -398,8 +453,8 @@ impl Board {
         }
     }
 
-    pub fn titles(&self) -> [Vec<String>; 2] {
-        [true, false].map(|left| self.nodes(left).iter().map(|n| n.title.clone()).collect())
+    pub fn cards(&self) -> [Vec<u32>; 2] {
+        [true, false].map(|left| self.nodes(left).iter().map(|n| n.card).collect())
     }
 
     /// What is done goes beside what starts it, so that few cables cross.
@@ -461,12 +516,14 @@ pub fn note(all: &mut Vec<Run>, r: Run) {
 }
 
 /// "2 things were done": the names of the first ones, and how many more.
-pub fn what(titles: &[String]) -> String {
-    match titles {
+pub fn what(all: &[&Part], w: &World) -> String {
+    let title = |p: &Part| p.title(Section::Do, w);
+    match all {
         [] => String::new(),
-        [a] => a.clone(),
-        [a, b] => format!("{a}, {}", small(b)),
-        [a, rest @ ..] => format!("{a} and {} more", rest.len()),
+        [a] => title(a),
+        [a, b] if b.called.is_empty() => format!("{}, {}", title(a), small(&title(b))),
+        [a, b] => format!("{}, {}", title(a), title(b)),
+        [a, rest @ ..] => format!("{} and {} more", title(a), rest.len()),
     }
 }
 
@@ -493,7 +550,9 @@ pub fn sentence(r: &Rule, world: &World) -> String {
 /// Puts a box on the cable of an automation, so far along it (or along its way to this action). Returns its number.
 pub fn insert(r: &mut Rule, section: Section, p: Part, end: Option<usize>, t: f32, world: &World) -> Option<u32> {
     let p = Part { no: 0, off: false, ..p };
-    let b = Board::of(std::slice::from_ref(r), &Default::default(), world);
+    let mut one = [r.clone()];
+    number_cards(&mut one, &mut Loose::default());
+    let b = Board::of(&one, &Default::default(), world);
     let w = b.wires.first()?;
     let on = places(w.marks.len());
     let before = |m: &(usize, &Mark)| on[m.0.min(on.len() - 1)] < t;
@@ -543,7 +602,9 @@ mod tests {
         let a = Rule { id: 1, on: true, when: vec![p(1, "locked", "on")], ifs: vec![p(2, "pc", "used")], then: vec![wait, p(5, "monitors", "off")], ..Default::default() };
         let ways = Part { options: vec![Opt { ifs: vec![], then: vec![p(4, "mute", "on")] }, Opt::default()], other: vec![p(5, "lock", "")], ..p(3, "choose", "") };
         let b = Rule { id: 2, on: true, when: vec![p(1, "signin", ""), p(2, "locked", "on")], then: vec![ways, p(6, "monitors", "off")], ..Default::default() };
-        vec![a, b]
+        let mut all = vec![a, b];
+        number_cards(&mut all, &mut Loose::default());
+        all
     }
 
     #[test]
@@ -573,29 +634,52 @@ mod tests {
     #[test]
     fn some_lie_there_without_a_cable() {
         let mut l = Loose::default();
-        let a = l.add(true, 9, p(7, "idle", "for")).unwrap();
-        let b = l.add(false, 9, p(7, "mute", "off")).unwrap();
-        let c = l.add(false, 0, p(0, "monitors", "off")).unwrap();
+        let a = l.add(true, p(7, "idle", "for")).unwrap();
+        let b = l.add(false, p(7, "mute", "off")).unwrap();
+        let c = l.add(false, p(0, "monitors", "off")).unwrap();
         assert_eq!((a, b, c), (1, 1, 2));
-        let board = Board::of(&rules(), &l, &World::default());
+        let mut rules = rules();
+        number_cards(&mut rules, &mut l);
+        let board = Board::of(&rules, &l, &World::default());
         // one that an automation has too is there once
         assert_eq!((board.whens.len(), board.thens.len()), (3, 4));
         assert_eq!((board.whens[2].loose, board.thens[3].loose, board.wires.len()), (1, 1, 2));
         assert_eq!((board.at(true, 2).count(), board.at(true, 0).count()), (0, 2));
-        assert_eq!(l.take(false, 1).map(|t| (t.0, t.1.kind)), Some((1, "mute".into())));
-        assert_eq!((l.take(false, 1), l.then.len()), (None, 1));
         // the cards do not jump about
         let mut b = board.clone();
-        let mut was = b.titles();
+        let mut was = b.cards();
         was[1].reverse();
         b.stay(&was);
-        assert_eq!((b.titles(), b.wires[0].thens[0].node + board.wires[0].thens[0].node), (was.clone(), 3));
-        was[1][1] = "Renamed".into();
-        b.stay(&was);
-        assert_eq!(b.titles()[1][0], was[1][0]);
+        assert_eq!((b.cards(), b.wires[0].thens[0].node + board.wires[0].thens[0].node), (was, 3));
         let again: Loose = serde_json::from_str(&serde_json::to_string(&l).unwrap()).unwrap();
         assert_eq!((again, serde_json::from_str::<Loose>("{}").unwrap()), (l.clone(), Loose::default()));
         assert!(Lay::new(700.0).height(&Board::of(&[], &l, &World::default())) > TOP);
+    }
+
+    #[test]
+    fn two_of_the_same_are_two_cards() {
+        let w = World::default();
+        let (mut all, mut l) = (rules(), Loose::default());
+        let card = next_card(&mut all, &mut l);
+        l.add(false, Part { card, ..p(0, "monitors", "off") });
+        number_cards(&mut all, &mut l);
+        let off = |b: &Board| b.thens.iter().filter(|n| n.title == "Monitors: Turn Off").map(|n| n.card).collect::<Vec<_>>();
+        let two = off(&Board::of(&all, &l, &w));
+        assert_eq!((two.len(), two[1]), (2, card));
+        // one in the editor that was changed there is another card now, and one that was given a name keeps it
+        all[1].part_mut(6).unwrap().is = "on".into();
+        l.then[0].called = "Dark Room".into();
+        number_cards(&mut all, &mut l);
+        let b = Board::of(&all, &l, &w);
+        assert_eq!((off(&b), b.thens.last().map(|n| (n.card, n.title.as_str()))), (vec![two[0]], Some((card, "Dark Room"))));
+        assert!(all[1].part(6).unwrap().card > card);
+        assert_eq!(l.then[0].says(Section::Do, &w), "Monitors: Turn Off");
+        all[0].then[1].called = "Dark Room".into();
+        assert!(sentence(&all[0], &w).ends_with("wait 10 minutes and then Dark Room."));
+        // nothing changes any more
+        let was = (all.clone(), l.clone());
+        number_cards(&mut all, &mut l);
+        assert_eq!((all, l), was);
     }
 
     #[test]
@@ -625,6 +709,9 @@ mod tests {
             note(&mut all, r);
         }
         assert_eq!(all.iter().map(|r| r.at).collect::<Vec<_>>(), [4, 3, 2]);
-        assert_eq!(what(&["Lock the PC".into(), "Toggle mute".into()]), "Lock the PC, toggle mute");
+        let w = World::default();
+        let (lock, mute) = (p(1, "lock", ""), p(2, "mute", "over"));
+        assert_eq!(what(&[&lock, &mute], &w), "Lock the PC, toggle mute");
+        assert_eq!(what(&[&lock, &Part { called: "Quiet Now".into(), ..mute }], &w), "Lock the PC, Quiet Now");
     }
 }

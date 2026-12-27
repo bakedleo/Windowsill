@@ -90,6 +90,12 @@ pub struct Part {
     /// It is left out.
     #[serde(skip_serializing_if = "is_false")]
     pub off: bool,
+    /// The card it is on the Patch Bay: those with the same number are one. 0: not numbered yet.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub card: u32,
+    /// The name somebody gave that card. Empty: it says what it is.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub called: String,
     /// A device, a monitor (empty: all of them), a camera, a button. A program and a sound device by name.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub id: String,

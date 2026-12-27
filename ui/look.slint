@@ -51,6 +51,7 @@ export component SectionTitle inherits Text {
 
 export component Tool inherits Rectangle {
     in property <string> icon;
+    in property <length> size: 16px;
     in property <string> label;
     in property <bool> enabled: true;
     callback clicked();
@@ -63,7 +64,7 @@ export component Tool inherits Rectangle {
     accessible-enabled: enabled;
     accessible-action-default => { ta.clicked(); }
     ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
-    Icon { text: root.icon; color: root.enabled ? Look.text : Look.text-faint; opacity: root.enabled ? 1 : 0.5; }
+    Icon { text: root.icon; font-size: root.size; color: root.enabled ? Look.text : Look.text-faint; opacity: root.enabled ? 1 : 0.5; }
 }
 
 // a switch-like square with a picture: opens the list of icons

@@ -437,7 +437,10 @@ export component SettingsWindow inherits Window {
     callback a-board(bool);
     in property <image> a-board-image;
     in property <[BoardShelf]> a-shelf;
-    in property <color> a-shelf-back;
+    in property <image> a-board-ground;
+    in-out property <float> a-board-tall;
+    callback a-bay-close();
+    callback a-bay-name(int, string);
     in property <bool> a-bay-moves;
     in property <int> a-bay-cursor;
     in property <image> a-ghost;
@@ -1338,7 +1341,10 @@ export component SettingsWindow inherits Window {
                 board(on) => { root.a-board(on); }
                 board-image: root.a-board-image;
                 shelf: root.a-shelf;
-                shelf-back: root.a-shelf-back;
+                board-ground: root.a-board-ground;
+                changed board-tall => { root.a-board-tall = self.board-tall / 1px; root.a-wide(); }
+                bay-close => { root.a-bay-close(); }
+                bay-name(no, t) => { root.a-bay-name(no, t); }
                 bay-moves: root.a-bay-moves;
                 bay-cursor: root.a-bay-cursor;
                 ghost: root.a-ghost;

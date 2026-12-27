@@ -35,13 +35,9 @@ const SAID_S: f32 = 5.0;
 const DRAG: f32 = 5.0;
 const NEAR: f32 = 12.0;
 const REACH: f32 = 28.0;
-
-/// A trigger or an action: one that lies on the board, or this part of this automation.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Id {
-    Loose(u32),
-    Of(u32, u32),
-}
+/// So much of the board there is below the cards, for the last runs, and so long the name of a card may be.
+const GROUND: f32 = 1600.0;
+const MOST_NAME: usize = 60;
 
 /// What is chosen.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -49,7 +45,8 @@ enum Sel {
     #[default]
     Nothing,
     Wire(u32),
-    Card(bool, Id),
+    /// A trigger (or an action), and its number.
+    Card(bool, u32),
     /// A box on a cable: the automation, and the part.
     Box(u32, u32),
 }
@@ -71,7 +68,7 @@ enum On {
 enum Grab {
     Pressed(Point, Option<On>),
     /// The other end of a new cable, which comes from this trigger (or action).
-    New(bool, Id, Net),
+    New(bool, u32, Net),
     /// This end of a cable that was there.
     End(u32, bool, usize),
     /// A box from a cable.
@@ -87,7 +84,7 @@ enum Grab {
 enum To {
     Board,
     /// To the other end of a new cable from here.
-    Plug(bool, Id),
+    Plug(bool, u32),
     /// To what starts (or is done by) this automation too.
     Join(u32),
     /// Onto its cable, this far along it.
@@ -162,6 +159,9 @@ struct Drawn {
 #[derive(Default)]
 pub struct Bay {
     sel: Sel,
+    /// Its settings are shown, and where it was clicked.
+    open: bool,
+    clicked: Point,
     /// Goes up when something else is chosen: what is typed in below belongs to that.
     serial: i32,
     /// Something was typed in for the one with this number.
@@ -172,6 +172,8 @@ pub struct Bay {
     seek: bool,
     board: Board,
     lay: Lay,
+    /// How high the board is: at least as high as what is seen of it.
+    tall: f32,
     skin: Skin,
     nets: Vec<(u32, Net)>,
     /// Cables that fall off the board, with their color.
@@ -182,17 +184,19 @@ pub struct Bay {
     adds: Option<Adds>,
     sparks: Vec<Spark>,
     dots: Vec<(Point, f32)>,
-    /// Cards something has just reached, by name, and for how long still.
-    lit: Vec<(bool, String, f32)>,
+    /// Cards something has just reached, and for how long still.
+    lit: Vec<(u32, f32)>,
     said: Option<(String, f32)>,
     /// The action that is tried out from its card.
-    tried: String,
+    tried: u32,
     last: Option<Instant>,
     rest: f32,
     masks: Masks,
     drawn: Drawn,
     back: Vec<u8>,
     shelf: Vec<Option<bool>>,
+    /// How the empty board was last drawn.
+    ground: (f32, bool),
 }
 
 #[derive(Debug, Clone)]
@@ -220,6 +224,10 @@ pub enum BayAct {
     /// The cable goes, what starts it and what it does stay on the board.
     Unplug,
     Delete,
+    /// The settings of what is chosen.
+    Close,
+    /// The name of its card, while it is typed.
+    Named(i32, String),
 }
 
 fn color(c: u32) -> Color {
@@ -253,18 +261,14 @@ fn shelf(i: usize) -> Option<(Section, Part)> {
         _ => None,
     }
 }
-const SHELF: [&str; 6] = ["Wait 5 Min", "If PC in Use", "If Evening", "If Weekday", "Any Condition", "Join a When"];
+const SHELF: [&str; 6] = ["Wait 5 Min", "If PC in Use", "If Evening", "If Weekday", "If...", "And / Or"];
 /// (these open the window with all there is)
 const IF: usize = 4;
 const AND_OR: usize = 5;
 
 impl Bay {
-    fn node_of(&self, left: bool, id: Id) -> Option<usize> {
-        node_of(&self.board, left, id)
-    }
-
-    fn id_of(&self, left: bool, i: usize) -> Id {
-        id_of(&self.board, left, i)
+    fn node_of(&self, left: bool, card: u32) -> Option<usize> {
+        self.board.nodes(left).iter().position(|n| n.card == card)
     }
 
     fn net(&self, rule: u32) -> Option<&Net> {
@@ -288,18 +292,25 @@ impl Bay {
             self.serial += 1;
             self.sel = sel;
         }
+        self.open = false;
         self.run = None;
         self.seek = false;
         self.said = None;
+    }
+
+    /// The same, and shows its settings.
+    fn open(&mut self, sel: Sel) {
+        self.choose(sel);
+        self.open = sel != Sel::Nothing;
     }
 
     fn say(&mut self, t: &str) {
         self.said = Some((t.into(), SAID_S));
     }
 
-    fn light(&mut self, left: bool, title: &str) {
-        self.lit.retain(|l| (l.0, l.1.as_str()) != (left, title));
-        self.lit.push((left, title.into(), LIT_S));
+    fn light(&mut self, card: u32) {
+        self.lit.retain(|l| l.0 != card);
+        self.lit.push((card, LIT_S));
     }
 
     /// The boxes of a cable, and where they are.
@@ -427,15 +438,15 @@ impl Bay {
                 n.step();
             }
         }
-        let low = self.lay.height(&self.board) + 20.0;
+        let low = self.tall + 20.0;
         self.falls.retain(|f| f.0.high() < low);
         for (at, v) in &mut self.dots {
             *v += 900.0 * dt;
             at.1 += *v * dt;
         }
         self.dots.retain(|d| d.0 .1 < low);
-        self.lit.iter_mut().for_each(|l| l.2 -= dt);
-        self.lit.retain(|l| l.2 > 0.0);
+        self.lit.iter_mut().for_each(|l| l.1 -= dt);
+        self.lit.retain(|l| l.1 > 0.0);
         let mut sparks = std::mem::take(&mut self.sparks);
         let had = self.said.is_some();
         sparks.retain_mut(|x| self.fly(x, dt, runs, rules));
@@ -517,30 +528,15 @@ impl Bay {
         }
         let goes_on = x.sent.iter().any(|a| a.1 < 1.0) || !over && (w.thens.len() > 1 || x.sent.is_empty()) && rules.iter().any(|r| r.id == x.rule);
         for n in reached {
-            if let Some(n) = self.board.thens.get(n).map(|n| n.title.clone()) {
-                self.light(false, &n);
+            if let Some(card) = self.board.thens.get(n).map(|n| n.card) {
+                self.light(card);
             }
         }
         goes_on
     }
 }
 
-fn node_of(b: &Board, left: bool, id: Id) -> Option<usize> {
-    match id {
-        Id::Loose(no) => b.nodes(left).iter().position(|n| n.loose == no && no != 0),
-        Id::Of(rule, no) => {
-            let w = b.wire(rule)?;
-            if left { &w.whens } else { &w.thens }.iter().find(|e| e.parts.contains(&no)).map(|e| e.node)
-        }
-    }
-}
-
-fn id_of(b: &Board, left: bool, i: usize) -> Id {
-    let of = |w: &Wire| if left { &w.whens } else { &w.thens }.iter().find(|e| e.node == i).and_then(|e| e.parts.first().copied()).map(|no| Id::Of(w.rule, no));
-    b.wires.iter().find_map(of).unwrap_or_else(|| Id::Loose(b.nodes(left).get(i).map_or(0, |n| n.loose)))
-}
-
-/// What is changed below the board: the automations and their parts, or something that lies there.
+/// What is changed in the settings beside it: the automations and their parts, or something that lies there.
 struct Target {
     section: Section,
     rules: Vec<(u32, u32)>,
@@ -573,7 +569,7 @@ impl App {
 
     /// Whether the picture of a monitor is being chosen here.
     pub(super) fn bay_pictures(&self) -> bool {
-        self.bay_is_seen() && self.bay_part().is_some_and(|p| p.levels.is_some())
+        self.bay_is_seen() && self.auto.bay.open && self.bay_part().is_some_and(|p| p.levels.is_some())
     }
 
     // ---------------------------------------------------------------- how it looks
@@ -628,27 +624,27 @@ impl App {
             return;
         }
         let world = self.bay_world();
+        patch::number_cards(&mut self.settings.rules, &mut self.settings.loose);
         let mut board = Board::of(&self.settings.rules, &self.settings.loose, &world);
         if self.auto.bay.opened {
-            board.stay(&self.auto.bay.board.titles());
+            board.stay(&self.auto.bay.board.cards());
         }
         let skin = self.bay_skin(&board, &world);
         let b = &mut self.auto.bay;
-        if !b.opened {
-            b.opened = true;
-            b.sel = board.wires.first().map_or(Sel::Nothing, |w| Sel::Wire(w.rule));
-        }
+        b.opened = true;
         // (it may be gone)
         let there = match b.sel {
             Sel::Nothing => true,
             Sel::Wire(r) => board.wire(r).is_some(),
-            Sel::Card(left, id) => node_of(&board, left, id).is_some(),
+            Sel::Card(left, card) => board.nodes(left).iter().any(|n| n.card == card),
             Sel::Box(r, no) => self.settings.rule(r).is_some_and(|r| r.part(no).is_some()),
         };
         if !there {
             b.choose(Sel::Nothing);
         }
         (b.board, b.lay, b.skin) = (board, Lay::new(width), skin);
+        // (the lines on it go on where it ends: there is one every 4)
+        b.tall = (b.lay.height(&b.board).max(w.get_a_board_tall()) / 4.0).ceil() * 4.0;
         b.hang();
         self.fill_bay_panel(w, &world);
         self.fill_bay_adding(w, &world);
@@ -664,11 +660,27 @@ impl App {
         }
     }
 
-    /// What stands below the board.
+    /// Where what is chosen is, how wide that is, and on which side.
+    fn bay_place(&self) -> (Point, f32, i32) {
+        let b = &self.auto.bay;
+        match b.sel {
+            Sel::Card(left, card) => (b.lay.corner(left, b.node_of(left, card).unwrap_or(0)), b.lay.card, if left { 1 } else { 2 }),
+            Sel::Box(rule, no) => {
+                let wire = b.board.wires.iter().position(|w| w.rule == rule).unwrap_or(0);
+                let at = b.boxes(wire).into_iter().find(|m| m.0.parts.contains(&no)).map(|m| m.1);
+                (at.unwrap_or(b.clicked), 0.0, 0)
+            }
+            _ => (b.clicked, 0.0, 0),
+        }
+    }
+
+    /// What is chosen, and its settings.
     fn fill_bay_panel(&mut self, w: &SettingsWindow, world: &World) {
-        let pal = theme::palette();
-        let c = draw::colors(pal.dark);
         self.fill_shelf(w, world);
+        if let Some(t) = self.auto.results.remove(&TRY) {
+            self.auto.bay.say(&format!("It did not work. {t}"));
+        }
+        let (at, wide, side) = self.bay_place();
         let b = &self.auto.bay;
         let rule = b.chosen().and_then(|id| self.settings.rule(id)).cloned();
         let gap = rule.as_ref().and_then(|r| r.gap()).map(|g| g.1);
@@ -677,6 +689,11 @@ impl App {
             seek: if b.seek { self.bay_seek() } else { -1.0 },
             drags: matches!(b.grab, Some(Grab::New(..) | Grab::End(..) | Grab::Box(..))),
             join: -1,
+            open: b.open,
+            x: at.0,
+            y: at.1,
+            wide,
+            side,
             trying: self.auto_tries().is_some(),
             ..Default::default()
         };
@@ -716,8 +733,9 @@ impl App {
             (Sel::Card(left, id), _) => {
                 if let Some(i) = b.node_of(left, id) {
                     let n = &b.board.nodes(left)[i];
+                    v.name = s(&n.part.called);
                     let names: Vec<&str> = b.board.at(left, i).filter_map(|w| self.settings.rule(w.rule)).map(|r| r.title()).collect();
-                    (v.kind, v.title) = (2, s(&n.title));
+                    (v.kind, v.title) = (2, s(&n.part.says(section(left), world)));
                     v.text = s(&match (names.len(), left) {
                         (0, true) => "It starts nothing yet. Pull a cable from it to a Then.".to_string(),
                         (0, false) => "Nothing starts it yet. Pull a cable from it to a When.".into(),
@@ -731,18 +749,15 @@ impl App {
                 }
             }
             _ => {
-                let n = self.settings.rules.len();
-                v.text = s(&match n {
-                    0 => "Add a When and a Then, and pull a cable between their sockets.".to_string(),
-                    1 => "One automation. Click its cable to change it.".into(),
-                    n => format!("{n} automations. Click a cable to change it."),
-                });
+                if self.settings.rules.is_empty() {
+                    v.text = s("Add a When and a Then, and pull a cable between their sockets.");
+                }
             }
         }
         let wrong = self.bay_part().and_then(|p| self.auto.editor.wrong_here(p.no)).filter(|_| b.typed == b.serial);
-        let failed = self.auto.results.get(&TRY).map(|t| format!("It did not work. {t}"));
-        let failed = failed.or_else(|| Some(format!("Not all of it worked. {}", self.auto.results.get(&b.chosen()?)?)));
-        if let Some(t) = wrong.or(b.said.as_ref().map(|x| x.0.clone())).or(gap.map(|g| format!("{g}."))).or(failed) {
+        let failed = || Some(format!("Not all of it worked. {}", self.auto.results.get(&b.chosen()?)?));
+        let lasting = || gap.map(|g| format!("{g}.")).or_else(failed).filter(|_| b.open);
+        if let Some(t) = wrong.or(b.said.as_ref().map(|x| x.0.clone())).or_else(lasting) {
             (v.said, v.bad) = (s(&t), true);
         }
         v.color = color(tone);
@@ -754,7 +769,6 @@ impl App {
                 .map(|r| BoardRun { time: s(&clock(r.at)), what: s(&r.what), why: s(&r.why), stopped: r.stop.is_some(), chosen: b.run == Some(r.no), now: r.runs })
                 .collect(),
         );
-        w.set_a_shelf_back(color(if c.dark { 0x11171b } else { 0xc8d2d8 }));
         // (what the mouse holds or is typed in stays as it is)
         let old = w.get_a_bay();
         renew(old.runs.clone(), slint::Model::iter(&v.runs).collect(), |m| v.runs = m);
@@ -799,19 +813,15 @@ impl App {
     }
 
     fn fill_shelf(&mut self, w: &SettingsWindow, world: &World) {
-        let zoom = w.window().scale_factor();
-        let dark = theme::palette().dark;
-        let lamps: Vec<Option<bool>> = (0..SHELF.len())
-            .map(|i| shelf(i).filter(|x| x.0 == Section::Ifs).map(|x| self.with_now(false, |f, _, now| f.met(&[x.1], 0, now)) == Some(true)))
-            .chain([Some(dark), (zoom != 1.0).then_some(zoom > 1.5)])
-            .collect();
+        let lamps: Vec<Option<bool>> =
+            (0..SHELF.len()).map(|i| shelf(i).filter(|x| x.0 == Section::Ifs).map(|x| self.with_now(false, |f, _, now| f.met(&[x.1], 0, now)) == Some(true))).collect();
         if self.auto.bay.shelf == lamps && slint::Model::row_count(&w.get_a_shelf()) > 0 {
             return;
         }
         let mut all = vec![];
         for (i, label) in SHELF.iter().enumerate() {
             let m = self.shelf_mark(i, world);
-            all.push(BoardShelf { image: self.box_image(&m, lamps[i], zoom, dark), label: s(label) });
+            all.push(BoardShelf { icon: self.icon_image(&m.icon), label: s(label), color: color(m.color), lamp: lamps[i].map_or(0, |on| 1 + on as i32) });
         }
         w.set_a_shelf(model(all));
         self.auto.bay.shelf = lamps;
@@ -837,12 +847,22 @@ impl App {
         let dark = theme::palette().dark;
         let c = draw::colors(dark);
         let b = &mut self.auto.bay;
-        let size = ((b.lay.width * zoom).round() as i32, (b.lay.height(&b.board) * zoom).round() as i32);
+        let size = ((b.lay.width * zoom).round() as i32, (b.tall * zoom).round() as i32);
         if size.0 < 10 || size.1 < 10 {
             return;
         }
+        if b.ground != (zoom, dark) {
+            let mut strip = SharedPixelBuffer::<Rgba8Pixel>::new(1, (GROUND * zoom) as u32);
+            let h = strip.height() as i32;
+            Canvas { px: strip.make_mut_bytes(), w: 1, h, zoom, masks: &mut b.masks }.back(&c);
+            win.set_a_board_ground(Image::from_rgba8_premultiplied(strip));
+            b.ground = (zoom, dark);
+        }
         let goal = b.goal();
-        let lit = b.lit.iter().filter_map(|(left, title, t)| Some((*left, b.board.nodes(*left).iter().position(|n| n.title == *title)?, ((t / 0.35).min(1.0) * 12.0) as u32)));
+        let lit = b.lit.iter().filter_map(|(card, t)| {
+            let (left, i) = [true, false].into_iter().find_map(|left| Some((left, b.node_of(left, *card)?)))?;
+            Some((left, i, ((t / 0.35).min(1.0) * 12.0) as u32))
+        });
         let now = Drawn {
             size,
             zoom,
@@ -1084,7 +1104,10 @@ impl App {
                     None => self.auto.bay.say("Drag the box onto a cable."),
                 }
             }
-            BayAct::Add(left) => self.auto.bay.adds = Some(Adds { section: section(left), to: To::Board, search: String::new() }),
+            BayAct::Add(left) => {
+                self.auto.bay.open = false;
+                self.auto.bay.adds = Some(Adds { section: section(left), to: To::Board, search: String::new() });
+            }
             BayAct::Search(t) => {
                 if let Some(a) = &mut self.auto.bay.adds {
                     a.search = t;
@@ -1142,6 +1165,12 @@ impl App {
                 }
             }
             BayAct::Delete => self.bay_delete(),
+            BayAct::Close => self.auto.bay.open = false,
+            BayAct::Named(no, name) => {
+                if no == self.auto.bay.serial {
+                    self.bay_name(name.trim());
+                }
+            }
         }
         true
     }
@@ -1179,7 +1208,7 @@ impl App {
         let new = |left: bool, i: usize, b: &Bay| {
             let s = b.lay.socket(left, i);
             let (whens, thens) = if left { ([s], [at]) } else { ([at], [s]) };
-            Grab::New(left, b.id_of(left, i), Net::new(&whens, &thens, 0.0))
+            Grab::New(left, b.board.nodes(left)[i].card, Net::new(&whens, &thens, 0.0))
         };
         let mut ghost = None;
         b.grab = match from.1 {
@@ -1209,13 +1238,12 @@ impl App {
             win.set_a_ghost(image);
             win.set_a_ghost_on(true);
         }
+        self.auto.bay.open = false;
         self.bay_wake(win);
-        if cable {
-            // (the page moves along at its edges)
-            let mut v = win.get_a_bay();
-            v.drags = true;
-            win.set_a_bay(v);
-        }
+        // (the page moves along at its edges, and nothing is in the way)
+        let mut v = win.get_a_bay();
+        (v.drags, v.open) = (cable, false);
+        win.set_a_bay(v);
     }
 
     /// Everything that was held is where it belongs again.
@@ -1252,7 +1280,7 @@ impl App {
                     let part = b.board.nodes(left)[from].part.clone();
                     let rule = b.board.wires[wire].rule;
                     self.bay_join_part(rule, left, part);
-                } else if far(at, b.lay.socket(left, from)) > 70.0 && at.0 > 0.0 && at.1 > 0.0 && at.0 < b.lay.width && at.1 < b.lay.height(&b.board) {
+                } else if far(at, b.lay.socket(left, from)) > 70.0 && at.0 > 0.0 && at.1 > 0.0 && at.0 < b.lay.width && at.1 < b.tall {
                     b.adds = Some(Adds { section: section(!left), to: To::Plug(left, id), search: String::new() });
                 } else {
                     let mut net = net;
@@ -1317,31 +1345,33 @@ impl App {
     fn bay_tap(&mut self, on: Option<On>) {
         let b = &mut self.auto.bay;
         let rule = |b: &Bay, w: usize| b.board.wires[w].rule;
+        let was = b.open.then_some(b.sel);
+        b.clicked = b.mouse;
         match on {
-            Some(On::Play(left, i)) => {
-                let id = b.id_of(left, i);
-                b.choose(Sel::Card(left, id));
-                self.bay_play(left, i);
-            }
+            Some(On::Play(left, i)) => return self.bay_play(left, i),
             Some(On::Card(left, i) | On::Socket(left, i)) => {
-                let id = b.id_of(left, i);
-                b.choose(Sel::Card(left, id));
+                let card = b.board.nodes(left)[i].card;
+                b.open(Sel::Card(left, card));
             }
             Some(On::Box(w, no, _)) => {
                 let one = b.boxes(w).iter().any(|m| m.0.parts == [no]);
                 let rule = rule(b, w);
-                b.choose(if one { Sel::Box(rule, no) } else { Sel::Wire(rule) });
+                b.open(if one { Sel::Box(rule, no) } else { Sel::Wire(rule) });
             }
             Some(On::Join(w)) => {
                 let rule = rule(b, w);
                 b.choose(Sel::Wire(rule));
-                self.bay_join(rule, None);
+                return self.bay_join(rule, None);
             }
             Some(On::Rope(w, _)) => {
                 let rule = rule(b, w);
-                b.choose(Sel::Wire(rule));
+                b.open(Sel::Wire(rule));
             }
             None => b.choose(Sel::Nothing),
+        }
+        // (another click closes it)
+        if was == Some(b.sel) {
+            b.open = false;
         }
     }
 
@@ -1354,15 +1384,19 @@ impl App {
         if let Some(gap) = n.part.gap(section(left)) {
             return b.say(&format!("{gap}."));
         }
+        if !left && b.tried == n.card && self.auto_tries().is_some() {
+            return self.auto_try_stop();
+        }
+        let b = &mut self.auto.bay;
         if left {
-            b.light(true, &n.title);
+            b.light(n.card);
             let all: Vec<(u32, u32)> = b.board.at(true, i).filter_map(|w| Some((w.rule, *w.whens.iter().find(|e| e.node == i)?.parts.first()?))).collect();
             if all.is_empty() {
                 return b.say("No cable here yet. Pull one from the socket.");
             }
             return self.bay_trigger(&all, false);
         }
-        b.tried = n.title.clone();
+        b.tried = n.card;
         let r = Rule { name: n.title, then: vec![Part { no: 1, ..n.part }], ..Default::default() };
         self.auto_try(&r, 0, vec![]);
     }
@@ -1385,8 +1419,7 @@ impl App {
 
     /// The action that is tried out from its card was done.
     pub(super) fn try_did(&mut self) {
-        let title = self.auto.bay.tried.clone();
-        self.auto.bay.light(false, &title);
+        self.auto.bay.light(self.auto.bay.tried);
     }
 
     /// A spark goes along the cable as far as it came.
@@ -1398,8 +1431,8 @@ impl App {
         let on = places(boxes.len());
         let at = |no: u32| boxes.iter().position(|m| m.0.parts.contains(&no)).map(|i| on[i.min(on.len() - 1)]);
         let stop = r.stop.map(|no| at(no).unwrap_or(0.3));
-        if let Some(title) = w.whens.get(from).and_then(|e| b.board.whens.get(e.node)).map(|n| n.title.clone()) {
-            b.light(true, &title);
+        if let Some(card) = w.whens.get(from).and_then(|e| b.board.whens.get(e.node)).map(|n| n.card) {
+            b.light(card);
         }
         b.sparks.retain(|x| x.rule != r.rule);
         b.sparks.push(Spark { rule: r.rule, run: r.no, from, way: 0.0, at: 0.0, past: 0, waits: 0.0, stop, split: false, sent: vec![] });
@@ -1409,12 +1442,14 @@ impl App {
 
     /// Changes automations and what lies on the board, at once and in one piece. `said`: this can be undone, and is
     /// said. `gone`: this card is to go. `keep`: other cards stay, also without a cable.
-    fn bay_change<T>(&mut self, said: Option<String>, gone: Option<(bool, String)>, keep: bool, what: impl FnOnce(&mut Settings, &World) -> T) -> T {
+    fn bay_change<T>(&mut self, said: Option<String>, gone: Option<u32>, keep: bool, what: impl FnOnce(&mut Settings, &World) -> T) -> T {
         let world = self.bay_world();
+        patch::number_cards(&mut self.settings.rules, &mut self.settings.loose);
         let rules = self.settings.rules.clone();
         let loose = self.settings.loose.clone();
         let was = Board::of(&rules, &loose, &world);
         let out = what(&mut self.settings, &world);
+        patch::number_cards(&mut self.settings.rules, &mut self.settings.loose);
         for r in &mut self.settings.rules {
             // (a name that was never typed says what it is now)
             if rules.iter().any(|o| o.id == r.id && o != r && o.name == patch::name(o, &world)) {
@@ -1428,8 +1463,8 @@ impl App {
         let b = Board::of(&self.settings.rules, &self.settings.loose, &world);
         for left in [true, false] {
             for n in was.nodes(left).iter().filter(|_| keep) {
-                if !b.nodes(left).iter().any(|o| o.title == n.title) && gone.as_ref() != Some(&(left, n.title.clone())) {
-                    self.settings.loose.add(left, usize::MAX, n.part.clone());
+                if !b.nodes(left).iter().any(|o| o.card == n.card) && gone != Some(n.card) {
+                    self.settings.loose.add(left, n.part.clone());
                 }
             }
         }
@@ -1485,9 +1520,8 @@ impl App {
 
     /// One more trigger, or one more action, for this automation.
     fn bay_join_part(&mut self, rule: u32, left: bool, part: Part) {
-        let title = part.title(section(left), &self.bay_world());
         let b = &self.auto.bay;
-        let has = b.board.wire(rule).is_some_and(|w| if left { &w.whens } else { &w.thens }.iter().any(|e| b.board.nodes(left)[e.node].title == title));
+        let has = b.board.wire(rule).is_some_and(|w| if left { &w.whens } else { &w.thens }.iter().any(|e| b.board.nodes(left)[e.node].card == part.card));
         if !has {
             self.bay_change(None, None, true, |s, _| s.rules.iter_mut().find(|r| r.id == rule)?.add(top(left), usize::MAX, Part { no: 0, ..part }));
         }
@@ -1533,7 +1567,7 @@ impl App {
     fn bay_box(&mut self, rule: u32, section: Section, p: Part, end: Option<usize>, t: f32) {
         let no = self.bay_change(None, None, true, |s, world| patch::insert(s.rules.iter_mut().find(|r| r.id == rule)?, section, p, end, t, world));
         match no {
-            Some(no) => self.auto.bay.choose(Sel::Box(rule, no)),
+            Some(no) => self.auto.bay.open(Sel::Box(rule, no)),
             None => self.auto.bay.say("There is no room for more in this automation."),
         }
     }
@@ -1541,28 +1575,26 @@ impl App {
     /// Something was chosen in the window with all that can be added.
     fn bay_added(&mut self, a: Adds, p: Part) {
         let left = a.section == Section::When;
+        // (a card of its own, also if there is one like it)
+        let card = if a.section == Section::Ifs { 0 } else { patch::next_card(&mut self.settings.rules, &mut self.settings.loose) };
+        let p = Part { card, ..p };
         match a.to {
-            To::Board => drop(self.bay_change(None, None, true, |s, _| s.loose.add(left, usize::MAX, p.clone()))),
+            To::Board => drop(self.bay_change(None, None, true, |s, _| s.loose.add(left, p))),
             To::Plug(from, id) => {
                 let b = &self.auto.bay;
                 let Some(other) = b.node_of(from, id).map(|i| b.board.nodes(from)[i].part.clone()) else { return };
                 if from {
-                    self.bay_plug(other, p.clone(), None);
+                    self.bay_plug(other, p, None);
                 } else {
-                    self.bay_plug(p.clone(), other, None);
+                    self.bay_plug(p, other, None);
                 }
             }
-            To::Join(rule) => self.bay_join_part(rule, left, p.clone()),
+            To::Join(rule) => self.bay_join_part(rule, left, p),
             To::Box(rule, t) => return self.bay_box(rule, a.section, p, None, t),
         }
         // it can be filled in at once
-        let world = self.bay_world();
-        let title = p.title(a.section, &world);
-        let board = Board::of(&self.settings.rules, &self.settings.loose, &world);
-        if let Some(i) = board.nodes(left).iter().position(|n| n.title == title) {
-            self.auto.bay.choose(Sel::Card(left, id_of(&board, left, i)));
-            self.auto.bay.seek = true;
-        }
+        self.auto.bay.open(Sel::Card(left, card));
+        self.auto.bay.seek = true;
     }
 
     fn bay_delete(&mut self) {
@@ -1579,15 +1611,14 @@ impl App {
                 self.bay_change(Some(format!("\"{title}\" was taken off.")), None, true, |s, _| s.rules.iter_mut().find(|r| r.id == id).and_then(|r| r.remove(no)));
                 self.auto.bay.choose(Sel::Wire(id));
             }
-            Sel::Card(left, id) => {
+            Sel::Card(left, card) => {
                 let b = &self.auto.bay;
-                let Some(i) = b.node_of(left, id) else { return };
-                let n = &b.board.nodes(left)[i];
-                let (title, loose) = (n.title.clone(), n.loose);
+                let Some(i) = b.node_of(left, card) else { return };
+                let title = b.board.nodes(left)[i].title.clone();
                 let of = |w: &Wire| if left { &w.whens } else { &w.thens }.iter().find(|e| e.node == i).map(|e| (w.rule, e.parts.clone()));
                 let all: Vec<(u32, Vec<u32>)> = b.board.wires.iter().filter_map(of).collect();
-                self.bay_change(Some(format!("\"{title}\" was deleted.")), Some((left, title)), true, |s, _| {
-                    s.loose.take(left, loose);
+                self.bay_change(Some(format!("\"{title}\" was deleted.")), Some(card), true, |s, _| {
+                    s.loose.list_mut(left).retain(|p| p.card != card);
                     for r in &mut s.rules {
                         if let Some((_, parts)) = all.iter().find(|a| a.0 == r.id) {
                             parts.iter().for_each(|no| drop(r.remove(*no)));
@@ -1598,7 +1629,7 @@ impl App {
         }
     }
 
-    // ---------------------------------------------------------------- what is filled in below the board
+    // ---------------------------------------------------------------- what is filled in beside it
 
     fn bay_target(&self) -> Option<Target> {
         let b = &self.auto.bay;
@@ -1670,6 +1701,16 @@ impl App {
         });
     }
 
+    /// The card that is chosen gets another name. Empty: none.
+    fn bay_name(&mut self, name: &str) {
+        let Sel::Card(left, card) = self.auto.bay.sel else { return };
+        let Some(i) = self.auto.bay.node_of(left, card) else { return };
+        let name: String = name.chars().take(MOST_NAME).collect();
+        if self.auto.bay.board.nodes(left)[i].part.called != name {
+            self.bay_change(None, None, false, |s, _| patch::call(&mut s.rules, &mut s.loose, card, &name));
+        }
+    }
+
     fn fill_bay_adding(&mut self, w: &SettingsWindow, world: &World) {
         match &self.auto.bay.adds {
             Some(a) => {
@@ -1718,12 +1759,11 @@ impl App {
         let (id, did) = (r.rule, r.did.clone());
         if let Some(rule) = self.settings.rule(id) {
             let w = self.bay_world().of(rule);
-            let titles: Vec<String> =
-                did.iter().filter_map(|no| rule.part(*no)).filter(|p| !matches!(p.kind.as_str(), "wait" | "await")).map(|p| p.title(Section::Do, &w)).collect();
-            let title = rule.title().to_string();
+            let did: Vec<&Part> = did.iter().filter_map(|no| rule.part(*no)).filter(|p| !matches!(p.kind.as_str(), "wait" | "await")).collect();
+            let (what, title) = (patch::what(&did, &w), rule.title().to_string());
             let r = &mut self.auto.runs[i];
-            r.what = if titles.is_empty() { format!("{title} {}", if over { "did nothing" } else { "started" }) } else { patch::what(&titles) };
-            r.why = match (titles.is_empty(), failed.is_empty()) {
+            r.what = if what.is_empty() { format!("{title} {}", if over { "did nothing" } else { "started" }) } else { what.clone() };
+            r.why = match (what.is_empty(), failed.is_empty()) {
                 (_, false) => format!("By {title}. Not all of it worked: {failed}"),
                 (true, _) if over => "Nothing in it was to be done".into(),
                 (true, _) => r.why.clone(),

@@ -121,9 +121,12 @@ click of yours, and no action starts a program.
 
 *Patch Bay* at the top right shows the same automations as cables, from what starts them to what they do. *Add When* and
 *Add Then* put a card on the board; pull a cable from the socket of one to another to make an automation, or let go
-in the empty to choose what goes there. Pull a plug out to move or unplug it. The boxes below the board go onto a cable: a
+in the empty to choose what goes there. Pull a plug out to move or unplug it. The boxes at the top go onto a cable: a
 wait, or a condition, whose lamp shows whether it is true now. The play button on a card tries it out, and a spark shows
 how far the cable was followed.
+
+Click a card, a cable or a box on one, and its settings open beside it. A card can have a name of your own there. Each one
+you add is a card by itself, so there can be two of the same kind, such as two pictures for the same monitor.
 
 Two cables that end at the same automation are joined by *OR*, *AND* or *NOR*: click it to change it. *AND* starts when all
 of them are true at once, and *NOR* when none of them is any more. A trigger that is only a moment, such as a time, can be

@@ -12,10 +12,10 @@ const INK: u32 = 0x10181c;
 const YES: u32 = 0x4dff9a;
 const NO: u32 = 0xff4a4a;
 /// How high a box on a cable is.
-pub const BOX: f32 = 38.0;
+pub const BOX: f32 = 32.0;
 /// The button on a card that tries it out: from its upper corner, and half its size.
-const PLAY: f32 = 17.0;
-pub const PLAY_R: f32 = 12.0;
+const PLAY: f32 = 14.0;
+pub const PLAY_R: f32 = 10.0;
 
 fn turned(c: u32) -> u32 {
     (c & 0xff) << 16 | c & 0xff00 | c >> 16 & 0xff
@@ -174,17 +174,17 @@ impl Canvas<'_> {
         self.plate((x, y, k.width, CARD), 11.0, fill, Some(edge));
         if !lit {
             let (px, r) = (if k.left { x } else { x + k.width - 5.5 }, 2.5);
-            self.plate((px + if k.left { 0.5 } else { 0.0 }, y + 17.0, 5.0, CARD - 34.0), r, k.stripe, None);
+            self.plate((px + if k.left { 0.5 } else { 0.0 }, y + 15.0, 5.0, CARD - 30.0), r, k.stripe, None);
         }
         let ink = if lit { INK } else { c.icon };
-        let f = text::font(12.5, 600, z);
+        let f = text::font(12.0, 600, z);
         let lines = text::wrap(k.title, f, ((k.width - 18.0) * z) as i32, 2);
         let two = lines.len() > 1;
         let mid = x + k.width / 2.0;
-        self.icon(k.icon, (mid, y + if two { 20.0 } else { 26.0 }), 28.0, ink);
+        self.icon(k.icon, (mid, y + if two { 17.0 } else { 22.0 }), 23.0, ink);
         for (i, l) in lines.iter().enumerate() {
             let l = fitted(l, f, ((k.width - 14.0) * z) as i32);
-            self.words(&l, (mid, y + if two { 43.0 + i as f32 * 16.0 } else { 54.0 }), 12.5, 600, if lit { INK } else { c.text });
+            self.words(&l, (mid, y + if two { 37.0 + i as f32 * 14.5 } else { 45.0 }), 12.0, 600, if lit { INK } else { c.text });
         }
         // the button that tries it out
         let at = play((x, y), k.width, k.left);
@@ -192,10 +192,10 @@ impl Canvas<'_> {
         let g = self.g();
         g.circle(at.0 * z, at.1 * z, PLAY_R * z, turned(ground));
         drop(g);
-        self.icon("play", at, 17.0, if k.play || lit { INK } else { c.text });
+        self.icon("play", at, 14.5, if k.play || lit { INK } else { c.text });
         if k.gap {
             let at = (if k.left { x + PLAY } else { x + k.width - PLAY }, y + PLAY);
-            self.icon("alert-circle", at, 18.0, if c.dark { 0xff8f85 } else { 0xb3261e });
+            self.icon("alert-circle", at, 16.0, if c.dark { 0xff8f85 } else { 0xb3261e });
         }
     }
 
@@ -231,19 +231,19 @@ impl Canvas<'_> {
         self.plate((x, y + 3.0, w, BOX), 9.0, mix(c.board, 0x000000, 0.35), None);
         self.plate((x, y, w, BOX), 9.0, m.color, Some(edge));
         if m.is == Is::Condition && m.parts.len() == 1 {
-            self.icon(&m.icon, (at.0 - 11.0, at.1), 23.0, INK);
-            self.lamp((at.0 + 16.0, at.1), lamp == Some(true));
+            self.icon(&m.icon, (at.0 - 9.0, at.1), 19.0, INK);
+            self.lamp((at.0 + 13.0, at.1), lamp == Some(true));
         } else {
-            self.icon(&m.icon, (x + 19.0, at.1), 21.0, INK);
-            self.words(&m.label, (x + 34.0 + (w - 44.0) / 2.0, at.1), 12.5, 600, INK);
+            self.icon(&m.icon, (x + 17.0, at.1), 18.0, INK);
+            self.words(&m.label, (x + 29.0 + (w - 38.0) / 2.0, at.1), 12.0, 600, INK);
         }
     }
 
     fn lamp(&mut self, at: Point, on: bool) {
         let z = self.zoom;
         let g = self.g();
-        g.circle(at.0 * z, at.1 * z, 7.0 * z, turned(INK));
-        g.circle(at.0 * z, at.1 * z, 5.0 * z, turned(if on { YES } else { NO }));
+        g.circle(at.0 * z, at.1 * z, 6.0 * z, turned(INK));
+        g.circle(at.0 * z, at.1 * z, 4.3 * z, turned(if on { YES } else { NO }));
     }
 
     /// Where triggers meet: how they belong together.
@@ -260,14 +260,14 @@ impl Canvas<'_> {
         let w = text::measure(t, f) as f32 / self.zoom + 18.0;
         let wide = self.w as f32 / self.zoom;
         let x = at.0.clamp(w / 2.0 + 4.0, (wide - w / 2.0 - 4.0).max(w / 2.0 + 4.0));
-        self.plate((x - w / 2.0, at.1 + 26.0, w, 24.0), 6.0, c.text, None);
-        self.words(t, (x, at.1 + 38.0), 12.0, 400, c.board);
+        self.plate((x - w / 2.0, at.1 + 22.0, w, 24.0), 6.0, c.text, None);
+        self.words(t, (x, at.1 + 34.0), 12.0, 400, c.board);
     }
 
     /// Where a box would go.
     pub fn goal(&mut self, at: Point, c: &Colors) {
         let z = self.zoom;
-        self.g().dashes(at.0 * z, at.1 * z, 26.0 * z, turned(c.text), 2.6 * z);
+        self.g().dashes(at.0 * z, at.1 * z, 23.0 * z, turned(c.text), 2.6 * z);
     }
 
     pub fn spark(&mut self, at: Point) {
@@ -311,7 +311,7 @@ fn fitted(t: &str, f: text::Font, width: i32) -> String {
     }
 }
 
-/// A box by itself, for the shelf and in the hand: its pixels, and how large it is.
+/// A box by itself, for the hand: its pixels, and how large it is.
 pub fn alone(m: &Mark, lamp: Option<bool>, zoom: f32, dark: bool, masks: &mut Masks) -> (i32, i32, Vec<u8>) {
     let (w, h) = (patch::wide(m) + 6.0, BOX + 8.0);
     let (pw, ph) = ((w * zoom).ceil() as i32, (h * zoom).ceil() as i32);
