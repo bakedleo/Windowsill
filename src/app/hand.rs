@@ -124,9 +124,16 @@ impl Maker {
             return;
         }
         for (high, name) in [(100, "100%"), (50, "50%"), (0, "On")] {
-            let y = table.y(high);
+            let y = table.line(high);
             self.put(0.0, y, table.w, self.hair(), Draw::Dashes { color: clear(ink, 0.45), down: false }, None);
-            self.text(8.0, y + 1.0, 60.0, 16.0, name, 11.0, 400, ink);
+            self.text(8.0, y + 1.0, 34.0, 16.0, name, 11.0, 400, ink);
+        }
+        // where the hand is
+        let tray = table.hand();
+        self.put(0.0, tray, table.w, table.h - tray, Draw::Box { color: mix(felt(p), 0x000000, if p.dark { 0.22 } else { 0.07 }), border: None, radius: 0.0, hot: None }, None);
+        self.text(8.0, tray + 4.0, 60.0, 16.0, "Off", 11.0, 400, ink);
+        if h.cards.iter().all(|c| c.lies() != Lies::Hand) {
+            self.centered(20.0, table.h - 74.0, table.w - 40.0, 20.0, "What is off waits here.", 13.0, 400, ink);
         }
         let places = table.lay(&h.cards.iter().map(|c| (c.lies(), c.across)).collect::<Vec<_>>());
         // (what lies lower is nearer; the hand is in front of it all)
@@ -144,8 +151,9 @@ impl Maker {
             self.put(at.x - CARD.0 / 2.0, at.y - CARD.1 / 2.0, CARD.0, CARD.1, Draw::Card { id: c.id.clone(), face, turn: at.turn, slide }, act);
         }
         if h.save {
-            // (between the table and the hand no card is in its way)
-            self.button(p, (table.w - 122.0) / 2.0, table.h - 160.0, 122.0, 34.0, "Save as Card", Key::Chosen, 17.0, Act::Keep);
+            // (above the hand; if there is no room, in a corner)
+            let y = if table.h - tray > 160.0 { tray + 8.0 } else { 6.0 };
+            self.button(p, table.w - 122.0 - 10.0, y, 122.0, 32.0, "Save as Card", Key::Chosen, 16.0, Act::Keep);
         }
     }
 

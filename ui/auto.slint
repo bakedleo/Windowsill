@@ -3,7 +3,7 @@ import { Pick } from "pick.slint";
 import { Look, Icon, Hint, PageTitle, SectionTitle, Tool } from "look.slint";
 import { Slide, PictureLevels } from "slide.slint";
 import { More, MenuItem } from "menu.slint";
-import { BoardPage, BoardView } from "board.slint";
+import { BoardPage, BoardBar, BoardView } from "board.slint";
 
 // A line of the list. header: the name of a group with `count` in it, else an automation. index: its place among its kind.
 export struct AutoRow { header: bool, index: int, name: string, count: int, shut: bool, naming: bool, can-rise: bool, icon: image, last: string, state: string, now: bool, on: bool, wrong: string, top: bool, bottom: bool }
@@ -410,6 +410,8 @@ export component AutoPage inherits Rectangle {
     in property <string> gone;
     // the editor
     in property <bool> editing;
+    // only a trigger or an action for the Patch Bay
+    in property <bool> loose;
     in-out property <string> name;
     in property <int> group;
     in property <bool> on;
@@ -461,12 +463,14 @@ export component AutoPage inherits Rectangle {
     out property <length> board-width;
     callback board(bool);
     callback tap(float, float);
-    callback pull(int, float, float);
+    callback pull(bool, int, float, float);
+    callback bay-add(bool);
     callback run(int);
     callback bay-try();
     callback bay-open();
     callback bay-turn(bool);
     callback unplug();
+    callback bay-delete();
     property <bool> dragging;
     property <length> drag-y;
     changed editing => { view.content-y = 0; }
@@ -498,18 +502,39 @@ export component AutoPage inherits Rectangle {
                             if !root.patch-bay: Button { text: "New Group"; clicked => { root.new-group(); } }
                         }
                         Rectangle { height: 8px; }
-                        if root.patch-bay: BoardPage {
+                        if root.patch-bay: bay := BoardPage {
                             v: root.bay;
                             property <length> wide: self.board-width;
                             init => { root.board-width = self.wide; }
                             changed wide => { root.board-width = self.wide; }
                             tap(x, y) => { root.tap(x, y); }
-                            pull(i, x, y) => { root.pull(i, x, y); }
+                            pull(left, i, x, y) => { root.pull(left, i, x, y); }
+                            add(left) => { root.bay-add(left); }
                             run(i) => { root.run(i); }
-                            try => { root.bay-try(); }
-                            open => { root.bay-open(); }
-                            turn(on) => { root.bay-turn(on); }
-                            unplug => { root.unplug(); }
+                            delete => { root.bay-delete(); }
+                            // what was just added comes into view
+                            property <float> seek: self.v.seek;
+                            property <bool> sought;
+                            changed seek => { self.sought = false; }
+                            Timer {
+                                interval: 60ms;
+                                running: !bay.sought;
+                                triggered => {
+                                    bay.sought = true;
+                                    if (bay.seek >= 0) { view.content-y = max(min(0px, view.height - view.content-height), min(0px, view.height - bay.y - bay.seek * 1px - 120px)); }
+                                }
+                            }
+                            // (pulling a cable to the edge moves the page)
+                            Timer {
+                                interval: 30ms;
+                                running: bay.pulls;
+                                triggered => {
+                                    let was = view.content-y;
+                                    if (bay.pull-y < view.absolute-position.y + 40px) { view.content-y = min(0px, view.content-y + 12px); }
+                                    if (bay.pull-y > view.absolute-position.y + view.height - 40px) { view.content-y = max(min(0px, view.height - view.content-height), view.content-y - 12px); }
+                                    bay.shift(was - view.content-y);
+                                }
+                            }
                         }
                         for r[i] in root.patch-bay ? [] : root.rows: VerticalLayout {
                             if r.header: HorizontalLayout {
@@ -597,7 +622,7 @@ export component AutoPage inherits Rectangle {
                         if root.rows.length == 0 && !root.patch-bay: Hint { text: "There are none yet."; }
                     }
                     if root.editing: VerticalLayout {
-                        HorizontalLayout { alignment: start; Button { text: "All Automations"; clicked => { root.back(); } } }
+                        HorizontalLayout { alignment: start; Button { text: root.loose ? "Patch Bay" : "All Automations"; clicked => { root.back(); } } }
                         if root.leaving: VerticalLayout {
                             padding-top: 8px;
                             Rectangle {
@@ -614,7 +639,7 @@ export component AutoPage inherits Rectangle {
                             }
                         }
                         Rectangle { height: 10px; }
-                        HorizontalLayout {
+                        if !root.loose: HorizontalLayout {
                             spacing: 10px;
                             LineEdit {
                                 horizontal-stretch: 1;
@@ -647,7 +672,7 @@ export component AutoPage inherits Rectangle {
                             over(lower) => { root.over(i, lower); }
                         }
                         Rectangle { height: 14px; }
-                        VerticalLayout {
+                        if !root.loose: VerticalLayout {
                             spacing: 4px;
                             Text { text: "If Triggered Again While Running"; font-size: 12px; color: Look.text-dim; }
                             HorizontalLayout { alignment: start; Choice { width: 200px; model: ["Start Over", "Ignore", "Wait Its Turn"]; now: root.again; label: "If Triggered Again While Running"; chosen(i) => { root.set-again(i); } } }
@@ -676,6 +701,14 @@ export component AutoPage inherits Rectangle {
                 Button { text: "Undo"; clicked => { root.undo(); } }
             }
         }
+        if root.patch-bay && !root.editing && root.bay.chosen: BoardBar {
+            v: root.bay;
+            try => { root.bay-try(); }
+            open => { root.bay-open(); }
+            turn(on) => { root.bay-turn(on); }
+            unplug => { root.unplug(); }
+            delete => { root.bay-delete(); }
+        }
         if root.editing: Rectangle {
             background: Look.page;
             Rectangle { y: 0; height: 1px; background: Look.line; }
@@ -689,7 +722,7 @@ export component AutoPage inherits Rectangle {
                     spacing: 8px;
                     Button { text: "Save"; primary: true; clicked => { root.save(); } }
                     as-if := More { width: 0px; clip: true; up: true; items: root.triggers; label: "Try It As If"; chosen(i) => { root.try(i); } }
-                    Button { text: root.trying ? "Stop" : "Try It"; clicked => { if (root.trying) { root.stop(); } else if (root.triggers.length > 1) { as-if.open(); } else { root.try(0); } } }
+                    if !root.loose: Button { text: root.trying ? "Stop" : "Try It"; clicked => { if (root.trying) { root.stop(); } else if (root.triggers.length > 1) { as-if.open(); } else { root.try(0); } } }
                     Text { horizontal-stretch: 1; min-width: 0px; text: root.said; color: Look.text-dim; font-size: 12px; vertical-alignment: center; wrap: word-wrap; }
                 }
             }

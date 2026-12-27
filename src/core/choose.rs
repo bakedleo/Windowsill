@@ -29,7 +29,7 @@ const fn k(group: &'static str, icon: &'static str, label: &'static str, kind: &
 
 const PC: &str = "This PC";
 const PICTURE: &str = "Picture and Sound";
-const BLOCKS: &str = "Building Blocks";
+pub const BLOCKS: &str = "Building Blocks";
 
 const WHEN: [Kind; 11] = [
     k(PC, "application-outline", "Program", "program", "running"),
@@ -887,10 +887,15 @@ impl World {
 impl Rule {
     /// What is missing before it can be saved, and in which part (0: in the automation itself). None: nothing.
     pub fn gap(&self) -> Option<(u32, &'static str)> {
-        if self.when.is_empty() {
+        self.gap_of(&[Section::When, Section::Do])
+    }
+
+    /// The same if only these sections have to have something in them.
+    pub fn gap_of(&self, needs: &[Section]) -> Option<(u32, &'static str)> {
+        if self.when.is_empty() && needs.contains(&Section::When) {
             return Some((0, "Add at least one trigger"));
         }
-        if self.then.is_empty() {
+        if self.then.is_empty() && needs.contains(&Section::Do) {
             return Some((0, "Add at least one action"));
         }
         let all = [(Section::When, &self.when), (Section::Ifs, &self.ifs), (Section::Do, &self.then)];

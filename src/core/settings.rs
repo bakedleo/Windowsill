@@ -5,6 +5,7 @@ use crate::core::auto::{Group, Rule};
 use crate::core::button::Button;
 use crate::core::limit::Limit;
 use crate::core::live::Wish;
+use crate::core::patch::Loose;
 use crate::core::pc::Shared;
 use crate::core::picture::Preset;
 use crate::core::stack::Corner;
@@ -55,6 +56,8 @@ pub struct Settings {
     pub groups: Vec<Group>,
     /// They are shown as the Patch Bay, not as a list.
     pub patch_bay: bool,
+    /// What lies on the Patch Bay without a cable.
+    pub loose: Loose,
     pub door: Door,
     /// How loud a camera is, 0 to 100. Missing: 100.
     pub volumes: BTreeMap<String, u32>,

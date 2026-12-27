@@ -118,7 +118,9 @@ this itself: only what has to do with home devices needs Home Assistant. Doors a
 click of yours, and no action starts a program.
 
 *Patch Bay* at the top right shows the same automations as cables, from what starts them to what they do, with the
-conditions and waits on the way. Pull a cable from the left to the right to make a new one. *What Just Happened* lists what
+conditions and waits on the way. *Add When* and *Add Then* put a trigger or an action on the board by itself; a
+cable pulled between the two makes the automation. *Unplug* takes the cable away and leaves both on the board, *Delete*
+removes the automation. *What Just Happened* lists what
 ran, and which condition stopped the ones that did nothing: click an entry to see its way along the cable. This list stays
 on the PC.
 

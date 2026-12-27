@@ -12,7 +12,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::collections::HashSet;
 use windows::core::w;
 use windowsill::core::auto::{Again, Group, Part, Place, Rule, Section, Slot, MOST_OPTIONS, MOST_RULES};
-use windowsill::core::choose::{icon, kinds, What, World, ANOTHER};
+use windowsill::core::choose::{icon, kinds, What, World, ANOTHER, BLOCKS};
 use windowsill::core::keep::{self, Kept};
 use windowsill::core::picture::Way;
 
@@ -29,6 +29,8 @@ pub struct Editor {
     /// What is being edited, and what it was.
     draft: Option<Rule>,
     saved: Rule,
+    /// It is only for the Patch Bay: a trigger (or an action), and which one there it is.
+    loose: Option<(bool, Option<u32>)>,
     /// The cards that are open.
     open: HashSet<u32>,
     /// The list something is being added to, and what is looked for.
@@ -59,6 +61,14 @@ impl Editor {
     pub fn is_shut(&self) -> bool {
         self.draft.is_none()
     }
+
+    /// What is missing before it can be saved.
+    fn gap(&self, r: &Rule) -> Option<(u32, &'static str)> {
+        match self.loose {
+            Some((left, _)) => r.gap_of(&[if left { Section::When } else { Section::Do }]),
+            None => r.gap(),
+        }
+    }
 }
 
 /// What was deleted, until when that can be undone.
@@ -70,7 +80,9 @@ struct Gone {
 
 pub(super) enum Before {
     Draft(Box<Rule>),
-    Rule(usize, Box<Rule>),
+    /// What of it stayed on the Patch Bay: whether it is a trigger, and its number there.
+    Rule(usize, Box<Rule>, Vec<(bool, u32)>),
+    Loose(bool, usize, Box<Part>),
     /// The groups, and which automation was in which.
     Groups(Vec<Group>, Vec<(u32, String)>),
 }
@@ -163,9 +175,13 @@ impl AutoAct {
             "undo" => AutoAct::Undo,
             "board" => AutoAct::Board(n(1) == 1),
             "tap" => AutoAct::Bay(BayAct::Tap(n(1) as f32, n(2) as f32)),
-            "pull" => AutoAct::Bay(BayAct::Pull(u(1), n(2) as f32, n(3) as f32)),
+            "pull" => AutoAct::Bay(BayAct::Pull(n(1) >= 0, if n(1) < 0 { (-1 - n(1)) as usize } else { u(1) }, n(2) as f32, n(3) as f32)),
             "run" => AutoAct::Bay(BayAct::Run(u(1))),
             "tryit" => AutoAct::Bay(BayAct::Try),
+            "loose" => AutoAct::Bay(BayAct::Add(n(1) == 1)),
+            "bayopen" => AutoAct::Bay(BayAct::Open),
+            "unplug" => AutoAct::Bay(BayAct::Unplug),
+            "delete" => AutoAct::Bay(BayAct::Delete),
             "drop" => AutoAct::Drop,
             "name" => AutoAct::Name(t(1)),
             "group" => AutoAct::Group(u(1)),
@@ -204,12 +220,14 @@ pub fn wire(w: &SettingsWindow) {
     w.on_a_wide(move || e(AutoAct::Wide));
     w.on_a_board(move |on| e(AutoAct::Board(on)));
     w.on_a_tap(move |x, y| e(AutoAct::Bay(BayAct::Tap(x, y))));
-    w.on_a_pull(move |i, x, y| e(AutoAct::Bay(BayAct::Pull(n(i), x, y))));
+    w.on_a_pull(move |left, i, x, y| e(AutoAct::Bay(BayAct::Pull(left, n(i), x, y))));
+    w.on_a_bay_add(move |left| e(AutoAct::Bay(BayAct::Add(left))));
     w.on_a_run(move |i| e(AutoAct::Bay(BayAct::Run(n(i)))));
     w.on_a_bay_try(move || e(AutoAct::Bay(BayAct::Try)));
     w.on_a_bay_open(move || e(AutoAct::Bay(BayAct::Open)));
     w.on_a_bay_turn(move |on| e(AutoAct::Bay(BayAct::On(on))));
     w.on_a_unplug(move || e(AutoAct::Bay(BayAct::Unplug)));
+    w.on_a_bay_delete(move || e(AutoAct::Bay(BayAct::Delete)));
     w.on_a_back(move || e(AutoAct::Back));
     w.on_a_drop(move || e(AutoAct::Drop));
     w.on_a_named(move |t| e(AutoAct::Name(t.into())));
@@ -413,6 +431,7 @@ impl App {
         let names: Vec<SharedString> = std::iter::once(s("No Group")).chain(self.settings.groups.iter().map(|g| s(&g.name))).collect();
         w.set_a_group_names(same_model(w.get_a_group_names(), model(names)));
         w.set_a_editing(self.auto.editor.draft.is_some());
+        w.set_a_loose(self.auto.editor.loose.is_some());
         w.set_a_patch_bay(self.settings.patch_bay);
         w.set_a_full(self.settings.rules.len() >= MOST_RULES);
         match self.auto.editor.draft.take() {
@@ -500,7 +519,7 @@ impl App {
         w.set_a_group(self.settings.groups.iter().position(|g| g.name == r.group).map_or(0, |i| i as i32 + 1));
         w.set_a_active(r.on);
         w.set_a_again(Again::ALL.iter().position(|a| *a == r.again).unwrap_or(0) as i32);
-        let gap = r.gap().filter(|_| e.missing);
+        let gap = e.gap(r).filter(|_| e.missing);
         w.set_a_missing(s(match (&e.wrong, gap) {
             (Some((.., text, true)), _) => text,
             (_, Some((_, text))) => text,
@@ -521,6 +540,9 @@ impl App {
         let busy = tries.filter(|no| *no != 0).map(|no| std::iter::once(no).chain(r.around(no)).collect()).unwrap_or_default();
         let mut d = Draw { app: self, rule: r, world: &world, gap, busy, frames: vec![], out: vec![], at: vec![] };
         for (slot, title) in [(Slot::When, "When"), (Slot::Ifs, "And If"), (Slot::Then, "Then Do")] {
+            if e.loose.is_some_and(|(left, _)| slot != if left { Slot::When } else { Slot::Then }) {
+                continue;
+            }
             let place = Place { of: 0, slot };
             let line = AutoLine { kind: TITLE, title: s(title), pad_top: 14, pad_bottom: 6, ..d.blank() };
             d.line(line, At { kind: TITLE, no: 0, place, index: 0 }, false);
@@ -547,7 +569,7 @@ impl App {
         let mut groups: Vec<(&str, Vec<AutoKind>)> = vec![];
         for (i, k) in kinds(sec).iter().enumerate() {
             let text = format!("{} {}", k.label, k.group).to_lowercase();
-            if !looks_for.split_whitespace().all(|t| text.contains(t)) || k.kind == "trigger" && r.when.is_empty() {
+            if !looks_for.split_whitespace().all(|t| text.contains(t)) || k.kind == "trigger" && r.when.is_empty() || e.loose.is_some() && k.group == BLOCKS {
                 continue;
             }
             let kind = AutoKind { index: i as i32, label: s(k.label), icon: self.icon_image(k.icon) };
@@ -665,7 +687,7 @@ impl App {
         self.refresh();
     }
 
-    fn gone(&mut self, text: String, what: Before) {
+    pub(super) fn gone(&mut self, text: String, what: Before) {
         self.auto.editor.gone = Some(Gone { text, until: sys::mono_ms() + UNDO_MS, what });
     }
 
@@ -676,7 +698,14 @@ impl App {
                     *d = *r;
                 }
             }
-            Some(Before::Rule(i, r)) => {
+            Some(Before::Loose(left, i, p)) => {
+                self.settings.loose.add(left, i, *p);
+                self.save();
+            }
+            Some(Before::Rule(i, r, stayed)) => {
+                for (left, no) in stayed {
+                    self.settings.loose.take(left, no);
+                }
                 self.settings.rules.insert(i.min(self.settings.rules.len()), *r);
                 self.save();
             }
@@ -727,14 +756,24 @@ impl App {
         let r = self.settings.rules.remove(i);
         self.auto_leave(r.id);
         self.auto_forget(r.id);
-        self.gone(format!("\"{}\" was deleted.", r.title()), Before::Rule(i, Box::new(r)));
+        self.gone(format!("\"{}\" was deleted.", r.title()), Before::Rule(i, Box::new(r), vec![]));
         self.save();
     }
 
-    /// A new one that is not whole yet, in the editor. `add`: with all it can do to choose from.
-    pub(super) fn build(&mut self, r: Rule, add: bool) {
-        self.open_rule(r, Rule { on: true, ..Default::default() });
-        self.auto.editor.adding = add.then_some(Place { of: 0, slot: Slot::Then });
+    /// A trigger or an action for the Patch Bay, in the editor. `no`: this one of those that are there.
+    pub(super) fn open_loose(&mut self, left: bool, no: Option<u32>) {
+        let slot = if left { Slot::When } else { Slot::Then };
+        let mut r = Rule::default();
+        let part = no.and_then(|no| self.settings.loose.list(left).iter().find(|p| p.no == no));
+        if let Some(p) = part {
+            if left { &mut r.when } else { &mut r.then }.push(p.clone());
+        }
+        let open = part.map(|p| p.no);
+        self.open_rule(r.clone(), r);
+        let e = &mut self.auto.editor;
+        e.loose = Some((left, open));
+        e.open.extend(open);
+        e.adding = open.is_none().then_some(Place { of: 0, slot });
     }
 
     /// `name`, or with a number if another group has it.
@@ -793,14 +832,15 @@ impl App {
     fn is_ready(&mut self) -> bool {
         let e = &mut self.auto.editor;
         let Some(d) = &e.draft else { return false };
+        let gap = e.gap(d);
         let at = match &mut e.wrong {
             Some(w) => {
                 w.3 = true;
                 Some(w.0)
             }
-            None => d.gap().map(|g| g.0),
+            None => gap.map(|g| g.0),
         };
-        e.missing = d.gap().is_some();
+        e.missing = gap.is_some();
         if let Some(no) = at.filter(|no| *no != 0) {
             e.open.extend(std::iter::once(no).chain(d.around(no)));
         }
@@ -812,6 +852,10 @@ impl App {
             return;
         }
         let Some(mut r) = self.auto.editor.draft.clone() else { return };
+        if let Some((left, no)) = self.auto.editor.loose {
+            self.close_editor();
+            return self.lay_loose(left, no, if left { r.when } else { r.then });
+        }
         r.name = r.name.trim().to_string();
         if r.name.is_empty() {
             r.name = r.when[0].title(Section::When, &self.world()).chars().take(60).collect();
@@ -847,6 +891,8 @@ impl App {
             AutoAct::Chip(no, ..) => self.thing_search(*no).to_string(),
             _ => String::new(),
         };
+        let shut = matches!(a, AutoAct::CloseAdd);
+        let mut whole = false;
         let e = &mut self.auto.editor;
         if matches!(a, AutoAct::Choose(..) | AutoAct::PartMenu(..) | AutoAct::Option(..) | AutoAct::Kind(_)) {
             e.wrong = None;
@@ -892,7 +938,10 @@ impl App {
                 if let Some(place) = e.adding.take() {
                     let sec = place.slot.section();
                     if let Some(k) = kinds(sec).get(i) {
-                        match d.add(place, usize::MAX, Part::new(k, sec, &world)) {
+                        let p = Part::new(k, sec, &world);
+                        // (there is nothing to choose in it)
+                        whole = e.loose.is_some() && p.fields(sec, &world).is_empty();
+                        match d.add(place, usize::MAX, p) {
                             Some(no) => drop(e.open.insert(no)),
                             None => e.wrong = Some((0, 0, "There is no room for more in this automation, or it is too deep inside of other blocks".into(), true)),
                         }
@@ -985,8 +1034,15 @@ impl App {
             }
             _ => {}
         }
-        self.auto.editor.missing &= d.gap().is_some();
-        self.auto.editor.draft = Some(d);
+        let e = &mut self.auto.editor;
+        e.missing &= e.gap(&d).is_some();
+        let empty = d.is_empty();
+        e.draft = Some(d);
+        if whole {
+            self.save_rule();
+        } else if shut && empty && self.auto.editor.loose.is_some() {
+            self.close_editor();
+        }
     }
 
     /// Windows' dialog for a program that does not run now.

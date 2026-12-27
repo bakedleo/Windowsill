@@ -21,6 +21,50 @@ const NEAR: f32 = 10.0;
 
 pub type Point = (f32, f32);
 
+/// Triggers and actions that are on the board, but not in an automation yet.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Loose {
+    pub when: Vec<Part>,
+    pub then: Vec<Part>,
+}
+
+/// So many of each.
+const MOST_LOOSE: usize = 60;
+
+impl Loose {
+    pub fn list(&self, left: bool) -> &Vec<Part> {
+        if left {
+            &self.when
+        } else {
+            &self.then
+        }
+    }
+
+    pub fn list_mut(&mut self, left: bool) -> &mut Vec<Part> {
+        if left {
+            &mut self.when
+        } else {
+            &mut self.then
+        }
+    }
+
+    /// Returns its number, which is only its own among these. None: there are too many.
+    pub fn add(&mut self, left: bool, at: usize, p: Part) -> Option<u32> {
+        let all = self.list_mut(left);
+        let no = all.iter().map(|p| p.no).max().unwrap_or(0) + 1;
+        (all.len() < MOST_LOOSE).then(|| all.insert(at.min(all.len()), Part { no, off: false, ..p }))?;
+        Some(no)
+    }
+
+    /// Returns where it was.
+    pub fn take(&mut self, left: bool, no: u32) -> Option<(usize, Part)> {
+        let all = self.list_mut(left);
+        let i = all.iter().position(|p| p.no == no)?;
+        Some((i, all.remove(i)))
+    }
+}
+
 /// Something that starts automations, or that they do.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Node {
@@ -30,6 +74,8 @@ pub struct Node {
     pub device: String,
     /// For a new automation. (Without a kind: it cannot be used for one.)
     pub part: Part,
+    /// Its number in `Loose`. 0: an automation has it.
+    pub loose: u32,
 }
 
 /// What stands on a cable: a condition, a wait, a block.
@@ -198,7 +244,7 @@ fn node(all: &mut Vec<Node>, section: Section, p: &Part, w: &World) -> usize {
     let title = p.title(section, w);
     let icon = icon(section, p);
     all.iter().position(|n| n.title == title && n.icon == icon).unwrap_or_else(|| {
-        all.push(Node { title, icon, device: device(p), part: Part { no: 0, ..p.clone() } });
+        all.push(Node { title, icon, device: device(p), part: Part { no: 0, ..p.clone() }, loose: 0 });
         all.len() - 1
     })
 }
@@ -212,7 +258,7 @@ fn end(ends: &mut Vec<End>, node: usize, no: u32, mark: Option<Mark>) {
 
 impl Board {
     /// `runs`: what is known of Home Assistant's own automations is what they did.
-    pub fn of(rules: &[Rule], world: &World, runs: &[Run]) -> Board {
+    pub fn of(rules: &[Rule], loose: &Loose, world: &World, runs: &[Run]) -> Board {
         let mut b = Board::default();
         for r in rules {
             let w = world.clone().of(r);
@@ -234,18 +280,40 @@ impl Board {
             let ifs = together(ifs.into_iter().chain(first.into_iter().take(same)).collect(), "filter-outline", word);
             b.wires.push(Wire { rule: r.id, on: r.on, home: false, whens, thens, ifs });
         }
+        for (left, all, section) in [(true, &mut b.whens, Section::When), (false, &mut b.thens, Section::Do)] {
+            for p in loose.list(left) {
+                let (n, i) = (all.len(), node(all, section, p, world));
+                if i == n {
+                    all[i].loose = p.no;
+                }
+            }
+        }
+        let own = b.whens.len();
         for r in runs {
             b.add_home(r);
         }
-        b.untangle();
+        b.untangle(own);
         b
+    }
+
+    pub fn nodes(&self, left: bool) -> &[Node] {
+        if left {
+            &self.whens
+        } else {
+            &self.thens
+        }
+    }
+
+    /// The automations that are plugged in at a node.
+    pub fn at(&self, left: bool, node: usize) -> impl Iterator<Item = &Wire> {
+        self.wires.iter().filter(move |w| if left { &w.whens } else { &w.thens }.iter().any(|e| e.node == node))
     }
 
     fn add_home(&mut self, r: &Run) {
         let Some(h) = &r.home else { return };
         let node = |all: &mut Vec<Node>, title: &str, icon: &'static str, device: &str| {
             all.iter().position(|n| n.title == title && (n.part.kind.is_empty() || n.device == device && !device.is_empty())).unwrap_or_else(|| {
-                all.push(Node { title: title.into(), icon, device: device.into(), part: Part::default() });
+                all.push(Node { title: title.into(), icon, device: device.into(), part: Part::default(), loose: 0 });
                 all.len() - 1
             })
         };
@@ -267,7 +335,8 @@ impl Board {
     }
 
     /// What is done goes beside what starts it, so that few cables cross.
-    fn untangle(&mut self) {
+    /// `own`: so many triggers are of this PC.
+    fn untangle(&mut self, own: usize) {
         let mean = |i: usize| {
             let of = |home: bool| -> Vec<usize> {
                 self.wires.iter().filter(|w| w.home == home).filter(|w| w.thens.iter().any(|e| e.node == i)).flat_map(|w| w.whens.iter().map(|e| e.node)).collect()
@@ -275,7 +344,7 @@ impl Board {
             // (nothing of this PC moves because of what Home Assistant did)
             let from = Some(of(false)).filter(|f| !f.is_empty()).unwrap_or_else(|| of(true));
             if from.is_empty() {
-                f32::MAX
+                own as f32 - 0.5
             } else {
                 from.iter().sum::<usize>() as f32 / from.len() as f32
             }
@@ -577,6 +646,13 @@ pub fn home_sentence(h: &HomeRun) -> String {
     format!("When {source}, {}{and}{last}.", rest.join(", "))
 }
 
+/// The triggers and the actions of an automation, each by itself. True: it is a trigger.
+pub fn ends(r: &Rule) -> Vec<(bool, Part)> {
+    let mut all = vec![];
+    done(&r.then, &[], &mut all);
+    r.when.iter().filter(|p| !p.off).map(|p| (true, p.clone())).chain(all.into_iter().map(|a| (false, a.0.clone()))).collect()
+}
+
 /// The name for one that was made with a cable.
 pub fn name(when: &Node, then: &Node) -> String {
     capital(&format!("{}, {}", when.title, deed(&then.part, &then.title))).chars().take(60).collect()
@@ -601,7 +677,7 @@ mod tests {
 
     #[test]
     fn what_is_on_the_board() {
-        let b = Board::of(&rules(), &World::default(), &[]);
+        let b = Board::of(&rules(), &Loose::default(), &World::default(), &[]);
         // the same trigger and the same action are there once
         assert_eq!((b.whens.len(), b.thens.len()), (2, 3));
         assert_eq!(b.wires[0].thens[0].mark.as_ref().unwrap().label, "10 Min");
@@ -617,12 +693,33 @@ mod tests {
         }
         assert_eq!(l.hit(on(&l.cables[0].at, 0.1)), Some(0));
         assert_eq!(l.hit((10.0, 10.0)), None);
-        assert!(Board::of(&[], &World::default(), &[]).lay(400.0).cables.is_empty());
+        assert!(Board::of(&[], &Loose::default(), &World::default(), &[]).lay(400.0).cables.is_empty());
+    }
+
+    #[test]
+    fn some_lie_there_without_a_cable() {
+        let mut l = Loose::default();
+        let a = l.add(true, 9, p(7, "idle", "for")).unwrap();
+        let b = l.add(false, 9, p(7, "mute", "off")).unwrap();
+        let c = l.add(false, 0, p(0, "monitors", "off")).unwrap();
+        assert_eq!((a, b, c), (1, 1, 2));
+        let board = Board::of(&rules(), &l, &World::default(), &[]);
+        // one that an automation has too is there once
+        assert_eq!((board.whens.len(), board.thens.len()), (3, 4));
+        assert_eq!((board.whens[2].loose, board.thens[3].loose, board.wires.len()), (1, 1, 2));
+        assert_eq!((board.at(true, 2).count(), board.at(true, 0).count()), (0, 2));
+        assert_eq!(l.take(false, 1).map(|t| (t.0, t.1.kind)), Some((1, "mute".into())));
+        assert_eq!((l.take(false, 1), l.then.len()), (None, 1));
+        assert_eq!(ends(&rules()[1]).iter().map(|e| (e.0, e.1.no)).collect::<Vec<_>>(), [(true, 1), (true, 2), (false, 4), (false, 5), (false, 6)]);
+        let again: Loose = serde_json::from_str(&serde_json::to_string(&l).unwrap()).unwrap();
+        assert_eq!((again, serde_json::from_str::<Loose>("{}").unwrap()), (l.clone(), Loose::default()));
+        let only = Board::of(&[], &l, &World::default(), &[]).lay(700.0);
+        assert!(only.cables.is_empty() && only.height > TOP);
     }
 
     #[test]
     fn where_a_run_went() {
-        let b = Board::of(&rules(), &World::default(), &[]);
+        let b = Board::of(&rules(), &Loose::default(), &World::default(), &[]);
         let l = b.lay(760.0);
         let run = |rule, by, did: &[u32], stop| Run { rule, by, did: did.to_vec(), stop, ..Default::default() };
         // it stops at the condition
@@ -653,7 +750,7 @@ mod tests {
         note_home(&mut all, &cause("1", "a", "l2", false), "Desk", &lamp(true), 6);
         assert_eq!((all.len(), all[0].what.as_str(), all[0].did.len()), (1, "Lamp: Turn On, Desk: Changed", 2));
         assert_eq!(home_sentence(all[0].home.as_ref().unwrap()), "When Door changes, turn on Lamp and change Desk.");
-        let b = Board::of(&rules(), &World::default(), &all);
+        let b = Board::of(&rules(), &Loose::default(), &World::default(), &all);
         let w = b.wires.last().unwrap();
         assert!(w.home && w.whens.len() == 1 && w.thens.len() == 2);
         assert_eq!(b.lay(760.0).sparks(&b, &all[0]).len(), 2);

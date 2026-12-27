@@ -1,7 +1,7 @@
 //! Settings > Automations > Patch Bay (core/patch.rs): the board, and what ran.
 
 use crate::app::auto::TRY;
-use crate::app::autoedit::clock;
+use crate::app::autoedit::{clock, Before};
 use crate::app::designer::model;
 use crate::app::state::App;
 use crate::app::theme;
@@ -9,7 +9,7 @@ use crate::app::ui::s;
 use crate::{BoardCable, BoardMark, BoardNode, BoardRun, BoardSpark, BoardSpot, BoardView, SettingsWindow};
 use slint::{Color, Image};
 use windowsill::core::appearance::mix;
-use windowsill::core::auto::{Rule, Section, MOST_RULES};
+use windowsill::core::auto::{Part, Rule, Section, MOST_RULES};
 use windowsill::core::choose::World;
 use windowsill::core::notice;
 use windowsill::core::patch::{self, Board, Lay, Node, Point, Run, COLORS, EACH, NODE, TOP};
@@ -20,9 +20,12 @@ const RUNS: usize = 12;
 
 #[derive(Default)]
 pub struct Bay {
-    /// The automation that is chosen, and the run.
+    /// The automation that is chosen, or what lies there without a cable (whether it is a trigger, and its number), and the run.
     rule: Option<u32>,
+    loose: Option<(bool, u32)>,
     run: Option<u64>,
+    /// It is new: it comes into view.
+    seek: bool,
     /// A new spark goes along.
     spark: i32,
     lit: Vec<Vec<Point>>,
@@ -39,13 +42,17 @@ pub struct Bay {
 pub enum BayAct {
     /// Something on the board was clicked.
     Tap(f32, f32),
-    /// A cable was pulled from this trigger to here.
-    Pull(usize, f32, f32),
+    /// A new trigger, or a new action.
+    Add(bool),
+    /// A cable was pulled from this trigger (or action) to here.
+    Pull(bool, usize, f32, f32),
     Run(usize),
     Try,
     Open,
     On(bool),
+    /// The automation goes, what starts it and what it does stay on the board.
     Unplug,
+    Delete,
 }
 
 /// All that is seen of it.
@@ -54,6 +61,7 @@ struct Shown {
     board: Board,
     width: f32,
     rule: Option<u32>,
+    loose: Option<(bool, u32)>,
     run: Option<u64>,
     runs: Vec<Run>,
     name: String,
@@ -64,6 +72,7 @@ struct Shown {
     trying: bool,
     said: String,
     spark: i32,
+    seek: bool,
     dark: bool,
     accent: u32,
     day: String,
@@ -112,22 +121,31 @@ impl App {
         let rule = b.rule.and_then(|id| self.settings.rule(id));
         let pal = theme::palette();
         let runs: Vec<Run> = self.auto.runs.iter().take(RUNS).cloned().collect();
-        let board = Board::of(&self.settings.rules, &world, &runs);
+        let board = Board::of(&self.settings.rules, &self.settings.loose, &world, &runs);
+        let loose = b.loose.and_then(|(left, no)| Some((left, board.nodes(left).iter().find(|n| n.loose == no && no != 0)?.clone())));
         let there = self.home_run().filter(|r| board.wire(r.rule).is_some());
         let home = there.and_then(|r| r.home.as_ref());
         let shown = Shown {
             board,
             width,
             rule: rule.map(|r| r.id).or(there.map(|r| r.rule)),
+            loose: loose.as_ref().map(|(left, n)| (*left, n.loose)),
             run: b.run,
             runs,
-            name: rule.map(|r| r.title().to_string()).or(home.map(|h| h.name.clone())).unwrap_or_default(),
-            text: rule.map(|r| patch::sentence(r, &world)).or(home.map(patch::home_sentence)).unwrap_or_default(),
+            name: rule.map(|r| r.title().to_string()).or(home.map(|h| h.name.clone())).or(loose.as_ref().map(|l| l.1.title.clone())).unwrap_or_default(),
+            text: match (rule, home, &loose) {
+                (Some(r), ..) => patch::sentence(r, &world),
+                (_, Some(h), _) => patch::home_sentence(h),
+                (.., Some((true, _))) => "It starts nothing yet. Pull a cable from it to a Then.".into(),
+                (.., Some(_)) => "Nothing starts it yet. Pull a cable from it to a When.".into(),
+                _ => String::new(),
+            },
             home: home.is_some(),
             on: rule.is_some_and(|r| r.on),
             trying: self.auto_tries().is_some(),
             said: self.auto.results.get(&TRY).map(|t| format!("Not all of it worked. {t}")).unwrap_or_default(),
             spark: b.spark,
+            seek: b.seek,
             dark: pal.dark,
             accent: pal.accent,
             day: chrono::Local::now().date_naive().to_string(),
@@ -145,8 +163,15 @@ impl App {
         // (two lines)
         let most = ((lay.node - 60.0) / 6.6 * 2.0) as usize - 4;
         let title = |t: &str| if t.chars().count() > most { format!("{}…", t.chars().take(most - 1).collect::<String>().trim_end()) } else { t.into() };
-        let nodes = |all: &[Node]| {
-            model(all.iter().map(|n| BoardNode { title: s(&title(&n.title)), icon: self.bay_icon(n.icon, &n.device), fixed: n.part.kind.is_empty() }).collect::<Vec<_>>())
+        let nodes = |left: bool| {
+            let chosen = |n: &Node| v.loose == Some((left, n.loose));
+            model(
+                v.board
+                    .nodes(left)
+                    .iter()
+                    .map(|n| BoardNode { title: s(&title(&n.title)), icon: self.bay_icon(n.icon, &n.device), fixed: n.part.kind.is_empty(), chosen: chosen(n) })
+                    .collect::<Vec<_>>(),
+            )
         };
         let wire = |i: usize| &v.board.wires[i];
         let chosen = |i: usize| v.rule == Some(wire(i).rule);
@@ -161,8 +186,8 @@ impl App {
         let mut plugs: Vec<_> = lay.plugs.iter().collect();
         plugs.sort_by_key(|p| chosen(p.wire));
         BoardView {
-            whens: nodes(&v.board.whens),
-            thens: nodes(&v.board.thens),
+            whens: nodes(true),
+            thens: nodes(false),
             cables: model(
                 cables
                     .into_iter()
@@ -203,9 +228,11 @@ impl App {
                 self.auto.bay.lit.iter().map(|l| BoardSpark { points: model(l.iter().map(|p| BoardSpot { x: p.0, y: p.1 }).collect()), red: self.auto.bay.red }).collect(),
             ),
             spark: v.spark,
+            seek: if v.seek { self.seek(v) } else { -1.0 },
             height: lay.height,
             node: lay.node,
-            chosen: v.rule.is_some(),
+            chosen: v.rule.is_some() || v.loose.is_some(),
+            loose: v.loose.is_some(),
             name: s(&v.name),
             text: s(&v.text),
             on: v.on,
@@ -217,13 +244,57 @@ impl App {
         }
     }
 
+    /// How far down on the board what is chosen is.
+    fn seek(&self, v: &Shown) -> f32 {
+        let row = match v.loose {
+            Some((left, no)) => v.board.nodes(left).iter().position(|n| n.loose == no),
+            None => v.rule.and_then(|r| v.board.wire(r)?.whens.first().map(|e| e.node)),
+        };
+        row.map_or(-1.0, |i| TOP + i as f32 * EACH)
+    }
+
     fn choose_wire(&mut self, rule: Option<u32>, run: Option<Run>) {
         self.auto_forget_try();
         let b = &mut self.auto.bay;
         b.lit = run.as_ref().map(|r| b.lay.sparks(&b.board, r)).unwrap_or_default();
         b.red = run.as_ref().is_some_and(|r| r.stop.is_some());
         b.spark += !b.lit.is_empty() as i32;
+        (b.loose, b.seek) = (None, false);
         (b.rule, b.run) = (rule, run.map(|r| r.no).filter(|no| *no != 0));
+    }
+
+    /// Chooses this trigger or action, or an automation that has it.
+    fn choose_part(&mut self, left: bool, p: &Part) {
+        let world = self.bay_world();
+        let title = p.title(if left { Section::When } else { Section::Do }, &world);
+        let board = Board::of(&self.settings.rules, &self.settings.loose, &world, &[]);
+        let Some((i, n)) = board.nodes(left).iter().enumerate().find(|(_, n)| n.title == title) else { return };
+        self.choose_wire(board.at(left, i).next().map(|w| w.rule), None);
+        self.auto.bay.loose = Some((left, n.loose)).filter(|l| l.1 != 0);
+        self.auto.bay.seek = true;
+    }
+
+    /// Puts triggers or actions on the board, without a cable. `old`: instead of this one.
+    pub(super) fn lay_loose(&mut self, left: bool, old: Option<u32>, new: Vec<Part>) {
+        let at = old.and_then(|no| self.settings.loose.take(left, no)).map_or(usize::MAX, |o| o.0);
+        for (i, p) in new.iter().enumerate() {
+            self.lay_one(left, at.saturating_add(i), p);
+        }
+        self.save();
+        if let Some(p) = new.first() {
+            self.choose_part(left, p);
+        }
+    }
+
+    /// Returns its number. None: it is there already.
+    fn lay_one(&mut self, left: bool, at: usize, p: &Part) -> Option<u32> {
+        let no = self.settings.loose.add(left, at, p.clone())?;
+        let board = Board::of(&self.settings.rules, &self.settings.loose, &self.bay_world(), &[]);
+        if board.nodes(left).iter().any(|n| n.loose == no) {
+            return Some(no);
+        }
+        self.settings.loose.take(left, no);
+        None
     }
 
     /// What is tried out has done this: a spark goes to all it did until now.
@@ -257,35 +328,43 @@ impl App {
                     x if x > width - b.lay.node - 26.0 => node_at(y, b.board.thens.len()).map(|i| (false, i)),
                     _ => None,
                 };
+                let loose = on_node.map(|(left, i)| (left, b.board.nodes(left)[i].loose)).filter(|l| l.1 != 0);
                 let next = match on_node {
                     // (one after the other of those that are plugged in there)
                     Some((left, i)) => {
-                        let all: Vec<u32> = b.board.wires.iter().filter(|w| if left { &w.whens } else { &w.thens }.iter().any(|e| e.node == i)).map(|w| w.rule).collect();
+                        let all: Vec<u32> = b.board.at(left, i).map(|w| w.rule).collect();
                         let at = all.iter().position(|r| Some(*r) == b.rule).map_or(0, |p| p + 1);
                         all.get(at % all.len().max(1)).copied()
                     }
                     None => b.lay.hit((x, y)).map(|i| b.board.wires[i].rule),
                 };
                 self.choose_wire(next, None);
+                self.auto.bay.loose = loose;
             }
-            BayAct::Pull(i, x, y) => {
+            BayAct::Add(left) => self.open_loose(left, None),
+            BayAct::Pull(left, i, x, y) => {
                 let b = &self.auto.bay;
                 let width = b.shown.as_ref().map_or(0.0, |v| v.width);
-                let Some(when) = b.board.whens.get(i).filter(|n| !n.part.kind.is_empty()).cloned() else { return };
-                let then = node_at(y, b.board.thens.len()).filter(|_| x > width - b.lay.node - 40.0).map(|i| b.board.thens[i].clone()).filter(|n| !n.part.kind.is_empty());
-                if self.settings.rules.len() >= MOST_RULES {
+                let there = if left { x > width - b.lay.node - 40.0 } else { x < b.lay.node + 40.0 };
+                let Some(to) = node_at(y, b.board.nodes(!left).len()).filter(|_| there) else { return };
+                let (i, to) = if left { (i, to) } else { (to, i) };
+                let (Some(when), Some(then)) = (b.board.whens.get(i).cloned(), b.board.thens.get(to).cloned()) else { return };
+                if when.part.kind.is_empty() || then.part.kind.is_empty() || self.settings.rules.len() >= MOST_RULES {
                     return;
                 }
-                let mut r = Rule { on: true, when: vec![when.part.clone()], ..Default::default() };
-                if let Some(t) = &then {
-                    (r.then, r.name) = (vec![t.part.clone()], patch::name(&when, t));
+                // (there is this very cable already)
+                let same = |w: &&patch::Wire| !w.home && w.ifs.is_none() && matches!((&w.whens[..], &w.thens[..]), ([a], [b]) if a.node == i && b.node == to && b.mark.is_none());
+                if let Some(rule) = b.board.wires.iter().find(same).map(|w| w.rule) {
+                    return self.choose_wire(Some(rule), None);
                 }
+                let mut r = Rule { on: true, name: patch::name(&when, &then), when: vec![when.part], then: vec![then.part], ..Default::default() };
                 r.number();
-                if then.is_none() || r.gap().is_some() {
-                    // (into the open: what it does is chosen in the builder)
-                    return self.build(r, then.is_none());
+                if r.gap().is_some() {
+                    return self.open_rule(r, Rule::default());
                 }
                 let id = self.settings.add_rule(r);
+                self.settings.loose.take(true, when.loose);
+                self.settings.loose.take(false, then.loose);
                 self.auto.last.remove(&id);
                 self.save();
                 self.choose_wire(Some(id), None);
@@ -310,6 +389,11 @@ impl App {
                     crate::app::sys::open_url(&p);
                 }
             }
+            BayAct::Open if self.auto.bay.loose.is_some() => {
+                if let Some((left, no)) = self.auto.bay.loose {
+                    self.open_loose(left, Some(no));
+                }
+            }
             BayAct::Open => {
                 if let Some(r) = chosen.map(|i| self.settings.rules[i].clone()) {
                     self.auto_forget_try();
@@ -322,7 +406,23 @@ impl App {
                 }
             }
             BayAct::Unplug => {
-                if let Some(i) = chosen {
+                let Some(i) = chosen else { return };
+                let r = self.settings.rules[i].clone();
+                self.choose_wire(None, None);
+                self.remove_rule(i);
+                let ends = patch::ends(&r);
+                let stayed = ends.into_iter().filter_map(|(left, p)| Some((left, self.lay_one(left, usize::MAX, &p)?))).collect();
+                self.gone(format!("\"{}\" was unplugged.", r.title()), Before::Rule(i, Box::new(r), stayed));
+                self.save();
+            }
+            BayAct::Delete => {
+                if let Some((left, no)) = self.auto.bay.loose.take() {
+                    let title = self.auto.bay.board.nodes(left).iter().find(|n| n.loose == no).map(|n| n.title.clone()).unwrap_or_default();
+                    if let Some((i, p)) = self.settings.loose.take(left, no) {
+                        self.gone(format!("\"{title}\" was deleted."), Before::Loose(left, i, Box::new(p)));
+                        self.save();
+                    }
+                } else if let Some(i) = chosen {
                     self.choose_wire(None, None);
                     self.remove_rule(i);
                 }

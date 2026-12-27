@@ -379,6 +379,7 @@ export component SettingsWindow inherits Window {
     in property <bool> a-full;
     in property <string> a-gone;
     in property <bool> a-editing;
+    in property <bool> a-loose;
     in-out property <string> a-name;
     in property <int> a-group;
     in property <bool> a-active;
@@ -430,12 +431,14 @@ export component SettingsWindow inherits Window {
     in-out property <float> a-board-width;
     callback a-board(bool);
     callback a-tap(float, float);
-    callback a-pull(int, float, float);
+    callback a-pull(bool, int, float, float);
+    callback a-bay-add(bool);
     callback a-run(int);
     callback a-bay-try();
     callback a-bay-open();
     callback a-bay-turn(bool);
     callback a-unplug();
+    callback a-bay-delete();
     callback a-wide();
     in-out property <bool> notify;
     callback set-notify(bool);
@@ -1265,6 +1268,7 @@ export component SettingsWindow inherits Window {
                 full: root.a-full;
                 gone: root.a-gone;
                 editing: root.a-editing;
+                loose: root.a-loose;
                 name <=> root.a-name;
                 group: root.a-group;
                 on: root.a-active;
@@ -1316,12 +1320,14 @@ export component SettingsWindow inherits Window {
                 changed board-width => { root.a-board-width = self.board-width / 1px; root.a-wide(); }
                 board(on) => { root.a-board(on); }
                 tap(x, y) => { root.a-tap(x, y); }
-                pull(i, x, y) => { root.a-pull(i, x, y); }
+                pull(left, i, x, y) => { root.a-pull(left, i, x, y); }
+                bay-add(left) => { root.a-bay-add(left); }
                 run(i) => { root.a-run(i); }
                 bay-try => { root.a-bay-try(); }
                 bay-open => { root.a-bay-open(); }
                 bay-turn(on) => { root.a-bay-turn(on); }
                 unplug => { root.a-unplug(); }
+                bay-delete => { root.a-bay-delete(); }
             }
             if root.page == 8: sv8 := ScrollView {
                 content-width: self.visible-width;

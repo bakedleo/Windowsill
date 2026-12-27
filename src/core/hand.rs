@@ -13,9 +13,10 @@ pub const CARD: (f32, f32) = (70.0, 98.0);
 pub const ICON: &str = "star";
 /// The least that is still on the table.
 const LEAST: u8 = 5;
-/// Between the edge of the table and the middle of a card.
-const EDGE: f32 = 40.0;
-const TOP: f32 = 54.0;
+/// Between the edges of the table and the middle of a card. (Left of the cards is how high they lie.)
+const LEFT: f32 = 78.0;
+const RIGHT: f32 = 40.0;
+const TOP: f32 = 66.0;
 
 /// A device on a page of cards.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -189,7 +190,7 @@ pub struct Spot {
 /// How far across the cards lie that were never moved, in the order of the page.
 const FREE: [f32; 7] = [0.0, 40.0, 80.0, 20.0, 60.0, 100.0, 10.0];
 
-/// The table, with the hand along its lower edge.
+/// The table, with the hand along its lower edge. The upper edge of a card says how high it lies.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Table {
     pub w: f32,
@@ -207,8 +208,14 @@ impl Table {
         (self.hand() - CARD.1 / 2.0).max(TOP + 40.0).min(self.hand() - 1.0)
     }
 
+    /// Where the middle of a card is that lies so high.
     pub fn y(&self, high: u8) -> f32 {
         TOP + (100 - high.min(100)) as f32 / 100.0 * (self.low() - TOP)
+    }
+
+    /// Where its upper edge is then.
+    pub fn line(&self, high: u8) -> f32 {
+        self.y(high) - CARD.1 / 2.0
     }
 
     /// How high a card lies there. None: it is in the hand.
@@ -217,7 +224,7 @@ impl Table {
     }
 
     pub fn across(&self, x: f32) -> u8 {
-        ((x - EDGE) / (self.w - 2.0 * EDGE) * 100.0).round().clamp(0.0, 100.0) as u8
+        ((x - LEFT) / (self.w - LEFT - RIGHT) * 100.0).round().clamp(0.0, 100.0) as u8
     }
 
     /// Where a card can be dragged to.
@@ -246,7 +253,7 @@ impl Table {
                 Lies::Table(high) => {
                     // (one that was never moved has its own place, whatever the others do)
                     let across = across.map_or(FREE[i % FREE.len()], f32::from);
-                    Spot { x: EDGE + across.min(100.0) / 100.0 * (self.w - 2.0 * EDGE), y: self.y(high.unwrap_or(LEAST)), turn: 0.0 }
+                    Spot { x: LEFT + across.min(100.0) / 100.0 * (self.w - LEFT - RIGHT), y: self.y(high.unwrap_or(0)), turn: 0.0 }
                 }
             })
             .collect()
@@ -318,7 +325,7 @@ mod tests {
                 assert!(t.high(t.y(high)).unwrap().abs_diff(high) <= 1);
             }
             assert_eq!((t.high(t.h - 60.0), t.high(0.0)), (None, Some(100)));
-            assert!([0, 40, 100].iter().all(|a| t.across(EDGE + *a as f32 / 100.0 * (w - 2.0 * EDGE)) == *a));
+            assert!([0, 40, 100].iter().all(|a| t.across(LEFT + *a as f32 / 100.0 * (w - LEFT - RIGHT)) == *a));
             for n in [1, 2, 7, 10, 24] {
                 let all = t.lay(&vec![(Lies::Hand, None); n]);
                 assert!(all.iter().all(|s| s.x >= 40.0 && s.x <= w - 40.0 && s.y <= h - 40.0 && s.turn.abs() < 24.0));
@@ -331,6 +338,6 @@ mod tests {
         let full = t.lay(&[(Lies::Table(Some(100)), None); 7]);
         assert!(full.iter().enumerate().all(|(i, a)| full[..i].iter().all(|b| (a.x - b.x).abs() > 20.0)));
         assert_eq!(t.lay(&[(Lies::Table(None), None); 30]).len(), 30);
-        assert_eq!((some[0].x, some[0].y, some[1].x, some[2].turn), (181.0, 54.0, 181.0, 0.0));
+        assert_eq!((some[0].x, some[0].y, some[1].x, some[2].turn), (200.0, 66.0, 181.0, 0.0));
     }
 }
