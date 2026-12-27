@@ -122,8 +122,8 @@ click of yours, and no action starts a program.
 *Patch Bay* at the top right shows the same automations as cables, from what starts them to what they do. *Add When* and
 *Add Then* put a card on the board; pull a cable from the socket of one to another to make an automation, or let go
 in the empty to choose what goes there. Pull a plug out to move or unplug it. The boxes at the top go onto a cable: a
-wait, or a condition, whose lamp shows whether it is true now. Before the cable splits, a box counts for all of its
-actions; behind that, only for the one it is on the way to. The actions of a cable go at the same time, so a wait on one
+wait, or a condition, whose lamp shows whether it is true now. A cable to several actions has a splitter: a box
+before it counts for all of them, and one behind it only for the action it is on the way to. The actions of a cable go at the same time, so a wait on one
 does not hold up the others. A condition let go on a wait belongs to that: it waits only if this is true. A wait can stop
 once its trigger is over. The play button on a card tries it out, and a spark shows how far the cable was followed.
 

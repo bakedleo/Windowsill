@@ -15,9 +15,9 @@ use std::time::Instant;
 use windowsill::core::appearance::mix;
 use windowsill::core::auto::{Group, Join, Part, Place, Rule, Section, Slot, MOST_RULES};
 use windowsill::core::choose::{Field, Key, What, World};
-use windowsill::core::patch::{self, places, spots, Board, Goal, Is, Lay, Mark, Point, Run, Spot, Wire, COLORS, EACH, TOP};
+use windowsill::core::patch::{self, places, Board, Goal, Is, Lay, Mark, Point, Run, Spot, Wire, COLORS, EACH, TOP};
 use windowsill::core::picture::Way;
-use windowsill::core::rope::{Net, BEFORE};
+use windowsill::core::rope::{Net, BEHIND};
 use windowsill::core::settings::Settings;
 
 /// So many of the last runs are shown.
@@ -332,7 +332,7 @@ impl Bay {
     fn boxes(&self, wire: usize) -> Vec<(&Mark, Point)> {
         let (Some(w), Some(l)) = (self.board.wires.get(wire), self.skin.lines.get(wire)) else { return vec![] };
         let Some(net) = self.net(w.rule) else { return vec![] };
-        let main = l.boxes.iter().zip(spots(l.boxes.len(), w.thens.len() > 1)).map(|(m, at)| (&m.0, net.on(0, at)));
+        let main = l.boxes.iter().zip(places(l.boxes.len())).map(|(m, at)| (&m.0, net.on(0, *at)));
         let ends = l.ends.iter().enumerate().flat_map(|(i, all)| all.iter().zip(places(all.len())).map(move |(m, at)| (&m.0, net.on(net.rope_of(false, i), *at))));
         main.chain(ends).collect()
     }
@@ -373,12 +373,10 @@ impl Bay {
             let w = &self.board.wires[i];
             let (whens, thens) = (w.whens.len(), w.thens.len());
             let end = match rope {
-                0 if whens == 1 && t < if thens == 1 { 0.24 } else { 0.5 } => Some((true, 0)),
+                0 if whens == 1 && t < 0.24 => Some((true, 0)),
                 0 if thens == 1 && t > 0.76 => Some((false, 0)),
                 0 => None,
                 n if whens > 1 && n <= whens => Some((true, n - 1)),
-                _ if whens == 1 && w.marks.is_empty() && t < 0.24 => Some((true, 0)),
-                _ if t < 0.6 => None,
                 n => Some((false, n - 1 - if whens > 1 { whens } else { 0 })),
             };
             return Some(On::Rope(i, end));
@@ -395,12 +393,6 @@ impl Bay {
         let (i, (_, rope, t)) = all.filter_map(|(i, w)| Some((i, self.net(w.rule)?.near(p)?))).filter(|r| r.1 .0 <= REACH).min_by(|a, b| a.1 .0.total_cmp(&b.1 .0))?;
         let (w, net) = (&self.board.wires[i], self.net(self.board.wires[i].rule)?);
         let end = (0..w.thens.len()).find(|e| w.thens.len() > 1 && net.rope_of(false, *e) == rope);
-        // (near what starts it, it counts for all of them)
-        if end.is_some() && w.marks.is_empty() && t < BEFORE {
-            let all: Vec<Point> = (0..w.thens.len()).map(|e| net.on(net.rope_of(false, e), BEFORE)).collect();
-            let n = all.len() as f32;
-            return Some((i, None, 0.0, (all.iter().map(|p| p.0).sum::<f32>() / n, all.iter().map(|p| p.1).sum::<f32>() / n)));
-        }
         let t = if rope == 0 || end.is_some() { t } else { 0.0 };
         Some((i, end, t, net.on(if end.is_some() { rope } else { 0 }, t)))
     }
@@ -441,9 +433,12 @@ impl Bay {
         for (i, w) in self.board.wires.iter().enumerate() {
             let (a, b) = ends(&self.lay, w);
             let same = self.board.wires[..i].iter().filter(|o| ends(&self.lay, o) == (a.clone(), b.clone())).count();
+            // (several boxes on the way to one action need more room, if there is enough before it)
+            let crowded = w.whens.len() > 1 && !w.marks.is_empty();
+            let behind = if !crowded && w.thens.iter().any(|e| e.marks.len() > 1) { 0.56 } else { BEHIND };
             let kept = old.iter().position(|n| n.0 == w.rule).map(|at| old.remove(at).1);
-            let net = kept.and_then(|mut n| n.plug(&a, &b, !w.marks.is_empty()).then_some(n)).unwrap_or_else(|| {
-                let mut n = Net::new(&a, &b, same as f32 * 26.0, !w.marks.is_empty());
+            let net = kept.and_then(|mut n| n.plug(&a, &b, behind).then_some(n)).unwrap_or_else(|| {
+                let mut n = Net::new(&a, &b, same as f32 * 26.0, behind);
                 if first {
                     n.settle();
                 }
@@ -518,13 +513,12 @@ impl Bay {
         };
         let many = w.thens.len() > 1;
         let line = &self.skin.lines[wire];
-        if !x.split && (!many || !line.boxes.is_empty()) {
+        if !x.split {
             let boxes = &line.boxes;
-            let next = spots(boxes.len(), many).get(x.past).copied().filter(|_| x.past < boxes.len()).unwrap_or(1.0);
+            let next = if x.past < boxes.len() { places(boxes.len())[x.past] } else { 1.0 };
             let end = x.stop.unwrap_or(1.0).min(next);
             if x.at < end {
-                // (up to where it parts it is not far)
-                x.at = (x.at + dt * if many { SPEED / BEFORE } else { SPEED }).min(end);
+                x.at = (x.at + dt * if many { SPEED * 1.6 } else { SPEED }).min(end);
                 return true;
             }
             if x.stop.is_some_and(|s| s <= x.at) {
@@ -548,8 +542,6 @@ impl Bay {
                 }
                 return true;
             }
-        }
-        if !x.split {
             x.split = true;
             x.sent = (0..w.thens.len()).map(|end| Sent { end, at: if many { 0.0 } else { 1.0 }, past: 0, waits: 0.0 }).collect();
         }
@@ -561,7 +553,7 @@ impl Bay {
             let boxes = if many { &line.ends[x.end][..] } else { &[] };
             let next = if x.past < boxes.len() { places(boxes.len())[x.past] } else { 1.0 };
             if x.at < next {
-                x.at = (x.at + dt * SPEED).min(next);
+                x.at = (x.at + dt * SPEED * 2.0).min(next);
                 return true;
             }
             if let Some((m, _)) = boxes.get(x.past) {
@@ -1022,6 +1014,7 @@ impl App {
             plugs.extend(all.first().into_iter().chain(all.last()).map(|p| (*p, color)));
         }
         let mut boxes: Vec<(Mark, Point, Option<bool>, bool)> = vec![];
+        let mut splitters = vec![];
         let mut joins = vec![];
         let mut tip = None;
         for i in &order {
@@ -1038,6 +1031,7 @@ impl App {
                     tip = line.tips.get(n).map(|t| (t.clone(), at));
                 }
             }
+            splitters.extend(b.net(w.rule).and_then(Net::splitter).map(|at| (at, line.color)));
             if let Some(n) = b.net(w.rule).filter(|_| w.whens.len() > 1) {
                 joins.push((w.join.word(), n.on(0, 0.0), line.color, b.over == Some(On::Join(*i))));
             }
@@ -1081,6 +1075,10 @@ impl App {
         let mut to = Canvas { px: out.make_mut_bytes(), w: size.0, h: size.1, zoom, masks: &mut b.masks };
         to.ropes(&ropes, &c);
         plugs.iter().for_each(|p| to.plug(p.0, p.1));
+        for (at, color) in splitters {
+            to.socket(at, c.dark, false);
+            to.plug(at, color);
+        }
         boxes.iter().for_each(|(m, at, lamp, chosen)| to.mark(m, *at, *lamp, *chosen, &c));
         joins.iter().for_each(|(word, at, color, over)| to.join(word, *at, *color, *over, &c));
         sparks.iter().for_each(|p| to.spark(*p));
@@ -1318,7 +1316,7 @@ impl App {
         let new = |left: bool, i: usize, b: &Bay| {
             let s = b.lay.socket(left, i);
             let (whens, thens) = if left { ([s], [at]) } else { ([at], [s]) };
-            Grab::New(left, b.board.nodes(left)[i].card, Net::new(&whens, &thens, 0.0, false))
+            Grab::New(left, b.board.nodes(left)[i].card, Net::new(&whens, &thens, 0.0, BEHIND))
         };
         let mut ghost = None;
         b.grab = match from.1 {
@@ -1537,7 +1535,7 @@ impl App {
         let Some((i, w)) = b.board.wires.iter().enumerate().find(|w| w.1.rule == r.rule) else { return };
         let from = w.whens.iter().position(|e| e.parts.contains(&r.by)).unwrap_or(0);
         let boxes = &b.skin.lines[i].boxes;
-        let on = spots(boxes.len(), w.thens.len() > 1);
+        let on = places(boxes.len());
         let at = |no: u32| boxes.iter().position(|m| m.0.parts.contains(&no)).map(|i| on[i.min(on.len() - 1)]);
         let stop = r.stop.map(|no| at(no).unwrap_or(0.3));
         if let Some(card) = w.whens.get(from).and_then(|e| b.board.whens.get(e.node)).map(|n| n.card) {

@@ -257,15 +257,6 @@ pub fn places(n: usize) -> &'static [f32] {
     }
 }
 
-/// Where the boxes are that stand before a cable parts. (Then it parts behind the last of them.)
-pub fn spots(n: usize, parts: bool) -> Vec<f32> {
-    if parts {
-        (1..=n).map(|i| i as f32 / n as f32).collect()
-    } else {
-        places(n).to_vec()
-    }
-}
-
 /// How wide the condition in the box of a wait is.
 pub const OWN: f32 = 50.0;
 
@@ -640,7 +631,7 @@ pub fn insert(r: &mut Rule, section: Section, p: Part, goal: Goal, world: &World
         let at = if its_own { last.saturating_sub(after) } else { last };
         return r.add(place, at, own(p)).and_then(|no| number(r, no));
     }
-    let on = spots(w.marks.len(), w.thens.len() > 1);
+    let on = places(w.marks.len());
     let before = |m: &(usize, &Mark)| on[m.0.min(on.len() - 1)] < t;
     // (what is asked at the start stands first)
     let at_start = |m: &(usize, &Mark)| m.1.parts.iter().all(|no| r.ifs.iter().any(|p| p.no == *no));
