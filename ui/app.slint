@@ -5,6 +5,7 @@ import { PopupPage, CardRow, DesignRow, DesignTile, IconTile, PartRow } from "po
 import { StepRow } from "button.slint";
 import { Slide, PictureLevels } from "slide.slint";
 import { AutoPage, AutoRow, AutoLine, AutoField, AutoFrame, AutoChip, AutoGroup, AutoKind } from "auto.slint";
+import { BoardView, BoardNode, BoardCable, BoardMark, BoardRun, BoardSpark, BoardSpot } from "board.slint";
 import { MenuItem } from "menu.slint";
 export { PictureLevels, AutoRow, AutoLine, AutoField, AutoFrame, AutoChip, AutoGroup, AutoKind, MenuItem }
 export { Look, DesignRow, DesignTile, IconTile, PartRow, StepRow }
@@ -424,6 +425,18 @@ export component SettingsWindow inherits Window {
     callback a-save();
     callback a-try(int);
     callback a-stop();
+    in property <bool> a-patch-bay;
+    in property <BoardView> a-bay;
+    in-out property <float> a-board-width;
+    callback a-board(bool);
+    callback a-tap(float, float);
+    callback a-pull(int, float, float);
+    callback a-run(int);
+    callback a-bay-try();
+    callback a-bay-open();
+    callback a-bay-turn(bool);
+    callback a-unplug();
+    callback a-wide();
     in-out property <bool> notify;
     callback set-notify(bool);
     in-out property <bool> speak;
@@ -1298,6 +1311,17 @@ export component SettingsWindow inherits Window {
                 save() => { root.a-save(); }
                 try(a) => { root.a-try(a); }
                 stop() => { root.a-stop(); }
+                patch-bay: root.a-patch-bay;
+                bay: root.a-bay;
+                changed board-width => { root.a-board-width = self.board-width / 1px; root.a-wide(); }
+                board(on) => { root.a-board(on); }
+                tap(x, y) => { root.a-tap(x, y); }
+                pull(i, x, y) => { root.a-pull(i, x, y); }
+                run(i) => { root.a-run(i); }
+                bay-try => { root.a-bay-try(); }
+                bay-open => { root.a-bay-open(); }
+                bay-turn(on) => { root.a-bay-turn(on); }
+                unplug => { root.a-unplug(); }
             }
             if root.page == 8: sv8 := ScrollView {
                 content-width: self.visible-width;

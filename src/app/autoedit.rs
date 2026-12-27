@@ -1,6 +1,7 @@
 //! Settings > Automations: the list, and the editor in which one is put together (core/auto.rs, core/choose.rs).
 
 use crate::app::auto::TRY;
+use crate::app::board::BayAct;
 use crate::app::designer::{model, renew};
 use crate::app::state::App;
 use crate::app::ui::{hwnd_of, q, s, UiAct, PAGE_AUTO};
@@ -53,6 +54,13 @@ pub struct Editor {
     gone: Option<Gone>,
 }
 
+impl Editor {
+    /// No automation is open in it.
+    pub fn is_shut(&self) -> bool {
+        self.draft.is_none()
+    }
+}
+
 /// What was deleted, until when that can be undone.
 struct Gone {
     text: String,
@@ -60,7 +68,7 @@ struct Gone {
     what: Before,
 }
 
-enum Before {
+pub(super) enum Before {
     Draft(Box<Rule>),
     Rule(usize, Box<Rule>),
     /// The groups, and which automation was in which.
@@ -97,6 +105,11 @@ pub enum AutoAct {
     NameGroup(usize, String),
     GroupMenu(usize, i32),
     Undo,
+    /// The Patch Bay instead of the list, and what is done there.
+    Board(bool),
+    /// It has another width.
+    Wide,
+    Bay(BayAct),
     // the editor
     Back,
     Drop,
@@ -148,6 +161,11 @@ impl AutoAct {
             "namegroup" => AutoAct::NameGroup(u(1), t(2)),
             "groupmenu" => AutoAct::GroupMenu(u(1), n(2)),
             "undo" => AutoAct::Undo,
+            "board" => AutoAct::Board(n(1) == 1),
+            "tap" => AutoAct::Bay(BayAct::Tap(n(1) as f32, n(2) as f32)),
+            "pull" => AutoAct::Bay(BayAct::Pull(u(1), n(2) as f32, n(3) as f32)),
+            "run" => AutoAct::Bay(BayAct::Run(u(1))),
+            "tryit" => AutoAct::Bay(BayAct::Try),
             "drop" => AutoAct::Drop,
             "name" => AutoAct::Name(t(1)),
             "group" => AutoAct::Group(u(1)),
@@ -183,6 +201,15 @@ pub fn wire(w: &SettingsWindow) {
     w.on_a_name_group(move |i, t| e(AutoAct::NameGroup(n(i), t.into())));
     w.on_a_group_menu(move |i, what| e(AutoAct::GroupMenu(n(i), what)));
     w.on_a_undo(move || e(AutoAct::Undo));
+    w.on_a_wide(move || e(AutoAct::Wide));
+    w.on_a_board(move |on| e(AutoAct::Board(on)));
+    w.on_a_tap(move |x, y| e(AutoAct::Bay(BayAct::Tap(x, y))));
+    w.on_a_pull(move |i, x, y| e(AutoAct::Bay(BayAct::Pull(n(i), x, y))));
+    w.on_a_run(move |i| e(AutoAct::Bay(BayAct::Run(n(i)))));
+    w.on_a_bay_try(move || e(AutoAct::Bay(BayAct::Try)));
+    w.on_a_bay_open(move || e(AutoAct::Bay(BayAct::Open)));
+    w.on_a_bay_turn(move |on| e(AutoAct::Bay(BayAct::On(on))));
+    w.on_a_unplug(move || e(AutoAct::Bay(BayAct::Unplug)));
     w.on_a_back(move || e(AutoAct::Back));
     w.on_a_drop(move || e(AutoAct::Drop));
     w.on_a_named(move |t| e(AutoAct::Name(t.into())));
@@ -386,11 +413,14 @@ impl App {
         let names: Vec<SharedString> = std::iter::once(s("No Group")).chain(self.settings.groups.iter().map(|g| s(&g.name))).collect();
         w.set_a_group_names(same_model(w.get_a_group_names(), model(names)));
         w.set_a_editing(self.auto.editor.draft.is_some());
+        w.set_a_patch_bay(self.settings.patch_bay);
+        w.set_a_full(self.settings.rules.len() >= MOST_RULES);
         match self.auto.editor.draft.take() {
             Some(r) => {
                 self.auto.editor.draft = Some(r.clone());
                 self.fill_rule(w, &r);
             }
+            None if self.settings.patch_bay => self.fill_board(w),
             None => self.fill_list(w),
         }
     }
@@ -424,7 +454,6 @@ impl App {
         }
         rows.extend(self.auto_rows(&rest));
         renew(w.get_a_rows(), rows, |r| w.set_a_rows(r));
-        w.set_a_full(self.settings.rules.len() >= MOST_RULES);
         let mut items = vec![item(0, "\u{E70F}", "Edit", false), item(1, "\u{E8C8}", "Duplicate", false)];
         if !groups.is_empty() {
             items.extend(groups.iter().enumerate().map(|(i, g)| item(11 + i as i32, "\u{E8DE}", &format!("Move to {}", g.name), false)));
@@ -589,15 +618,13 @@ impl App {
                     self.open_rule(r.clone(), r);
                 }
             }
-            AutoAct::On(i, on) => {
-                if let Some(r) = self.settings.rules.get_mut(i) {
-                    r.on = on;
-                    let id = r.id;
-                    self.auto.results.remove(&id);
-                    self.auto_leave(id);
-                    self.save();
-                }
+            AutoAct::On(i, on) => self.turn_rule(i, on),
+            AutoAct::Board(on) => {
+                self.settings.patch_bay = on;
+                self.save();
             }
+            AutoAct::Wide => {}
+            AutoAct::Bay(a) => self.set_bay(a),
             AutoAct::Menu(i, what) => self.rule_menu(i, what),
             AutoAct::NewGroup => {
                 let name = self.free_name("New Group", None);
@@ -677,19 +704,37 @@ impl App {
                 self.settings.rules.insert(i + 1, Rule { id, name: format!("{} (Copy)", r.title()), ..r });
                 self.save();
             }
-            2 => {
-                self.auto_leave(r.id);
-                self.auto_forget(r.id);
-                self.settings.rules.remove(i);
-                self.gone(format!("\"{}\" was deleted.", r.title()), Before::Rule(i, Box::new(r)));
-                self.save();
-            }
+            2 => self.remove_rule(i),
             10.. => {
                 self.settings.rules[i].group = self.settings.groups.get(what as usize - 11).map(|g| g.name.clone()).unwrap_or_default();
                 self.save();
             }
             _ => {}
         }
+    }
+
+    pub(super) fn turn_rule(&mut self, i: usize, on: bool) {
+        if let Some(r) = self.settings.rules.get_mut(i) {
+            r.on = on;
+            let id = r.id;
+            self.auto.results.remove(&id);
+            self.auto_leave(id);
+            self.save();
+        }
+    }
+
+    pub(super) fn remove_rule(&mut self, i: usize) {
+        let r = self.settings.rules.remove(i);
+        self.auto_leave(r.id);
+        self.auto_forget(r.id);
+        self.gone(format!("\"{}\" was deleted.", r.title()), Before::Rule(i, Box::new(r)));
+        self.save();
+    }
+
+    /// A new one that is not whole yet, in the editor. `add`: with all it can do to choose from.
+    pub(super) fn build(&mut self, r: Rule, add: bool) {
+        self.open_rule(r, Rule { on: true, ..Default::default() });
+        self.auto.editor.adding = add.then_some(Place { of: 0, slot: Slot::Then });
     }
 
     /// `name`, or with a number if another group has it.
@@ -732,7 +777,7 @@ impl App {
         self.save();
     }
 
-    fn open_rule(&mut self, r: Rule, saved: Rule) {
+    pub(super) fn open_rule(&mut self, r: Rule, saved: Rule) {
         self.auto.results.remove(&TRY);
         self.auto.editor = Editor { draft: Some(r), saved, preview: std::mem::take(&mut self.auto.editor.preview), ..Default::default() };
     }
@@ -993,6 +1038,8 @@ impl App {
             self.auto_forget(id);
         }
         self.close_editor();
+        self.auto.runs.clear();
+        self.save_runs();
         self.auto.results.clear();
     }
 }
@@ -1057,6 +1104,12 @@ fn renew_lines(old: ModelRc<AutoLine>, new: Vec<AutoLine>, set: impl FnOnce(Mode
             }
         }
     }
+}
+
+/// "7:32 PM", or the day if it was not today.
+pub(super) fn clock(at: i64) -> String {
+    let t = last(Some(&at));
+    t.strip_prefix("Today, ").map_or_else(|| t.replace(", ", "\n"), str::to_string)
 }
 
 /// "Dec 25 at 7:32 PM"

@@ -53,6 +53,8 @@ pub struct Settings {
     pub last_rule: u32,
     /// The groups of the automations, in their order.
     pub groups: Vec<Group>,
+    /// They are shown as the Patch Bay, not as a list.
+    pub patch_bay: bool,
     pub door: Door,
     /// How loud a camera is, 0 to 100. Missing: 100.
     pub volumes: BTreeMap<String, u32>,

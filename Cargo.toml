@@ -1,6 +1,6 @@
 [package]
 name = "windowsill"
-version = "0.31.0"
+version = "0.32.0"
 edition = "2021"
 description = "Rooms from Home Assistant in the Windows notification area"
 license = "MIT"
@@ -43,7 +43,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 raw-window-handle = "0.6"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 # pinned: ui.rs sets the widget accent colour through an unstable part of Slint
-slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "raw-window-handle-06"] }
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "software-renderer-path", "accessibility", "raw-window-handle-06"] }
 # (what the implement macro of windows needs beside it)
 windows-core = "0.58"
 windows = { version = "0.58", features = [

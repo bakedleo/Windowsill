@@ -3,6 +3,7 @@ import { Pick } from "pick.slint";
 import { Look, Icon, Hint, PageTitle, SectionTitle, Tool } from "look.slint";
 import { Slide, PictureLevels } from "slide.slint";
 import { More, MenuItem } from "menu.slint";
+import { BoardPage, BoardView } from "board.slint";
 
 // A line of the list. header: the name of a group with `count` in it, else an automation. index: its place among its kind.
 export struct AutoRow { header: bool, index: int, name: string, count: int, shut: bool, naming: bool, can-rise: bool, icon: image, last: string, state: string, now: bool, on: bool, wrong: string, top: bool, bottom: bool }
@@ -301,6 +302,37 @@ component Tile inherits Rectangle {
     Rectangle { visible: fs.has-focus; border-radius: 6px; border-width: 2px; border-color: Look.text; }
 }
 
+// "List | Patch Bay"
+component Views inherits Rectangle {
+    in property <bool> board;
+    callback chosen(bool);
+    width: 190px;
+    height: 34px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Look.card-border;
+    background: Look.card;
+    HorizontalLayout {
+        padding: 2px;
+        for name[i] in ["List", "Patch Bay"]: view := Rectangle {
+            property <bool> on: root.board == (i == 1);
+            border-radius: 5px;
+            background: self.on ? Look.accent : (vta.has-hover ? Look.nav-hover : transparent);
+            accessible-role: radio-button;
+            accessible-label: name;
+            accessible-checked: self.on;
+            accessible-action-default => { root.chosen(i == 1); }
+            vta := TouchArea { mouse-cursor: pointer; clicked => { root.chosen(i == 1); } }
+            vfs := FocusScope {
+                focus-on-click: false;
+                key-pressed(e) => { if (e.text == Key.Space || e.text == Key.Return) { root.chosen(i == 1); return accept; } return reject; }
+            }
+            Rectangle { visible: vfs.has-focus; border-radius: 5px; border-width: 2px; border-color: Look.text; }
+            HorizontalLayout { padding-left: 12px; padding-right: 12px; Text { horizontal-stretch: 1; text: name; color: view.on ? Look.page : Look.text; vertical-alignment: center; horizontal-alignment: center; } }
+        }
+    }
+}
+
 // "Add Action": all there is, to search in
 component Adding inherits Rectangle {
     in property <string> title;
@@ -424,6 +456,17 @@ export component AutoPage inherits Rectangle {
     callback save();
     callback try(int);
     callback stop();
+    in property <bool> patch-bay;
+    in property <BoardView> bay;
+    out property <length> board-width;
+    callback board(bool);
+    callback tap(float, float);
+    callback pull(int, float, float);
+    callback run(int);
+    callback bay-try();
+    callback bay-open();
+    callback bay-turn(bool);
+    callback unplug();
     property <bool> dragging;
     property <length> drag-y;
     changed editing => { view.content-y = 0; }
@@ -443,16 +486,32 @@ export component AutoPage inherits Rectangle {
                     padding-top: 20px;
                     alignment: start;
                     if !root.editing: VerticalLayout {
-                        PageTitle { text: "Automations"; }
+                        HorizontalLayout {
+                            PageTitle { horizontal-stretch: 1; text: "Automations"; }
+                            VerticalLayout { alignment: center; Views { board: root.patch-bay; chosen(on) => { root.board(on); } } }
+                        }
                         Rectangle { height: 14px; }
                         HorizontalLayout {
                             alignment: start;
                             spacing: 8px;
                             Button { text: "New Automation"; primary: true; enabled: !root.full; clicked => { root.new(); } }
-                            Button { text: "New Group"; clicked => { root.new-group(); } }
+                            if !root.patch-bay: Button { text: "New Group"; clicked => { root.new-group(); } }
                         }
                         Rectangle { height: 8px; }
-                        for r[i] in root.rows: VerticalLayout {
+                        if root.patch-bay: BoardPage {
+                            v: root.bay;
+                            property <length> wide: self.board-width;
+                            init => { root.board-width = self.wide; }
+                            changed wide => { root.board-width = self.wide; }
+                            tap(x, y) => { root.tap(x, y); }
+                            pull(i, x, y) => { root.pull(i, x, y); }
+                            run(i) => { root.run(i); }
+                            try => { root.bay-try(); }
+                            open => { root.bay-open(); }
+                            turn(on) => { root.bay-turn(on); }
+                            unplug => { root.unplug(); }
+                        }
+                        for r[i] in root.patch-bay ? [] : root.rows: VerticalLayout {
                             if r.header: HorizontalLayout {
                                 height: 48px;
                                 padding-top: 10px;
@@ -535,7 +594,7 @@ export component AutoPage inherits Rectangle {
                                 }
                             }
                         }
-                        if root.rows.length == 0: Hint { text: "There are none yet."; }
+                        if root.rows.length == 0 && !root.patch-bay: Hint { text: "There are none yet."; }
                     }
                     if root.editing: VerticalLayout {
                         HorizontalLayout { alignment: start; Button { text: "All Automations"; clicked => { root.back(); } } }

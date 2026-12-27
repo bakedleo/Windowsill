@@ -117,6 +117,13 @@ and the waits are actions too. *Remember* keeps how something is now, and *Put B
 this itself: only what has to do with home devices needs Home Assistant. Doors are never unlocked or opened without a
 click of yours, and no action starts a program.
 
+*Patch Bay* at the top right shows the same automations as cables, from what starts them to what they do, with the
+conditions and waits on the way. Pull a cable from the left to the right to make a new one. *What Just Happened* lists what
+ran, and which condition stopped the ones that did nothing: click an entry to see its way along the cable. This list stays
+on the PC.
+
+<p><img src="docs/patch-bay.png" alt="The Patch Bay: triggers on the left, actions on the right, a cable for each automation" width="700"></p>
+
 <p><img src="docs/automation.png" alt="An automation: triggers, conditions and actions as cards that can be moved" width="700"></p>
 
 *Settings > This PC > Copy My Setup* saves the popup, buttons and the rest to a file, as a backup or for another PC

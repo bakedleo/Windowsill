@@ -2,6 +2,7 @@
 //! after the other. Their page in Settings is in autoedit.rs.
 
 use crate::app::autoedit::Editor;
+use crate::app::board::Bay;
 use crate::app::notes::{self, Card, Then};
 use crate::app::state::App;
 use crate::app::ui::PAGE_AUTO;
@@ -13,6 +14,7 @@ use windowsill::core::button::is_button;
 use windowsill::core::choose::{World, TOGGLE};
 use windowsill::core::follow::{Follow, Key, Now};
 use windowsill::core::keep::{self, Kept};
+use windowsill::core::patch::Run;
 use windowsill::core::pc::{is_own, MediaKey, PcAction, Plan, SoundUse, Wish};
 use windowsill::core::picture::{Levels, Way, STANDARD};
 use windowsill::core::protocol::Device;
@@ -62,6 +64,8 @@ struct Job {
     /// The user has said yes to it.
     yes: bool,
     failed: Vec<String>,
+    /// Its number in what ran. 0: it is not noted.
+    run: u64,
 }
 
 /// What an automation remembers until it puts it back.
@@ -82,6 +86,9 @@ pub struct Autos {
     pub results: HashMap<u32, String>,
     /// When each was triggered the last time, in seconds of UTC.
     pub last: HashMap<u32, i64>,
+    /// What ran, the newest first.
+    pub runs: Vec<Run>,
+    pub bay: Bay,
     token: i64,
     started: bool,
     /// It was looked at whether the user has just signed in.
@@ -106,6 +113,10 @@ fn file() -> std::path::PathBuf {
 
 fn last_file() -> std::path::PathBuf {
     sys::data_dir().join("automations-last.json")
+}
+
+fn runs_file() -> std::path::PathBuf {
+    sys::data_dir().join("automations-runs.json")
 }
 
 enum Did {
@@ -207,14 +218,17 @@ impl App {
 
     fn auto_triggered(&mut self, id: u32, by: u32) {
         let Some(r) = self.settings.rule(id).cloned() else { return };
-        if !self.auto_met(&r.ifs, by) {
+        if let Some(no) = self.with_now(false, |f, _, now| f.stops(&r.ifs, by, now)).unwrap_or(Some(0)) {
             log::info!("automation {id}: triggered, but its conditions are not met");
-            return;
+            self.note_run(&r, by, Some(no));
+            return self.refresh();
         }
         let runs = self.auto.jobs.iter().filter(|j| j.id == id).count();
         match r.again {
-            Again::Ignore if runs > 0 => return,
-            Again::Wait if runs > MOST_WAIT => return,
+            Again::Ignore | Again::Wait if runs > if r.again == Again::Wait { MOST_WAIT } else { 0 } => {
+                self.note_run(&r, by, Some(0));
+                return self.refresh();
+            }
             Again::StartOver => self.auto_stop(id),
             _ => {}
         }
@@ -223,16 +237,22 @@ impl App {
         self.auto.last.insert(id, chrono::Utc::now().timestamp());
         self.save_last();
         self.auto_job(id, r.title(), r.then.clone(), by);
+        let run = self.note_run(&r, by, None);
+        if let Some(j) = self.auto.jobs.last_mut() {
+            j.run = run;
+        }
         self.refresh();
     }
 
     fn auto_job(&mut self, id: u32, title: &str, steps: Vec<Part>, by: u32) {
-        self.auto.jobs.push(Job { id, by, title: title.into(), walk: Walk::new(steps), step: None, waits: Waits::Nothing, yes: false, failed: vec![] });
+        self.auto.jobs.push(Job { id, by, title: title.into(), walk: Walk::new(steps), step: None, waits: Waits::Nothing, yes: false, failed: vec![], run: 0 });
     }
 
     /// Its actions go no further.
     pub(super) fn auto_stop(&mut self, id: u32) {
+        let runs: Vec<u64> = self.auto.jobs.iter().filter(|j| j.id == id).map(|j| j.run).collect();
         self.auto.jobs.retain(|j| j.id != id);
+        runs.into_iter().for_each(|no| self.run_did(no, None, true, ""));
         notes::close_key(&yes_key(id));
     }
 
@@ -278,12 +298,25 @@ impl App {
         }
     }
 
+    pub(super) fn save_runs(&self) {
+        if !sys::is_demo() {
+            if let Err(e) = std::fs::write(runs_file(), serde_json::to_string(&self.auto.runs).unwrap_or_default()) {
+                log::warn!("what automations did cannot be kept: {e}");
+            }
+        }
+    }
+
     /// Those that still remember something from before the app ended.
     fn resume_autos(&mut self) {
         if sys::is_demo() {
             return;
         }
         self.auto.last = std::fs::read_to_string(last_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        // (in front of them may be what has just run)
+        let runs: Vec<Run> = std::fs::read_to_string(runs_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        self.auto.runs.extend(runs);
+        let n = self.auto.runs.len() as u64;
+        self.auto.runs.iter_mut().zip((1..=n).rev()).for_each(|(r, no)| r.no = no);
         self.auto.held = std::fs::read_to_string(file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         self.auto.held.retain(|id, _| self.settings.rules.iter().any(|r| r.id == *id));
         self.save_held();
@@ -357,6 +390,7 @@ impl App {
     fn auto_job_over(&mut self, j: Job) {
         let mut failed = j.failed;
         failed.dedup();
+        self.run_did(j.run, None, true, &failed.join(". "));
         if failed.is_empty() {
             return;
         }
@@ -397,6 +431,12 @@ impl App {
             let Some(mut p) = j.step.clone() else { return true };
             let did = self.auto_step(j, &mut p, now);
             j.waits = Waits::Nothing;
+            if !matches!(did, Did::Failed(_) | Did::Wait(Waits::Yes(_) | Waits::Home(_))) {
+                self.run_did(j.run, Some(p.no), false, "");
+                if j.id == TRY && self.auto.editor.is_shut() {
+                    self.try_did(p.no);
+                }
+            }
             match did {
                 Did::Wait(w) => {
                     j.waits = w;

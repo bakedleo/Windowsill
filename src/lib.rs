@@ -22,6 +22,7 @@ pub mod core {
     pub mod live;
     pub mod monitor;
     pub mod notice;
+    pub mod patch;
     pub mod pc;
     pub mod picture;
     pub mod place;

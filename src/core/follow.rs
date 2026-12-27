@@ -274,7 +274,12 @@ impl Follow {
 
     /// Whether all of these conditions are met. What is not known is not. `by`: the trigger that started it.
     pub fn met(&self, ifs: &[Part], by: u32, now: &Now) -> bool {
-        ifs.iter().filter(|p| !p.off).all(|p| self.one(p, by, now) == Some(true))
+        self.stops(ifs, by, now).is_none()
+    }
+
+    /// The first of these conditions that is not met.
+    pub fn stops(&self, ifs: &[Part], by: u32, now: &Now) -> Option<u32> {
+        ifs.iter().filter(|p| !p.off).find(|p| self.one(p, by, now) != Some(true)).map(|p| p.no)
     }
 
     fn one(&self, p: &Part, by: u32, now: &Now) -> Option<bool> {
