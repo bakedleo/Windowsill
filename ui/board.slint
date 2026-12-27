@@ -2,8 +2,7 @@ import { Button, Switch } from "std-widgets.slint";
 import { Look, Icon, Hint, SectionTitle } from "look.slint";
 
 // The Patch Bay (src/core/patch.rs). Places are in pixels of the board.
-// fixed: of an automation of Home Assistant, no cable comes from it.
-export struct BoardNode { title: string, icon: image, fixed: bool, chosen: bool }
+export struct BoardNode { title: string, icon: image, chosen: bool }
 export struct BoardCable { d: string, color: color, faint: bool, chosen: bool }
 // Without a label: where cables of one automation meet. red: a run stopped here.
 export struct BoardMark { x: float, y: float, icon: image, label: string, color: color, faint: bool, chosen: bool, red: bool }
@@ -14,7 +13,7 @@ export struct BoardSpark { points: [BoardSpot], red: bool }
 export struct BoardView {
     whens: [BoardNode], thens: [BoardNode], cables: [BoardCable], marks: [BoardMark], runs: [BoardRun], sparks: [BoardSpark],
     spark: int, seek: float, height: float, node: float, wire-ink: color, jack: color,
-    chosen: bool, loose: bool, name: string, text: string, on: bool, home: bool, trying: bool, said: string,
+    chosen: bool, loose: bool, name: string, text: string, on: bool, trying: bool, said: string,
 }
 
 component NodeBox inherits Rectangle {
@@ -99,7 +98,7 @@ export component BoardPage inherits VerticalLayout {
     property <int> target: root.from >= 0 && root.beside && root.usable(!root.left, floor((root.py - 36) / 60)) ? floor((root.py - 36) / 60) : -1;
     // whether there is one a cable can go to
     pure function usable(left: bool, i: int) -> bool {
-        return i >= 0 && (left ? i < root.v.whens.length && !root.v.whens[i].fixed : i < root.v.thens.length && !root.v.thens[i].fixed);
+        return i >= 0 && i < (left ? root.v.whens.length : root.v.thens.length);
     }
     changed last-spark => { root.since = 0; }
     spacing: 14px;
@@ -173,7 +172,7 @@ export component BoardPage inherits VerticalLayout {
         if root.v.whens.length + root.v.thens.length == 0: Text { y: 58px; text: "Add a When and a Then, and pull a cable between them."; color: Look.text-dim; }
         keys := FocusScope {
             focus-on-click: false;
-            key-pressed(e) => { if (e.text == Key.Delete && root.v.chosen && !root.v.home) { root.delete(); return accept; } return reject; }
+            key-pressed(e) => { if (e.text == Key.Delete && root.v.chosen) { root.delete(); return accept; } return reject; }
         }
         ta := TouchArea {
             property <length> column: root.v.node * 1px + 28px;
@@ -249,18 +248,17 @@ export component BoardBar inherits Rectangle {
         HorizontalLayout {
             spacing: 10px;
             SectionTitle { horizontal-stretch: 1; min-width: 0px; text: root.v.name; vertical-alignment: center; overflow: elide; }
-            if !root.v.home && !root.v.loose: Switch { property <bool> now: root.v.on; changed now => { self.checked = self.now; } checked: root.v.on; accessible-label: root.v.name; toggled => { root.turn(self.checked); } }
+            if !root.v.loose: Switch { property <bool> now: root.v.on; changed now => { self.checked = self.now; } checked: root.v.on; accessible-label: root.v.name; toggled => { root.turn(self.checked); } }
         }
         Text { text: root.v.text; color: Look.text; wrap: word-wrap; }
-        if root.v.home: Hint { text: "This is what it did last with the devices this PC knows."; }
         if root.v.said != "": Hint { text: root.v.said; color: Look.bad; }
         HorizontalLayout {
             alignment: start;
             spacing: 8px;
-            Button { text: root.v.home ? "Open in Home Assistant" : "Edit"; clicked => { root.open(); } }
-            if !root.v.home && !root.v.loose: Button { text: root.v.trying ? "Stop" : "Try It"; clicked => { root.try(); } }
-            if !root.v.home && !root.v.loose: Button { text: "Unplug"; clicked => { root.unplug(); } }
-            if !root.v.home: Button { text: "Delete"; clicked => { root.delete(); } }
+            Button { text: "Edit"; clicked => { root.open(); } }
+            if !root.v.loose: Button { text: root.v.trying ? "Stop" : "Try It"; clicked => { root.try(); } }
+            if !root.v.loose: Button { text: "Unplug"; clicked => { root.unplug(); } }
+            Button { text: "Delete"; clicked => { root.delete(); } }
         }
     }
 }

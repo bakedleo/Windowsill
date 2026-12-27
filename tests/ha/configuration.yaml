@@ -21,8 +21,6 @@ input_boolean:
     name: Secret switch
   fan_power:
   radio_power:
-  somebody_home:
-    name: Somebody home
   scene_ran:
   script_ran:
   front_locked:
@@ -46,19 +44,6 @@ scene:
     icon: mdi:pine-tree
     entities:
       input_boolean.scene_ran: "on"
-automation:
-  - id: "17/a"
-    alias: Warm up
-    triggers:
-      - { trigger: state, entity_id: input_boolean.somebody_home, to: "on" }
-    actions:
-      - { action: script.cozy_evening }
-      - { action: light.turn_on, target: { entity_id: [light.desk_light, light.plain_light] } }
-  - alias: No id
-    triggers:
-      - { trigger: event, event_type: cool_down }
-    actions:
-      - { action: switch.turn_off, target: { entity_id: switch.heater } }
 script:
   good_night:
     alias: Good night

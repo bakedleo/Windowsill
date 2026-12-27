@@ -616,7 +616,6 @@ impl App {
         self.offer = (false, false);
         self.chat = Chat::default();
         self.home = Home::default();
-        self.forget_home_runs();
         self.screen = Screen::Grid;
         self.save();
         self.refresh();
@@ -670,7 +669,6 @@ impl App {
                 self.settings.connection.key.clear();
                 self.link = None;
                 self.home = Home::default();
-                self.forget_home_runs();
                 self.save();
             }
             NetMsg::Message(FromHome::Rooms { rooms, devices }) => {
@@ -731,7 +729,6 @@ impl App {
                 self.offered(on, voice);
             }
             NetMsg::Message(FromHome::AssistEvent(n)) => self.assistant_news(n),
-            NetMsg::Message(FromHome::Cause(c)) => self.home_did(&c),
             NetMsg::Message(FromHome::Timers { run, timers, done }) => self.timers_came(&run, timers, &done),
             NetMsg::Message(FromHome::History { id, points }) => self.day_came(id, points),
             NetMsg::Message(FromHome::Forecast { id, hours, days }) => self.forecast_came(id, hours, days),

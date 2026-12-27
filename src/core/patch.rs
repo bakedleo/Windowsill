@@ -3,7 +3,6 @@
 
 use crate::core::auto::{Part, Rule, Section};
 use crate::core::choose::{icon, World};
-use crate::core::protocol::{Cause, Device};
 use serde::{Deserialize, Serialize};
 
 /// Cables take the color of what starts them.
@@ -72,7 +71,7 @@ pub struct Node {
     pub icon: &'static str,
     /// The device it is about, for its own icon.
     pub device: String,
-    /// For a new automation. (Without a kind: it cannot be used for one.)
+    /// For a new automation.
     pub part: Part,
     /// Its number in `Loose`. 0: an automation has it.
     pub loose: u32,
@@ -100,8 +99,6 @@ pub struct End {
 pub struct Wire {
     pub rule: u32,
     pub on: bool,
-    /// It is one of Home Assistant.
-    pub home: bool,
     pub whens: Vec<End>,
     pub thens: Vec<End>,
     /// Its conditions, and what is on the way to all it does.
@@ -257,8 +254,7 @@ fn end(ends: &mut Vec<End>, node: usize, no: u32, mark: Option<Mark>) {
 }
 
 impl Board {
-    /// `runs`: what is known of Home Assistant's own automations is what they did.
-    pub fn of(rules: &[Rule], loose: &Loose, world: &World, runs: &[Run]) -> Board {
+    pub fn of(rules: &[Rule], loose: &Loose, world: &World) -> Board {
         let mut b = Board::default();
         for r in rules {
             let w = world.clone().of(r);
@@ -278,7 +274,7 @@ impl Board {
             let ifs: Vec<Mark> = r.ifs.iter().filter(|p| !p.off).map(|p| condition(p, &w)).collect();
             let word = if same == 0 { "Conditions" } else { "Steps" };
             let ifs = together(ifs.into_iter().chain(first.into_iter().take(same)).collect(), "filter-outline", word);
-            b.wires.push(Wire { rule: r.id, on: r.on, home: false, whens, thens, ifs });
+            b.wires.push(Wire { rule: r.id, on: r.on, whens, thens, ifs });
         }
         for (left, all, section) in [(true, &mut b.whens, Section::When), (false, &mut b.thens, Section::Do)] {
             for p in loose.list(left) {
@@ -288,11 +284,7 @@ impl Board {
                 }
             }
         }
-        let own = b.whens.len();
-        for r in runs {
-            b.add_home(r);
-        }
-        b.untangle(own);
+        b.untangle();
         b
     }
 
@@ -309,42 +301,12 @@ impl Board {
         self.wires.iter().filter(move |w| if left { &w.whens } else { &w.thens }.iter().any(|e| e.node == node))
     }
 
-    fn add_home(&mut self, r: &Run) {
-        let Some(h) = &r.home else { return };
-        let node = |all: &mut Vec<Node>, title: &str, icon: &'static str, device: &str| {
-            all.iter().position(|n| n.title == title && (n.part.kind.is_empty() || n.device == device && !device.is_empty())).unwrap_or_else(|| {
-                all.push(Node { title: title.into(), icon, device: device.into(), part: Part::default(), loose: 0 });
-                all.len() - 1
-            })
-        };
-        let when = node(&mut self.whens, &h.source, "home-assistant", "");
-        let thens: Vec<(usize, u32)> = h.deeds.iter().map(|d| (node(&mut self.thens, &d.title, "home-outline", &d.device), d.no)).collect();
-        let i = self.wires.iter().position(|w| w.rule == r.rule).unwrap_or_else(|| {
-            self.wires.push(Wire { rule: r.rule, on: true, home: true, whens: vec![], thens: vec![], ifs: None });
-            self.wires.len() - 1
-        });
-        let w = &mut self.wires[i];
-        if !w.whens.iter().any(|e| e.node == when) {
-            end(&mut w.whens, when, r.by, None);
-        }
-        for (n, no) in thens {
-            if !w.thens.iter().any(|e| e.node == n) {
-                end(&mut w.thens, n, no, None);
-            }
-        }
-    }
-
     /// What is done goes beside what starts it, so that few cables cross.
-    /// `own`: so many triggers are of this PC.
-    fn untangle(&mut self, own: usize) {
+    fn untangle(&mut self) {
         let mean = |i: usize| {
-            let of = |home: bool| -> Vec<usize> {
-                self.wires.iter().filter(|w| w.home == home).filter(|w| w.thens.iter().any(|e| e.node == i)).flat_map(|w| w.whens.iter().map(|e| e.node)).collect()
-            };
-            // (nothing of this PC moves because of what Home Assistant did)
-            let from = Some(of(false)).filter(|f| !f.is_empty()).unwrap_or_else(|| of(true));
+            let from: Vec<usize> = self.wires.iter().filter(|w| w.thens.iter().any(|e| e.node == i)).flat_map(|w| w.whens.iter().map(|e| e.node)).collect();
             if from.is_empty() {
-                own as f32 - 0.5
+                f32::MAX
             } else {
                 from.iter().sum::<usize>() as f32 / from.len() as f32
             }
@@ -417,23 +379,6 @@ pub fn on(c: &[Point; 4], t: f32) -> Point {
     (0..4).fold((0.0, 0.0), |s, i| (s.0 + k[i] * c[i].0, s.1 + k[i] * c[i].1))
 }
 
-/// The same curve in short pieces.
-pub fn dotted(c: &[Point; 4]) -> String {
-    let (dash, gap) = (7.0, 8.0);
-    let (mut out, mut gone, mut last) = (format!("M {:.1} {:.1}", c[0].0, c[0].1), 0.0, c[0]);
-    let mut draws = true;
-    for k in 1..=600 {
-        let p = on(c, k as f32 / 600.0);
-        gone += (p.0 - last.0).hypot(p.1 - last.1);
-        last = p;
-        if gone >= if draws { dash } else { gap } {
-            out += &format!(" {} {:.1} {:.1}", if draws { "L" } else { "M" }, p.0, p.1);
-            (gone, draws) = (0.0, !draws);
-        }
-    }
-    out
-}
-
 fn wide(m: &Option<Mark>) -> f32 {
     m.as_ref().map_or(16.0, |m| m.label.chars().count() as f32 * 6.8 + 42.0)
 }
@@ -502,85 +447,14 @@ pub struct Run {
     /// How it reads. (What was so then may be called or be something else now.)
     pub what: String,
     pub why: String,
-    /// It is one of Home Assistant. `rule`, `by` and `did` are then made of its names.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub home: Option<HomeRun>,
     #[serde(skip)]
     pub runs: bool,
     #[serde(skip)]
     pub no: u64,
 }
 
-/// What an automation of Home Assistant did with devices that this PC knows.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct HomeRun {
-    pub run: String,
-    pub name: String,
-    pub source: String,
-    pub page: String,
-    pub deeds: Vec<Deed>,
-}
-
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Deed {
-    pub no: u32,
-    pub device: String,
-    pub title: String,
-}
-
 /// So many are remembered.
 pub const MOST_RUNS: usize = 40;
-/// Of these so many of Home Assistant, and of each automation there. (Some of them run all the time.)
-const MOST_HOME: usize = 20;
-const MOST_OF_ONE: usize = 3;
-
-/// A number for a name of Home Assistant. No automation of this PC has one so high.
-fn number_of(name: &str) -> u32 {
-    name.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193)) | 0x8000_0000
-}
-
-/// What became of a device, named like the action that does it.
-fn became(c: &Cause, name: &str, d: &Device) -> String {
-    let state = d.state.as_deref().unwrap_or("");
-    let does = match (d.kind.as_str(), state, d.on) {
-        _ if !c.turned => "Changed",
-        ("cover" | "valve", "open" | "opening", _) => "Open",
-        ("cover" | "valve", "closed" | "closing", _) => "Close",
-        ("lock", "locked" | "locking", _) => "Lock",
-        ("lock", "unlocked" | "unlocking" | "open" | "opening", _) => "Unlock",
-        ("media_player", "playing", _) => "Play",
-        ("media_player", "paused", _) => "Pause",
-        ("light" | "switch" | "input_boolean" | "fan" | "humidifier" | "media_player", _, Some(true)) => "Turn On",
-        ("light" | "switch" | "input_boolean" | "fan" | "humidifier" | "media_player", _, Some(false)) => "Turn Off",
-        ("scene" | "script" | "button" | "input_button", ..) => "Run",
-        _ => "Changed",
-    };
-    format!("{name}: {does}")
-}
-
-/// Notes what an automation of Home Assistant did: `name` and `d` are the device now. What one run did is one entry.
-pub fn note_home(all: &mut Vec<Run>, c: &Cause, name: &str, d: &Device, at: i64) {
-    let title = became(c, name, d);
-    let deed = Deed { no: number_of(&format!("{} {title}", c.id)), device: c.id.clone(), title };
-    let i = all.iter().position(|r| r.home.as_ref().is_some_and(|h| h.run == c.run));
-    let i = i.unwrap_or_else(|| {
-        let home = HomeRun { run: c.run.clone(), name: c.name.clone(), source: c.source.clone(), page: c.page.clone(), deeds: vec![] };
-        let no = all.iter().map(|r| r.no).max().unwrap_or(0) + 1;
-        note(all, Run { at, rule: number_of(&c.by), by: number_of(&c.source), why: format!("By {} in Home Assistant", c.name), home: Some(home), no, ..Default::default() });
-        0
-    });
-    let r = &mut all[i];
-    let Some(h) = r.home.as_mut().filter(|h| h.deeds.iter().all(|o| o.no != deed.no)) else { return };
-    // (that it changed says less than what became of it)
-    if deed.title.ends_with(": Changed") && h.deeds.iter().any(|o| o.device == deed.device) {
-        return;
-    }
-    h.deeds.push(deed);
-    r.did = h.deeds.iter().map(|d| d.no).collect();
-    r.what = what(&h.deeds.iter().map(|d| d.title.clone()).collect::<Vec<_>>());
-}
 
 /// Adds the newest one. The same that did nothing again and again is there once.
 pub fn note(all: &mut Vec<Run>, r: Run) {
@@ -588,16 +462,6 @@ pub fn note(all: &mut Vec<Run>, r: Run) {
         all.retain(|o| (o.rule, o.by, o.stop) != (r.rule, r.by, r.stop));
     }
     all.insert(0, r);
-    let (mut home, mut of) = (0, std::collections::HashMap::new());
-    all.retain(|r| {
-        if r.home.is_none() {
-            return true;
-        }
-        home += 1;
-        let n = of.entry(r.rule).or_insert(0);
-        *n += 1;
-        home <= MOST_HOME && *n <= MOST_OF_ONE
-    });
     all.truncate(MOST_RUNS);
 }
 
@@ -606,8 +470,6 @@ pub fn what(titles: &[String]) -> String {
     match titles {
         [] => String::new(),
         [a] => a.clone(),
-        // (names stay as they are)
-        [a, b] if b.contains(": ") => format!("{a}, {b}"),
         [a, b] => format!("{a}, {}", small(b)),
         [a, rest @ ..] => format!("{a} and {} more", rest.len()),
     }
@@ -626,24 +488,6 @@ pub fn sentence(r: &Rule, world: &World) -> String {
     };
     let ifs = if r.ifs.iter().all(|p| p.off) { String::new() } else { format!(", if {}", list(&r.ifs, Section::Ifs, "and")) };
     format!("When {}{ifs}, {}.", list(&r.when, Section::When, "or"), list(&r.then, Section::Do, "and then"))
-}
-
-/// An automation of Home Assistant as a sentence: what it did here.
-pub fn home_sentence(h: &HomeRun) -> String {
-    let own = ["At a", "At r", "It i", "The "].iter().any(|w| h.source.starts_with(w));
-    let source = if own { small(&h.source) } else { h.source.clone() };
-    let all: Vec<String> = h
-        .deeds
-        .iter()
-        .map(|d| match d.title.rsplit_once(": ") {
-            Some((name, "Changed")) => format!("change {name}"),
-            Some((name, does)) => format!("{} {name}", does.to_lowercase()),
-            None => d.title.clone(),
-        })
-        .collect();
-    let (last, rest) = all.split_last().map_or(("...", &[][..]), |(l, r)| (l.as_str(), r));
-    let and = if rest.is_empty() { "" } else { " and " };
-    format!("When {source}, {}{and}{last}.", rest.join(", "))
 }
 
 /// The triggers and the actions of an automation, each by itself. True: it is a trigger.
@@ -677,7 +521,7 @@ mod tests {
 
     #[test]
     fn what_is_on_the_board() {
-        let b = Board::of(&rules(), &Loose::default(), &World::default(), &[]);
+        let b = Board::of(&rules(), &Loose::default(), &World::default());
         // the same trigger and the same action are there once
         assert_eq!((b.whens.len(), b.thens.len()), (2, 3));
         assert_eq!(b.wires[0].thens[0].mark.as_ref().unwrap().label, "10 Min");
@@ -693,7 +537,7 @@ mod tests {
         }
         assert_eq!(l.hit(on(&l.cables[0].at, 0.1)), Some(0));
         assert_eq!(l.hit((10.0, 10.0)), None);
-        assert!(Board::of(&[], &Loose::default(), &World::default(), &[]).lay(400.0).cables.is_empty());
+        assert!(Board::of(&[], &Loose::default(), &World::default()).lay(400.0).cables.is_empty());
     }
 
     #[test]
@@ -703,7 +547,7 @@ mod tests {
         let b = l.add(false, 9, p(7, "mute", "off")).unwrap();
         let c = l.add(false, 0, p(0, "monitors", "off")).unwrap();
         assert_eq!((a, b, c), (1, 1, 2));
-        let board = Board::of(&rules(), &l, &World::default(), &[]);
+        let board = Board::of(&rules(), &l, &World::default());
         // one that an automation has too is there once
         assert_eq!((board.whens.len(), board.thens.len()), (3, 4));
         assert_eq!((board.whens[2].loose, board.thens[3].loose, board.wires.len()), (1, 1, 2));
@@ -713,13 +557,13 @@ mod tests {
         assert_eq!(ends(&rules()[1]).iter().map(|e| (e.0, e.1.no)).collect::<Vec<_>>(), [(true, 1), (true, 2), (false, 4), (false, 5), (false, 6)]);
         let again: Loose = serde_json::from_str(&serde_json::to_string(&l).unwrap()).unwrap();
         assert_eq!((again, serde_json::from_str::<Loose>("{}").unwrap()), (l.clone(), Loose::default()));
-        let only = Board::of(&[], &l, &World::default(), &[]).lay(700.0);
+        let only = Board::of(&[], &l, &World::default()).lay(700.0);
         assert!(only.cables.is_empty() && only.height > TOP);
     }
 
     #[test]
     fn where_a_run_went() {
-        let b = Board::of(&rules(), &Loose::default(), &World::default(), &[]);
+        let b = Board::of(&rules(), &Loose::default(), &World::default());
         let l = b.lay(760.0);
         let run = |rule, by, did: &[u32], stop| Run { rule, by, did: did.to_vec(), stop, ..Default::default() };
         // it stops at the condition
@@ -730,40 +574,6 @@ mod tests {
         let s = l.sparks(&b, &run(2, 2, &[4, 6], None));
         assert_eq!((s.len(), s[0][0].1), (2, TOP));
         assert!(l.sparks(&b, &run(9, 1, &[], None)).is_empty());
-    }
-
-    #[test]
-    fn automations_of_home_assistant() {
-        let lamp = |on| Device { kind: "light".into(), on: Some(on), ..Default::default() };
-        let cause = |run: &str, by: &str, id: &str, turned| Cause {
-            id: id.into(),
-            turned,
-            run: run.into(),
-            by: by.into(),
-            name: by.into(),
-            source: "Door changes".into(),
-            page: "/x".into(),
-        };
-        let mut all = vec![];
-        note_home(&mut all, &cause("1", "a", "l1", true), "Lamp", &lamp(true), 5);
-        note_home(&mut all, &cause("1", "a", "l1", false), "Lamp", &lamp(true), 5);
-        note_home(&mut all, &cause("1", "a", "l2", false), "Desk", &lamp(true), 6);
-        assert_eq!((all.len(), all[0].what.as_str(), all[0].did.len()), (1, "Lamp: Turn On, Desk: Changed", 2));
-        assert_eq!(home_sentence(all[0].home.as_ref().unwrap()), "When Door changes, turn on Lamp and change Desk.");
-        let b = Board::of(&rules(), &Loose::default(), &World::default(), &all);
-        let w = b.wires.last().unwrap();
-        assert!(w.home && w.whens.len() == 1 && w.thens.len() == 2);
-        assert_eq!(b.lay(760.0).sparks(&b, &all[0]).len(), 2);
-        // one that runs all the time does not push out the others
-        note(&mut all, Run { rule: 1, ..Default::default() });
-        for i in 0..100 {
-            note_home(&mut all, &cause(&format!("r{i}"), &format!("b{}", i % 9), "l1", true), "Lamp", &lamp(i % 2 == 0), 7);
-        }
-        assert_eq!((all.len(), all.iter().filter(|r| r.rule == 1).count()), (21, 1));
-        assert!(all.iter().all(|r| all.iter().filter(|o| o.home.is_some() && o.rule == r.rule).count() <= 3));
-        // it is kept
-        let again: Vec<Run> = serde_json::from_str(&serde_json::to_string(&all).unwrap()).unwrap();
-        assert_eq!(again[0].home, all[0].home);
     }
 
     #[test]

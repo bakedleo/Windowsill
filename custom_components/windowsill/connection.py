@@ -8,12 +8,11 @@ from typing import Any
 
 from aiohttp import WSMsgType, web
 from homeassistant.components.media_player import DATA_COMPONENT as MEDIA_PLAYERS
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import (
     Context,
     Event,
     EventStateChangedData,
-    State,
     callback,
 )
 from homeassistant.exceptions import HomeAssistantError
@@ -34,7 +33,6 @@ from .video import Outbox, Watches, still
 from .words import load_icons
 
 MAX_RUNNING_COMMANDS = 20
-MAX_CAUSES = 100
 # (a media player or a sensor is in none of these)
 LASTING = {"open", "unlocked", "on"}
 # (a cover is a few dozen KB; one far larger is not worth the wait)
@@ -54,8 +52,6 @@ class Connection(PcLink):
         # What still has to be sent. A device that changes ten times before it is sent goes out once.
         self._rooms_due = True
         self._devices_due: dict[str, None] = {}
-        # What automations have changed
-        self._causes: list[dict[str, Any]] = []
         self._commands: set[asyncio.Task[None]] = set()
         self._talk = Talk(self._hass, self._say, lambda entity_id: self._by_entity.get(entity_id))
         self._outbox = Outbox(self._wake.set)
@@ -148,23 +144,12 @@ class Connection(PcLink):
     def _state_changed(self, event: Event[EventStateChangedData]) -> None:
         if ref := self._by_entity.get(event.data["entity_id"]):
             self._devices_due[ref] = None
-            self._find_cause(ref, event.data["old_state"], event.data["new_state"])
             if self._devices[ref].kind == "media_player":
                 # who can play with whom may have changed
                 self._devices_due.update(
                     {r: None for r, d in self._devices.items() if d.kind == "media_player"}
                 )
             self._wake.set()
-
-    @callback
-    def _find_cause(self, ref: str, old: State | None, new: State | None) -> None:
-        """Tell the PC if an automation or a script has made this change."""
-        if old is None or new is None or {old.state, new.state} & {STATE_UNAVAILABLE, STATE_UNKNOWN}:
-            return
-        if old.state == new.state and old.context.id == new.context.id:
-            return
-        if (cause := self._hub.causes.of(new.context)) and len(self._causes) < MAX_CAUSES:
-            self._causes.append(cause.as_message(ref, old.state != new.state))
 
     def _describe(self, device: SharedDevice) -> dict[str, Any]:
         out = describe(
@@ -214,9 +199,6 @@ class Connection(PcLink):
                     out.append({"type": "state", "id": ref, "device": with_age(now)})
         self._rooms_due = False
         self._devices_due = {}
-        # (behind the states: the PC says what became of the device)
-        out += self._causes
-        self._causes = []
         if self._assist_due:
             self._assist_due = False
             may = self._hub.may_use_assistant(self.pc)

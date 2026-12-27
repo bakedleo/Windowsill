@@ -11,9 +11,7 @@ use slint::{Color, Image};
 use windowsill::core::appearance::mix;
 use windowsill::core::auto::{Part, Rule, Section, MOST_RULES};
 use windowsill::core::choose::World;
-use windowsill::core::notice;
 use windowsill::core::patch::{self, Board, Lay, Node, Point, Run, COLORS, EACH, NODE, TOP};
-use windowsill::core::protocol::Cause;
 
 /// So many of the last runs are shown.
 const RUNS: usize = 12;
@@ -67,8 +65,6 @@ struct Shown {
     name: String,
     text: String,
     on: bool,
-    /// It is one of Home Assistant.
-    home: bool,
     trying: bool,
     said: String,
     spark: i32,
@@ -120,27 +116,22 @@ impl App {
         let b = &self.auto.bay;
         let rule = b.rule.and_then(|id| self.settings.rule(id));
         let pal = theme::palette();
-        let runs: Vec<Run> = self.auto.runs.iter().take(RUNS).cloned().collect();
-        let board = Board::of(&self.settings.rules, &self.settings.loose, &world, &runs);
+        let board = Board::of(&self.settings.rules, &self.settings.loose, &world);
         let loose = b.loose.and_then(|(left, no)| Some((left, board.nodes(left).iter().find(|n| n.loose == no && no != 0)?.clone())));
-        let there = self.home_run().filter(|r| board.wire(r.rule).is_some());
-        let home = there.and_then(|r| r.home.as_ref());
         let shown = Shown {
             board,
             width,
-            rule: rule.map(|r| r.id).or(there.map(|r| r.rule)),
+            rule: rule.map(|r| r.id),
             loose: loose.as_ref().map(|(left, n)| (*left, n.loose)),
             run: b.run,
-            runs,
-            name: rule.map(|r| r.title().to_string()).or(home.map(|h| h.name.clone())).or(loose.as_ref().map(|l| l.1.title.clone())).unwrap_or_default(),
-            text: match (rule, home, &loose) {
-                (Some(r), ..) => patch::sentence(r, &world),
-                (_, Some(h), _) => patch::home_sentence(h),
-                (.., Some((true, _))) => "It starts nothing yet. Pull a cable from it to a Then.".into(),
-                (.., Some(_)) => "Nothing starts it yet. Pull a cable from it to a When.".into(),
+            runs: self.auto.runs.iter().take(RUNS).cloned().collect(),
+            name: rule.map(|r| r.title().to_string()).or(loose.as_ref().map(|l| l.1.title.clone())).unwrap_or_default(),
+            text: match (rule, &loose) {
+                (Some(r), _) => patch::sentence(r, &world),
+                (_, Some((true, _))) => "It starts nothing yet. Pull a cable from it to a Then.".into(),
+                (_, Some(_)) => "Nothing starts it yet. Pull a cable from it to a When.".into(),
                 _ => String::new(),
             },
-            home: home.is_some(),
             on: rule.is_some_and(|r| r.on),
             trying: self.auto_tries().is_some(),
             said: self.auto.results.get(&TRY).map(|t| format!("Not all of it worked. {t}")).unwrap_or_default(),
@@ -165,13 +156,7 @@ impl App {
         let title = |t: &str| if t.chars().count() > most { format!("{}…", t.chars().take(most - 1).collect::<String>().trim_end()) } else { t.into() };
         let nodes = |left: bool| {
             let chosen = |n: &Node| v.loose == Some((left, n.loose));
-            model(
-                v.board
-                    .nodes(left)
-                    .iter()
-                    .map(|n| BoardNode { title: s(&title(&n.title)), icon: self.bay_icon(n.icon, &n.device), fixed: n.part.kind.is_empty(), chosen: chosen(n) })
-                    .collect::<Vec<_>>(),
-            )
+            model(v.board.nodes(left).iter().map(|n| BoardNode { title: s(&title(&n.title)), icon: self.bay_icon(n.icon, &n.device), chosen: chosen(n) }).collect::<Vec<_>>())
         };
         let wire = |i: usize| &v.board.wires[i];
         let chosen = |i: usize| v.rule == Some(wire(i).rule);
@@ -188,17 +173,7 @@ impl App {
         BoardView {
             whens: nodes(true),
             thens: nodes(false),
-            cables: model(
-                cables
-                    .into_iter()
-                    .map(|c| BoardCable {
-                        d: s(&if wire(c.wire).home { patch::dotted(&c.at) } else { curve(&c.at) }),
-                        color: of(c.wire),
-                        faint: faint(c.wire),
-                        chosen: chosen(c.wire),
-                    })
-                    .collect(),
-            ),
+            cables: model(cables.into_iter().map(|c| BoardCable { d: s(&curve(&c.at)), color: of(c.wire), faint: faint(c.wire), chosen: chosen(c.wire) }).collect()),
             marks: model(
                 plugs
                     .into_iter()
@@ -236,7 +211,6 @@ impl App {
             name: s(&v.name),
             text: s(&v.text),
             on: v.on,
-            home: v.home,
             trying: v.trying,
             said: s(&v.said),
             wire_ink: color(if v.dark { 0xffffff } else { 0x10181c }),
@@ -267,7 +241,7 @@ impl App {
     fn choose_part(&mut self, left: bool, p: &Part) {
         let world = self.bay_world();
         let title = p.title(if left { Section::When } else { Section::Do }, &world);
-        let board = Board::of(&self.settings.rules, &self.settings.loose, &world, &[]);
+        let board = Board::of(&self.settings.rules, &self.settings.loose, &world);
         let Some((i, n)) = board.nodes(left).iter().enumerate().find(|(_, n)| n.title == title) else { return };
         self.choose_wire(board.at(left, i).next().map(|w| w.rule), None);
         self.auto.bay.loose = Some((left, n.loose)).filter(|l| l.1 != 0);
@@ -289,7 +263,7 @@ impl App {
     /// Returns its number. None: it is there already.
     fn lay_one(&mut self, left: bool, at: usize, p: &Part) -> Option<u32> {
         let no = self.settings.loose.add(left, at, p.clone())?;
-        let board = Board::of(&self.settings.rules, &self.settings.loose, &self.bay_world(), &[]);
+        let board = Board::of(&self.settings.rules, &self.settings.loose, &self.bay_world());
         if board.nodes(left).iter().any(|n| n.loose == no) {
             return Some(no);
         }
@@ -349,11 +323,11 @@ impl App {
                 let Some(to) = node_at(y, b.board.nodes(!left).len()).filter(|_| there) else { return };
                 let (i, to) = if left { (i, to) } else { (to, i) };
                 let (Some(when), Some(then)) = (b.board.whens.get(i).cloned(), b.board.thens.get(to).cloned()) else { return };
-                if when.part.kind.is_empty() || then.part.kind.is_empty() || self.settings.rules.len() >= MOST_RULES {
+                if self.settings.rules.len() >= MOST_RULES {
                     return;
                 }
                 // (there is this very cable already)
-                let same = |w: &&patch::Wire| !w.home && w.ifs.is_none() && matches!((&w.whens[..], &w.thens[..]), ([a], [b]) if a.node == i && b.node == to && b.mark.is_none());
+                let same = |w: &&patch::Wire| w.ifs.is_none() && matches!((&w.whens[..], &w.thens[..]), ([a], [b]) if a.node == i && b.node == to && b.mark.is_none());
                 if let Some(rule) = b.board.wires.iter().find(same).map(|w| w.rule) {
                     return self.choose_wire(Some(rule), None);
                 }
@@ -371,8 +345,7 @@ impl App {
             }
             BayAct::Run(i) => {
                 if let Some(r) = self.auto.runs.get(i).cloned() {
-                    let rule = self.settings.rule(r.rule).map(|r| r.id).or(r.home.is_some().then_some(r.rule));
-                    self.choose_wire(rule, Some(r));
+                    self.choose_wire(self.settings.rule(r.rule).map(|r| r.id), Some(r));
                 }
             }
             BayAct::Try if self.auto_tries().is_some() => self.auto_try_stop(),
@@ -382,12 +355,6 @@ impl App {
                 self.choose_wire(Some(r.id), None);
                 self.auto.bay.tried = Run { rule: r.id, by, ..Default::default() };
                 self.auto_try(&r, by, vec![]);
-            }
-            BayAct::Open if self.home_run().is_some() => {
-                let page = self.home_run().and_then(|r| r.home.as_ref()).and_then(|h| notice::page(&h.page, &self.settings.connection.address));
-                if let Some(p) = page {
-                    crate::app::sys::open_url(&p);
-                }
             }
             BayAct::Open if self.auto.bay.loose.is_some() => {
                 if let Some((left, no)) = self.auto.bay.loose {
@@ -432,27 +399,6 @@ impl App {
 
     // ---------------------------------------------------------------- what ran
 
-    /// The last run of the automation that is chosen, if it is one of Home Assistant.
-    fn home_run(&self) -> Option<&Run> {
-        let b = &self.auto.bay;
-        let of = |r: &&Run| r.home.is_some() && Some(r.rule) == b.rule;
-        self.auto.runs.iter().find(|r| Some(r.no) == b.run && of(r)).or_else(|| self.auto.runs.iter().find(of))
-    }
-
-    /// An automation of Home Assistant has changed a device.
-    pub(super) fn home_did(&mut self, c: &Cause) {
-        let Some(d) = self.home.device(&c.id) else { return };
-        let world = self.bay_world();
-        let name = world.devices.iter().find(|w| w.0 == c.id).map_or_else(|| d.name.clone(), |w| w.1.clone());
-        patch::note_home(&mut self.auto.runs, c, &name, &d, chrono::Utc::now().timestamp());
-        self.save_runs();
-    }
-
-    pub(super) fn forget_home_runs(&mut self) {
-        self.auto.runs.retain(|r| r.home.is_none());
-        self.save_runs();
-    }
-
     /// It was triggered. `stop`: but this condition was not met (0: it still ran). Returns the number of the run.
     pub(super) fn note_run(&mut self, r: &Rule, by: u32, stop: Option<u32>) -> u64 {
         let w = self.bay_world().of(r);
@@ -463,7 +409,7 @@ impl App {
             None => (format!("{} started", r.title()), title(Section::When, by)),
         };
         let no = self.auto.runs.iter().map(|r| r.no).max().unwrap_or(0) + 1;
-        let run = Run { at: chrono::Utc::now().timestamp(), rule: r.id, by, did: vec![], stop, what, why, home: None, runs: stop.is_none(), no };
+        let run = Run { at: chrono::Utc::now().timestamp(), rule: r.id, by, did: vec![], stop, what, why, runs: stop.is_none(), no };
         patch::note(&mut self.auto.runs, run);
         self.save_runs();
         no

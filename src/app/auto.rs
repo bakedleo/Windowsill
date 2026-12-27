@@ -17,7 +17,7 @@ use windowsill::core::keep::{self, Kept};
 use windowsill::core::patch::Run;
 use windowsill::core::pc::{is_own, MediaKey, PcAction, Plan, SoundUse, Wish};
 use windowsill::core::picture::{Levels, Way, STANDARD};
-use windowsill::core::protocol::{Cause, Device};
+use windowsill::core::protocol::Device;
 use windowsill::core::run::{Next, Walk};
 
 /// A device that says nothing for this long is not waited for.
@@ -314,9 +314,10 @@ impl App {
         self.auto.last = std::fs::read_to_string(last_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         // (in front of them may be what has just run)
         let runs: Vec<Run> = std::fs::read_to_string(runs_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        self.auto.runs.extend(runs);
+        self.auto.runs.extend(runs.into_iter().filter(|r| self.settings.rule(r.rule).is_some()));
         let n = self.auto.runs.len() as u64;
         self.auto.runs.iter_mut().zip((1..=n).rev()).for_each(|(r, no)| r.no = no);
+        self.save_runs();
         self.auto.held = std::fs::read_to_string(file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         self.auto.held.retain(|id, _| self.settings.rules.iter().any(|r| r.id == *id));
         self.save_held();
@@ -726,14 +727,8 @@ impl App {
 
     // ---------------------------------------------------------------- test hooks
 
-    /// "locked", "unlocked", "idle:12", "full", "clear", "runs:Game", "front:Game", "closed:Game",
-    /// "cause:Name of an automation:What started it:light.lamp".
+    /// "locked", "unlocked", "idle:12", "full", "clear", "runs:Game", "front:Game", "closed:Game".
     pub(super) fn pretend(&mut self, what: &str) {
-        if let Some([name, source, id]) = what.strip_prefix("cause:").and_then(|t| <[&str; 3]>::try_from(t.split(':').collect::<Vec<_>>()).ok()) {
-            let page = "/config/automation/dashboard".into();
-            self.home_did(&Cause { id: id.into(), turned: true, run: name.into(), by: name.into(), name: name.into(), source: source.into(), page });
-            return self.refresh();
-        }
         let p = self.auto.pretend.get_or_insert_with(Pretend::default);
         let (what, name) = what.split_once(':').unwrap_or((what, ""));
         match what {

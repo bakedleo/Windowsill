@@ -622,48 +622,6 @@ async def test_changes_from_elsewhere_arrive(s, pc):
     await pc.read_until(lambda: not pc.devices[heater]["on"])
 
 
-async def test_which_automation_did_it(s, pc):
-    heater, lamp = pc.device("Heater"), s.ids["light.desk_light"]
-    causes = pc.causes
-    causes.clear()
-    await s.home.call("switch.turn_off", "switch.heater")
-    await s.home.call("light.turn_off", "light.desk_light")
-    await pc.read_until(lambda: not pc.devices[heater]["on"] and not pc.devices[lamp]["on"])
-    assert causes == []
-    try:
-        await s.home.call("input_boolean.turn_on", "input_boolean.somebody_home")
-        await pc.read_until(lambda: {c["id"] for c in causes} == {heater, lamp})
-        # it comes behind the change
-        assert pc.devices[heater]["on"] and pc.devices[lamp]["on"]
-        assert len({c["run"] for c in causes}) == 1
-        # the script in it is not named
-        assert {(c["by"], c["name"], c["source"], c["page"]) for c in causes} == {
-            ("automation.warm_up", "Warm up", "Somebody home changes", "/config/automation/edit/17%2Fa")
-        }
-        causes.clear()
-        await s.home.ws(type="fire_event", event_type="cool_down")
-        await pc.read_until(lambda: causes)
-        assert (causes[0]["name"], causes[0]["source"]) == ("No id", "Event 'cool_down'")
-        assert causes[0]["page"] == "/config/automation/dashboard"
-        causes.clear()
-        # what the PC does itself has none, a script it runs has
-        assert (await pc.command(id=heater, action="turn_on"))["ok"]
-        await pc.read_until(lambda: pc.devices[heater]["on"])
-        assert causes == []
-        await s.home.call("switch.turn_off", "switch.heater")
-        await s.home.call("script.turn_on", "script.cozy_evening")
-        await pc.read_until(lambda: causes)
-        assert (causes[0]["by"], causes[0]["page"]) == (
-            "script.cozy_evening",
-            "/config/script/edit/cozy_evening",
-        )
-    finally:
-        causes.clear()
-        await s.home.call("input_boolean.turn_off", "input_boolean.somebody_home")
-        await s.home.call("switch.turn_off", "switch.heater")
-        await s.home.call("light.turn_off", ["light.desk_light", "light.plain_light"])
-
-
 async def test_failed_action_is_reported(pc):
     answer = await pc.command(id=pc.device("Broken"), action="turn_on")
     assert (answer["ok"], answer["error"]) == (False, "failed")
