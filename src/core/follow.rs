@@ -1,7 +1,7 @@
 //! Follows what happens on this PC and at home, and says which triggers of the automations (auto.rs) go off, and
 //! whether conditions are met.
 
-use crate::core::auto::Part;
+use crate::core::auto::{Join, Part};
 use crate::core::choose::{between, device_is};
 use crate::core::pc::Sound;
 use crate::core::protocol::Device;
@@ -47,6 +47,9 @@ pub struct Now<'a> {
 /// An automation, and in it the part that waits for a trigger (0: the automation itself).
 pub type Key = (u32, u32);
 
+/// Triggers to look at, and how they belong together.
+pub type Watch<'a> = (Key, Join, &'a [Part]);
+
 #[derive(Debug, Default)]
 struct Trigger {
     is: Option<bool>,
@@ -58,6 +61,8 @@ struct Trigger {
 struct Followed {
     when: Vec<Part>,
     triggers: Vec<Trigger>,
+    /// Whether none of them was so.
+    none: Option<bool>,
 }
 
 /// What just happened to the sound devices.
@@ -112,6 +117,7 @@ impl Follow {
         if f.when != when {
             f.when = when.to_vec();
             f.triggers = when.iter().map(|_| Trigger::default()).collect();
+            f.none = None;
         }
         f
     }
@@ -249,27 +255,56 @@ impl Follow {
         }
     }
 
+    /// Whether what a trigger waits for is so now. None: not known, or it is only a moment.
+    fn lasts(&self, p: &Part, now: &Now, is: Option<bool>) -> Option<bool> {
+        match p.kind.as_str() {
+            "outdev" | "indev" | "defout" | "defin" if p.lasts() => self.one(p, 0, now),
+            _ => is,
+        }
+    }
+
     /// The triggers that go off now, by their number.
-    pub fn look(&mut self, all: &[(Key, &[Part])], now: &Now) -> Vec<(Key, u32)> {
+    pub fn look(&mut self, all: &[Watch], now: &Now) -> Vec<(Key, u32)> {
         self.view(now);
         self.all.retain(|key, _| all.iter().any(|a| a.0 == *key));
         // (a clock that was set back, as in autumn, does not make things happen twice)
         let last = self.time.filter(|t| *t <= now.time + Duration::hours(2)).unwrap_or(now.time);
         let mut out = vec![];
-        for (key, when) in all {
+        for (key, join, when) in all {
             let mut triggers = std::mem::take(&mut self.follow(*key, when).triggers);
+            let mut off = vec![];
             for (p, t) in when.iter().zip(&mut triggers).filter(|(p, _)| !p.off) {
                 let is = self.is(p, now, t.is);
                 // (what is so already when it is first looked at does not begin)
                 let begins = is.is_some_and(|is| t.is.replace(is) == Some(false) && is);
                 if self.happens(p, now, last, t) || begins {
-                    out.push((*key, p.no));
+                    off.push(p.no);
                 }
             }
+            let so = |but: u32| when.iter().zip(&triggers).filter(move |(p, _)| !p.off && p.no != but).map(|(p, t)| self.lasts(p, now, t.is));
+            match join {
+                Join::Any => {}
+                Join::All => off = off.into_iter().find(|no| so(*no).all(|is| is == Some(true))).into_iter().collect(),
+                Join::None => {
+                    // (what is only a moment is over at once)
+                    let known: Vec<bool> = so(0).zip(when.iter().filter(|p| !p.off)).filter_map(|(is, p)| if p.lasts() { is } else { Some(false) }).collect();
+                    let all = when.iter().filter(|p| !p.off).count();
+                    let none = if known.contains(&true) { Some(false) } else { (known.len() == all).then_some(true) };
+                    let was = self.follow(*key, when).none;
+                    off = if (was, none) == (Some(false), Some(true)) { when.iter().find(|p| !p.off).map(|p| p.no).into_iter().collect() } else { vec![] };
+                    self.follow(*key, when).none = none.or(was);
+                }
+            }
+            out.extend(off.into_iter().map(|no| (*key, no)));
             self.follow(*key, when).triggers = triggers;
         }
         self.time = Some(last.max(now.time));
         out
+    }
+
+    /// Whether what this trigger waits for is so now. None: not known, or it is only a moment.
+    pub fn so(&self, p: &Part, now: &Now) -> Option<bool> {
+        self.lasts(p, now, self.is(p, now, None))
     }
 
     /// Whether all of these conditions are met. What is not known is not. `by`: the trigger that started it.
@@ -389,7 +424,7 @@ mod tests {
 
         /// The numbers of the triggers that go off.
         fn look(&mut self, when: &[Part]) -> Vec<u32> {
-            self.look_with(|f, now| f.look(&[((1, 0), when)], now)).into_iter().map(|n| n.1).collect()
+            self.look_with(|f, now| f.look(&[((1, 0), Join::Any, when)], now)).into_iter().map(|n| n.1).collect()
         }
 
         /// The same in the next `s` seconds.
@@ -417,6 +452,64 @@ mod tests {
     }
 
     const NONE: [u32; 0] = [];
+
+    #[test]
+    fn joined_triggers() {
+        let mut pc = Pc::new();
+        let when = two(p("locked", "", "on"), p("program", "Game", "running"));
+        let look = |pc: &mut Pc, join, s: u64| {
+            let mut out = vec![];
+            for _ in 0..s {
+                pc.ms += 1000;
+                pc.time += Duration::seconds(1);
+                out.extend(pc.look_with(|f, now| f.look(&[((join as u32, 0), join, &when)], now)).into_iter().map(|n| n.1));
+            }
+            out
+        };
+        let run = |pc: &mut Pc, on: bool| pc.programs = Some(if on { vec!["Game".into()] } else { vec![] });
+        // all of them: at the moment the last one is so
+        assert_eq!(look(&mut pc, Join::All, 2), NONE);
+        pc.locked = true;
+        assert_eq!(look(&mut pc, Join::All, 5), NONE);
+        run(&mut pc, true);
+        assert_eq!(look(&mut pc, Join::All, 5), [2]);
+        pc.locked = false;
+        assert_eq!(look(&mut pc, Join::All, 5), NONE);
+        pc.locked = true;
+        assert_eq!(look(&mut pc, Join::All, 5), [1]);
+        // none of them: at the moment the last one is over, and not at the start
+        assert_eq!(look(&mut pc, Join::None, 2), NONE);
+        pc.locked = false;
+        assert_eq!(look(&mut pc, Join::None, 5), NONE);
+        run(&mut pc, false);
+        assert_eq!(look(&mut pc, Join::None, 6), [1]);
+        assert_eq!(look(&mut pc, Join::None, 6), NONE);
+    }
+
+    #[test]
+    fn a_moment_among_joined_triggers() {
+        let mut pc = Pc::new();
+        let when = two(p("locked", "", "on"), Part { from: "12:00".into(), ..p("time", "", "") });
+        pc.time = at("2026-12-25 11:59:55");
+        pc.locked = true;
+        let mut out = vec![];
+        for _ in 0..10 {
+            pc.ms += 1000;
+            pc.time += Duration::seconds(1);
+            out.extend(pc.look_with(|f, now| f.look(&[((1, 0), Join::All, &when)], now)).into_iter().map(|n| n.1));
+        }
+        // at that time, if the other one is so
+        assert_eq!(out, [2]);
+        // (and not later, when that one begins)
+        pc.locked = false;
+        pc.look_with(|f, now| f.look(&[((1, 0), Join::All, &when)], now));
+        pc.locked = true;
+        assert!(pc.look_with(|f, now| f.look(&[((1, 0), Join::All, &when)], now)).is_empty());
+        let r = crate::core::auto::Rule { when: when.to_vec(), ..Default::default() };
+        assert!(r.can_join(Join::All) && r.can_join(Join::None));
+        let both = crate::core::auto::Rule { when: two(p("signin", "", ""), p("time", "", "")).to_vec(), ..Default::default() };
+        assert!(!both.can_join(Join::All) && !both.can_join(Join::None));
+    }
 
     #[test]
     fn a_program_from_start_to_end() {

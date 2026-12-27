@@ -11,9 +11,10 @@ use serde_json::json;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::collections::HashSet;
 use windows::core::w;
-use windowsill::core::auto::{Again, Group, Part, Place, Rule, Section, Slot, MOST_OPTIONS, MOST_RULES};
-use windowsill::core::choose::{icon, kinds, What, World, ANOTHER, BLOCKS};
+use windowsill::core::auto::{Again, Group, Join, Part, Place, Rule, Section, Slot, MOST_OPTIONS, MOST_RULES};
+use windowsill::core::choose::{devices, icon, kinds, Field, Key, What, World, ANOTHER, BLOCKS};
 use windowsill::core::keep::{self, Kept};
+use windowsill::core::patch::Loose;
 use windowsill::core::picture::Way;
 
 /// "Undo" is offered for so long.
@@ -29,8 +30,6 @@ pub struct Editor {
     /// What is being edited, and what it was.
     draft: Option<Rule>,
     saved: Rule,
-    /// It is only for the Patch Bay: a trigger (or an action), and which one there it is.
-    loose: Option<(bool, Option<u32>)>,
     /// The cards that are open.
     open: HashSet<u32>,
     /// The list something is being added to, and what is looked for.
@@ -62,12 +61,22 @@ impl Editor {
         self.draft.is_none()
     }
 
-    /// What is missing before it can be saved.
-    fn gap(&self, r: &Rule) -> Option<(u32, &'static str)> {
-        match self.loose {
-            Some((left, _)) => r.gap_of(&[if left { Section::When } else { Section::Do }]),
-            None => r.gap(),
-        }
+    /// What is wrong with what was typed below the Patch Bay.
+    pub(super) fn wrong_here(&self, no: u32) -> Option<String> {
+        self.wrong.as_ref().filter(|w| w.0 == no && w.3).map(|w| format!("{}.", w.2))
+    }
+
+    pub(super) fn is_wrong(&mut self, no: u32, why: &str) {
+        self.wrong = Some((no, 0, why.into(), true));
+    }
+
+    pub(super) fn is_right(&mut self) {
+        self.wrong = None;
+    }
+
+    /// Something else was changed since: it cannot be undone any more.
+    pub(super) fn gone_is_old(&mut self) {
+        self.gone = None;
     }
 }
 
@@ -80,9 +89,9 @@ struct Gone {
 
 pub(super) enum Before {
     Draft(Box<Rule>),
-    /// What of it stayed on the Patch Bay: whether it is a trigger, and its number there.
-    Rule(usize, Box<Rule>, Vec<(bool, u32)>),
-    Loose(bool, usize, Box<Part>),
+    Rule(usize, Box<Rule>),
+    /// All automations, and what else was on the Patch Bay.
+    Board(Vec<Rule>, Loose),
     /// The groups, and which automation was in which.
     Groups(Vec<Group>, Vec<(u32, String)>),
 }
@@ -98,6 +107,9 @@ struct At {
 
 /// Where something would go: the line that shows it and how, the list, and the place in it.
 type Target = (usize, i32, Place, usize);
+
+/// In the window with all that can be added, the devices are counted from here.
+const DEVICES: i32 = 1000;
 
 const CARD: i32 = 0;
 const HEADING: i32 = 1;
@@ -129,6 +141,8 @@ pub enum AutoAct {
     Group(usize),
     IsOn(bool),
     Again(usize),
+    /// How the triggers belong together.
+    Join(usize),
     Fold(u32),
     PartMenu(u32, i32),
     Add(Place),
@@ -156,6 +170,35 @@ pub enum AutoAct {
 }
 
 impl AutoAct {
+    /// The part whose field it changes.
+    pub(super) fn part(&self) -> Option<u32> {
+        match self {
+            AutoAct::Choose(no, ..)
+            | AutoAct::Pick(no, ..)
+            | AutoAct::Typed(no, ..)
+            | AutoAct::Chip(no, ..)
+            | AutoAct::Level(no, ..)
+            | AutoAct::Normal(no)
+            | AutoAct::Program(no, _) => Some(*no),
+            _ => None,
+        }
+    }
+
+    /// The same for another part.
+    fn of(mut self, new: u32) -> AutoAct {
+        if let AutoAct::Choose(no, ..)
+        | AutoAct::Pick(no, ..)
+        | AutoAct::Typed(no, ..)
+        | AutoAct::Chip(no, ..)
+        | AutoAct::Level(no, ..)
+        | AutoAct::Normal(no)
+        | AutoAct::Program(no, _) = &mut self
+        {
+            *no = new;
+        }
+        self
+    }
+
     /// Test hook: "new", "add,0,2", "kind,3", "pick,1,0,Night Harbor", "type,1,0,22:30".
     pub fn read(text: &str) -> AutoAct {
         let part: Vec<&str> = text.splitn(4, ',').collect();
@@ -174,11 +217,10 @@ impl AutoAct {
             "groupmenu" => AutoAct::GroupMenu(u(1), n(2)),
             "undo" => AutoAct::Undo,
             "board" => AutoAct::Board(n(1) == 1),
-            "tap" => AutoAct::Bay(BayAct::Tap(n(1) as f32, n(2) as f32)),
-            "pull" => AutoAct::Bay(BayAct::Pull(n(1) >= 0, if n(1) < 0 { (-1 - n(1)) as usize } else { u(1) }, n(2) as f32, n(3) as f32)),
             "run" => AutoAct::Bay(BayAct::Run(u(1))),
             "tryit" => AutoAct::Bay(BayAct::Try),
-            "loose" => AutoAct::Bay(BayAct::Add(n(1) == 1)),
+            "addcard" => AutoAct::Bay(BayAct::Add(n(1) == 1)),
+            "card" => AutoAct::Bay(BayAct::Kind(u(1))),
             "bayopen" => AutoAct::Bay(BayAct::Open),
             "unplug" => AutoAct::Bay(BayAct::Unplug),
             "delete" => AutoAct::Bay(BayAct::Delete),
@@ -186,6 +228,7 @@ impl AutoAct {
             "name" => AutoAct::Name(t(1)),
             "group" => AutoAct::Group(u(1)),
             "again" => AutoAct::Again(u(1)),
+            "join" => AutoAct::Join(u(1)),
             "fold" => AutoAct::Fold(no),
             "part" => AutoAct::PartMenu(no, n(2)),
             "add" => AutoAct::Add(Place { of: no, slot: Slot::of(n(2)) }),
@@ -219,8 +262,17 @@ pub fn wire(w: &SettingsWindow) {
     w.on_a_undo(move || e(AutoAct::Undo));
     w.on_a_wide(move || e(AutoAct::Wide));
     w.on_a_board(move |on| e(AutoAct::Board(on)));
-    w.on_a_tap(move |x, y| e(AutoAct::Bay(BayAct::Tap(x, y))));
-    w.on_a_pull(move |left, i, x, y| e(AutoAct::Bay(BayAct::Pull(left, n(i), x, y))));
+    w.on_a_mouse(move |what, x, y| {
+        e(AutoAct::Bay(match what {
+            0 => BayAct::Down(x, y),
+            1 => BayAct::Move(x, y),
+            2 => BayAct::Up(x, y),
+            _ => BayAct::Leave,
+        }))
+    });
+    w.on_a_on_shelf(move |i, what, x, y| e(AutoAct::Bay(BayAct::Shelf(n(i), what, x, y))));
+    w.on_a_frame(move || e(AutoAct::Bay(BayAct::Frame)));
+    w.on_a_join(move |j| e(AutoAct::Join(n(j))));
     w.on_a_bay_add(move |left| e(AutoAct::Bay(BayAct::Add(left))));
     w.on_a_run(move |i| e(AutoAct::Bay(BayAct::Run(n(i)))));
     w.on_a_bay_try(move || e(AutoAct::Bay(BayAct::Try)));
@@ -252,6 +304,14 @@ pub fn wire(w: &SettingsWindow) {
     w.on_a_save(move || e(AutoAct::Save));
     w.on_a_try(move |by| e(AutoAct::Try(no(by))));
     w.on_a_stop(move || e(AutoAct::Stop));
+}
+
+/// What was chosen in the window with all that can be added.
+pub(super) fn new_part(section: Section, i: usize, w: &World) -> Option<Part> {
+    match i.checked_sub(DEVICES as usize) {
+        Some(i) => devices(section, w).get(i).map(|d| Part::of_device(section, &d.0, w)),
+        None => kinds(section).get(i).map(|k| Part::new(k, section, w)),
+    }
 }
 
 fn section_of(r: &Rule, no: u32) -> Option<Section> {
@@ -371,7 +431,7 @@ impl Draw<'_> {
             folds,
             first,
             last,
-            fields: model(if open { fields.into_iter().map(|f| self.app.auto_field(p, f.label, f.what, self.world)).collect() } else { vec![] }),
+            fields: model(if open { fields.into_iter().enumerate().map(|(i, f)| self.app.auto_field(p, i, f, self.world)).collect() } else { vec![] }),
             hint: s(hint),
             wrong: s(wrong),
             levels: p.way().is_some() && p.preset.is_none(),
@@ -431,7 +491,6 @@ impl App {
         let names: Vec<SharedString> = std::iter::once(s("No Group")).chain(self.settings.groups.iter().map(|g| s(&g.name))).collect();
         w.set_a_group_names(same_model(w.get_a_group_names(), model(names)));
         w.set_a_editing(self.auto.editor.draft.is_some());
-        w.set_a_loose(self.auto.editor.loose.is_some());
         w.set_a_patch_bay(self.settings.patch_bay);
         w.set_a_full(self.settings.rules.len() >= MOST_RULES);
         match self.auto.editor.draft.take() {
@@ -501,7 +560,11 @@ impl App {
                 }),
                 now,
                 on: r.on,
-                wrong: s(&self.auto.results.get(&r.id).map(|t| format!("Not all of it worked. {t}")).unwrap_or_default()),
+                wrong: s(&match (r.gap(), self.auto.results.get(&r.id)) {
+                    (Some((_, gap)), _) => gap.to_string(),
+                    (_, Some(t)) => format!("Not all of it worked. {t}"),
+                    _ => String::new(),
+                }),
                 top: n == 0,
                 bottom: n + 1 == all.len(),
                 ..Default::default()
@@ -519,7 +582,7 @@ impl App {
         w.set_a_group(self.settings.groups.iter().position(|g| g.name == r.group).map_or(0, |i| i as i32 + 1));
         w.set_a_active(r.on);
         w.set_a_again(Again::ALL.iter().position(|a| *a == r.again).unwrap_or(0) as i32);
-        let gap = e.gap(r).filter(|_| e.missing);
+        let gap = r.gap().filter(|_| e.missing);
         w.set_a_missing(s(match (&e.wrong, gap) {
             (Some((.., text, true)), _) => text,
             (_, Some((_, text))) => text,
@@ -540,11 +603,10 @@ impl App {
         let busy = tries.filter(|no| *no != 0).map(|no| std::iter::once(no).chain(r.around(no)).collect()).unwrap_or_default();
         let mut d = Draw { app: self, rule: r, world: &world, gap, busy, frames: vec![], out: vec![], at: vec![] };
         for (slot, title) in [(Slot::When, "When"), (Slot::Ifs, "And If"), (Slot::Then, "Then Do")] {
-            if e.loose.is_some_and(|(left, _)| slot != if left { Slot::When } else { Slot::Then }) {
-                continue;
-            }
             let place = Place { of: 0, slot };
-            let line = AutoLine { kind: TITLE, title: s(title), pad_top: 14, pad_bottom: 6, ..d.blank() };
+            let several = slot == Slot::When && r.when.iter().filter(|p| !p.off).count() > 1;
+            let join = if several { Join::ALL.iter().position(|j| *j == r.joined()).map_or(0, |i| i as i32 + 1) } else { 0 };
+            let line = AutoLine { kind: TITLE, title: s(title), join, pad_top: 14, pad_bottom: 6, ..d.blank() };
             d.line(line, At { kind: TITLE, no: 0, place, index: 0 }, false);
             let all = d.rule;
             d.list(all.list(place).map_or(&[], |l| l), place);
@@ -565,11 +627,17 @@ impl App {
         let e = &self.auto.editor;
         let Some(place) = e.adding else { return w.set_a_adding(s("")) };
         let sec = place.slot.section();
-        let looks_for = e.search.to_lowercase();
+        self.fill_kinds(w, sec, &e.search, add_what(sec), false, !r.when.is_empty(), &self.world());
+    }
+
+    /// The same, for the Patch Bay too. `flat`: without blocks. `triggers`: it can be asked which one it was.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn fill_kinds(&self, w: &SettingsWindow, sec: Section, search: &str, title: &str, flat: bool, triggers: bool, world: &World) {
+        let looks_for = search.to_lowercase();
+        let found = |text: String| looks_for.split_whitespace().all(|t| text.to_lowercase().contains(t));
         let mut groups: Vec<(&str, Vec<AutoKind>)> = vec![];
         for (i, k) in kinds(sec).iter().enumerate() {
-            let text = format!("{} {}", k.label, k.group).to_lowercase();
-            if !looks_for.split_whitespace().all(|t| text.contains(t)) || k.kind == "trigger" && r.when.is_empty() || e.loose.is_some() && k.group == BLOCKS {
+            if !found(format!("{} {}", k.label, k.group)) || k.kind == "trigger" && !triggers || flat && k.group == BLOCKS {
                 continue;
             }
             let kind = AutoKind { index: i as i32, label: s(k.label), icon: self.icon_image(k.icon) };
@@ -578,25 +646,40 @@ impl App {
                 None => groups.push((k.group, vec![kind])),
             }
         }
+        // (each device by itself)
+        let all = devices(sec, world).into_iter().enumerate().filter(|(_, d)| found(format!("{} home device", d.1)));
+        let all: Vec<AutoKind> = all.map(|(i, d)| AutoKind { index: DEVICES + i as i32, label: s(&d.1), icon: self.icon_image(&self.device_icon(&d.0)) }).collect();
+        if !all.is_empty() {
+            groups.push(("Home Devices", all));
+        }
         let old = w.get_a_groups();
         if old.row_count() != groups.len() || !old.iter().zip(&groups).all(|(o, g)| o.title == g.0 && o.kinds.iter().map(|k| k.label).eq(g.1.iter().map(|k| k.label.clone()))) {
             w.set_a_groups(model(groups.into_iter().map(|(t, k)| AutoGroup { title: s(t), kinds: model(k) }).collect()));
         }
-        w.set_a_adding(s(add_what(sec)));
+        w.set_a_adding(s(title));
     }
 
-    fn auto_field(&self, p: &Part, label: &str, what: What, world: &World) -> AutoField {
-        let mut out = AutoField { label: s(label), ..Default::default() };
+    fn device_icon(&self, id: &str) -> String {
+        self.home.device(id).map_or(String::new(), |d| self.icon_of(id, &d).to_string())
+    }
+
+    pub(super) fn auto_field(&self, p: &Part, no: usize, f: Field, world: &World) -> AutoField {
+        let mut out = AutoField { no: no as i32, label: s(f.label), ..Default::default() };
         let mut chips = vec![];
-        match what {
-            What::Choice { all, now, .. } => {
+        match f.what {
+            What::Choice { all, now, key } => {
+                // (devices, programs and monitors come and go)
+                let short: usize = all.iter().map(|a| a.1.chars().count() + 5).sum();
+                out.pills = !matches!(key, Key::Id | Key::By | Key::Preset) && all.len() < 7 && short < 76;
                 (out.kind, out.index) = (1, now as i32);
                 out.longest = s(all.iter().map(|a| a.1.as_str()).max_by_key(|t| t.chars().count()).unwrap_or(""));
                 out.text = s(&all[now].1);
                 out.choices = model(all.iter().map(|a| s(&a.1)).collect::<Vec<SharedString>>());
             }
-            What::Number { value, unit, .. } => {
+            What::Number { value, unit, least, most, whole } => {
                 out.kind = 2;
+                out.slides = whole && unit == "%";
+                (out.least, out.most, out.value) = (least as f32, most as f32, value.unwrap_or(least) as f32);
                 out.text = s(&value.map(windowsill::core::home::number).unwrap_or_default());
                 out.unit = s(&unit);
             }
@@ -646,7 +729,16 @@ impl App {
                 self.save();
             }
             AutoAct::Wide => {}
-            AutoAct::Bay(a) => self.set_bay(a),
+            AutoAct::Bay(a) => {
+                if !self.set_bay(a) {
+                    return;
+                }
+            }
+            AutoAct::Search(t) if self.auto.editor.is_shut() => drop(self.set_bay(BayAct::Search(t))),
+            AutoAct::Kind(i) if self.auto.editor.is_shut() => drop(self.set_bay(BayAct::Kind(i))),
+            AutoAct::CloseAdd if self.auto.editor.is_shut() => drop(self.set_bay(BayAct::CloseAdd)),
+            AutoAct::Join(j) if self.auto.editor.is_shut() => drop(self.set_bay(BayAct::Join(j))),
+            a if a.part().is_some() && self.auto.editor.is_shut() => self.bay_edit(a),
             AutoAct::Menu(i, what) => self.rule_menu(i, what),
             AutoAct::NewGroup => {
                 let name = self.free_name("New Group", None);
@@ -698,14 +790,12 @@ impl App {
                     *d = *r;
                 }
             }
-            Some(Before::Loose(left, i, p)) => {
-                self.settings.loose.add(left, i, *p);
-                self.save();
+            Some(Before::Board(rules, loose)) => {
+                let was = std::mem::replace(&mut self.settings.rules, rules);
+                self.settings.loose = loose;
+                self.bay_changed(&was);
             }
-            Some(Before::Rule(i, r, stayed)) => {
-                for (left, no) in stayed {
-                    self.settings.loose.take(left, no);
-                }
+            Some(Before::Rule(i, r)) => {
                 self.settings.rules.insert(i.min(self.settings.rules.len()), *r);
                 self.save();
             }
@@ -756,24 +846,8 @@ impl App {
         let r = self.settings.rules.remove(i);
         self.auto_leave(r.id);
         self.auto_forget(r.id);
-        self.gone(format!("\"{}\" was deleted.", r.title()), Before::Rule(i, Box::new(r), vec![]));
+        self.gone(format!("\"{}\" was deleted.", r.title()), Before::Rule(i, Box::new(r)));
         self.save();
-    }
-
-    /// A trigger or an action for the Patch Bay, in the editor. `no`: this one of those that are there.
-    pub(super) fn open_loose(&mut self, left: bool, no: Option<u32>) {
-        let slot = if left { Slot::When } else { Slot::Then };
-        let mut r = Rule::default();
-        let part = no.and_then(|no| self.settings.loose.list(left).iter().find(|p| p.no == no));
-        if let Some(p) = part {
-            if left { &mut r.when } else { &mut r.then }.push(p.clone());
-        }
-        let open = part.map(|p| p.no);
-        self.open_rule(r.clone(), r);
-        let e = &mut self.auto.editor;
-        e.loose = Some((left, open));
-        e.open.extend(open);
-        e.adding = open.is_none().then_some(Place { of: 0, slot });
     }
 
     /// `name`, or with a number if another group has it.
@@ -832,7 +906,7 @@ impl App {
     fn is_ready(&mut self) -> bool {
         let e = &mut self.auto.editor;
         let Some(d) = &e.draft else { return false };
-        let gap = e.gap(d);
+        let gap = d.gap();
         let at = match &mut e.wrong {
             Some(w) => {
                 w.3 = true;
@@ -852,10 +926,6 @@ impl App {
             return;
         }
         let Some(mut r) = self.auto.editor.draft.clone() else { return };
-        if let Some((left, no)) = self.auto.editor.loose {
-            self.close_editor();
-            return self.lay_loose(left, no, if left { r.when } else { r.then });
-        }
         r.name = r.name.trim().to_string();
         if r.name.is_empty() {
             r.name = r.when[0].title(Section::When, &self.world()).chars().take(60).collect();
@@ -891,8 +961,6 @@ impl App {
             AutoAct::Chip(no, ..) => self.thing_search(*no).to_string(),
             _ => String::new(),
         };
-        let shut = matches!(a, AutoAct::CloseAdd);
-        let mut whole = false;
         let e = &mut self.auto.editor;
         if matches!(a, AutoAct::Choose(..) | AutoAct::PartMenu(..) | AutoAct::Option(..) | AutoAct::Kind(_)) {
             e.wrong = None;
@@ -902,6 +970,7 @@ impl App {
             AutoAct::Group(i) => d.group = if i == 0 { String::new() } else { self.settings.groups.get(i - 1).map(|g| g.name.clone()).unwrap_or_default() },
             AutoAct::IsOn(on) => d.on = on,
             AutoAct::Again(i) => d.again = Again::ALL[i.min(2)],
+            AutoAct::Join(i) => d.join = Join::ALL[i.min(2)],
             AutoAct::Fold(no) => {
                 if !e.open.remove(&no) {
                     e.open.insert(no);
@@ -937,10 +1006,7 @@ impl App {
             AutoAct::Kind(i) => {
                 if let Some(place) = e.adding.take() {
                     let sec = place.slot.section();
-                    if let Some(k) = kinds(sec).get(i) {
-                        let p = Part::new(k, sec, &world);
-                        // (there is nothing to choose in it)
-                        whole = e.loose.is_some() && p.fields(sec, &world).is_empty();
+                    if let Some(p) = new_part(sec, i, &world) {
                         match d.add(place, usize::MAX, p) {
                             Some(no) => drop(e.open.insert(no)),
                             None => e.wrong = Some((0, 0, "There is no room for more in this automation, or it is too deep inside of other blocks".into(), true)),
@@ -1035,14 +1101,15 @@ impl App {
             _ => {}
         }
         let e = &mut self.auto.editor;
-        e.missing &= e.gap(&d).is_some();
-        let empty = d.is_empty();
+        e.missing &= d.gap().is_some();
         e.draft = Some(d);
-        if whole {
-            self.save_rule();
-        } else if shut && empty && self.auto.editor.loose.is_some() {
-            self.close_editor();
-        }
+    }
+
+    /// The same for a part of an automation that is not open in the editor. Returns how it is then.
+    pub(super) fn edit_part(&mut self, r: Rule, no: u32, a: AutoAct) -> Option<Part> {
+        self.auto.editor.draft = Some(r);
+        self.edit_rule(a.of(no));
+        self.auto.editor.draft.take()?.part(no).cloned()
     }
 
     /// Windows' dialog for a program that does not run now.
@@ -1079,7 +1146,7 @@ impl App {
         if e.preview.is_empty() {
             return;
         }
-        let looking = e.draft.is_some() && self.settings_open() && self.settings_win.as_ref().is_some_and(|w| w.get_page() == PAGE_AUTO);
+        let looking = self.bay_pictures() || e.draft.is_some() && self.settings_open() && self.settings_win.as_ref().is_some_and(|w| w.get_page() == PAGE_AUTO);
         if !looking {
             let kept = std::mem::take(&mut self.auto.editor.preview);
             self.auto_put_back(kept);
@@ -1124,7 +1191,7 @@ fn same_model<T: Clone + PartialEq + 'static>(old: ModelRc<T>, new: ModelRc<T>) 
     }
 }
 
-fn keep(old: &AutoLine, new: AutoLine) -> AutoLine {
+pub(super) fn keep(old: &AutoLine, new: AutoLine) -> AutoLine {
     let kinds = |l: &AutoLine| l.fields.iter().map(|f| f.kind).collect::<Vec<_>>();
     let mut fields = new.fields.clone();
     if kinds(old) == kinds(&new) {

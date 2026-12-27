@@ -394,6 +394,11 @@ mod tests {
         ] {
             assert_eq!(marked(&yes.replace(['[', ']'], ""), &all), yes);
         }
+        let mut cabinet = light("Office Cabinet", 0);
+        cabinet.names.push("Cabinet".into());
+        for yes in ["Turned [off] the cabinet light in the office.", "The office cabinet light is now [off].", "Done, I've turned [off] the Office Cabinet.", "The cabinet light is [off]!"] {
+            assert_eq!(marked(&yes.replace(['[', ']'], ""), std::slice::from_ref(&cabinet)), yes);
+        }
         // what is said of several at once, and what is not said at all
         for no in
             ["Turned off the coffee maker and the fan.", "The ceiling light, the fan and the coffee maker are off.", "Done.", "The fan is ready for the season.", "It is 7:30."]

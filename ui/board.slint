@@ -1,57 +1,24 @@
 import { Button, Switch } from "std-widgets.slint";
 import { Look, Icon, Hint, SectionTitle } from "look.slint";
+import { AutoLine, Bar, FieldBox, Levels, Pills } from "fields.slint";
 
-// The Patch Bay (src/core/patch.rs). Places are in pixels of the board.
-export struct BoardNode { title: string, icon: image, chosen: bool }
-export struct BoardCable { d: string, color: color, faint: bool, chosen: bool }
-// Without a label: where cables of one automation meet. red: a run stopped here.
-export struct BoardMark { x: float, y: float, icon: image, label: string, color: color, faint: bool, chosen: bool, red: bool }
+// The Patch Bay (src/app/board.rs, which draws the board and knows what is where on it). Places are in pixels of the board.
 export struct BoardRun { time: string, what: string, why: string, stopped: bool, chosen: bool, now: bool }
-export struct BoardSpot { x: float, y: float }
-export struct BoardSpark { points: [BoardSpot], red: bool }
-// spark: goes up with each new one. seek: what should be in view (-1: nothing). name and what follows: what is chosen. loose: it is no automation, but has no cable yet.
+export struct BoardShelf { image: image, label: string }
+// seek: what should be in view (-1: nothing). drags: the mouse holds something that may go out of view.
+// What follows is what is chosen. kind: 1 a cable, 2 a card, 3 a box on a cable. join: how its triggers belong together (-1: there is only one). block: there is more in the box.
 export struct BoardView {
-    whens: [BoardNode], thens: [BoardNode], cables: [BoardCable], marks: [BoardMark], runs: [BoardRun], sparks: [BoardSpark],
-    spark: int, seek: float, height: float, node: float, wire-ink: color, jack: color,
-    chosen: bool, loose: bool, name: string, text: string, on: bool, trying: bool, said: string,
-}
-
-component NodeBox inherits Rectangle {
-    in property <BoardNode> node;
-    in property <bool> left;
-    in property <bool> over;
-    height: 50px;
-    border-radius: 6px;
-    border-width: root.over || root.node.chosen ? 2px : 1px;
-    border-color: root.over || root.node.chosen ? Look.accent : Look.card-border;
-    background: Look.page;
-    HorizontalLayout {
-        padding-left: root.left ? 10px : 20px;
-        padding-right: root.left ? 20px : 8px;
-        spacing: 9px;
-        VerticalLayout { alignment: center; Image { source: root.node.icon; width: 20px; height: 20px; colorize: Look.text; } }
-        Text { horizontal-stretch: 1; min-width: 0px; text: root.node.title; font-size: 13px; color: Look.text; vertical-alignment: center; wrap: word-wrap; overflow: elide; }
-    }
-}
-
-component Jack inherits Rectangle {
-    in property <color> ring;
-    width: 24px;
-    height: 24px;
-    border-radius: 12px;
-    border-width: 3px;
-    border-color: root.ring;
-    background: Look.page;
-    Rectangle { width: 10px; height: 10px; border-radius: 5px; background: Look.text; }
+    runs: [BoardRun], height: float, seek: float, drags: bool,
+    kind: int, title: string, text: string, said: string, bad: bool, on: bool, trying: bool, join: int, block: bool, color: color, part: AutoLine,
 }
 
 component Add inherits Rectangle {
     in property <string> label;
     callback clicked();
     width: words.preferred-width;
-    height: 26px;
-    border-radius: 5px;
-    background: ata.has-hover ? Look.nav-hover : transparent;
+    height: 28px;
+    border-radius: 14px;
+    background: ata.has-hover ? Look.accent.with-alpha(0.22) : Look.accent.with-alpha(0.1);
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
@@ -60,10 +27,10 @@ component Add inherits Rectangle {
         focus-on-click: false;
         key-pressed(e) => { if (e.text == Key.Space || e.text == Key.Return) { root.clicked(); return accept; } return reject; }
     }
-    Rectangle { visible: afs.has-focus; border-radius: 5px; border-width: 2px; border-color: Look.text; }
+    Rectangle { visible: afs.has-focus; border-radius: 14px; border-width: 2px; border-color: Look.text; }
     words := HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
+        padding-left: 10px;
+        padding-right: 12px;
         spacing: 6px;
         Icon { text: "\u{E710}"; font-size: 11px; color: Look.accent; }
         Text { text: root.label; font-size: 12px; font-weight: 600; color: Look.accent; vertical-alignment: center; }
@@ -72,131 +39,46 @@ component Add inherits Rectangle {
 
 export component BoardPage inherits VerticalLayout {
     in property <BoardView> v;
-    // how wide the board is
+    in property <image> image;
+    in property <bool> moves;
+    // 0 the usual, 1 something to click, 2 to take, 3 something is held
+    in property <int> cursor;
+    // how wide the board is, and where it is in the window
     out property <length> board-width: board.width;
-    callback tap(float, float);
-    callback pull(bool, int, float, float);
+    out property <length> board-left: board.absolute-position.x;
+    out property <length> board-top: board.absolute-position.y;
+    // 0 down, 1 moves, 2 up, 3 gone
+    callback mouse(int, float, float);
+    callback frame();
     // a new trigger, or a new action
     callback add(bool);
     callback run(int);
     callback delete();
-    // how far down in the window the end of a cable is while it is pulled
-    out property <bool> pulls: root.from >= 0;
-    out property <length> pull-y: board.absolute-position.y + root.py * 1px;
-    // (the page has moved below it)
-    public function shift(by: length) { root.py += by / 1px; }
-    // the trigger (on the left) or the action a cable is pulled from, and where its other end is
-    property <int> from: -1;
-    property <bool> left;
-    property <float> px;
-    property <float> py;
-    property <float> since: 2000;
-    property <int> last-spark: root.v.spark;
-    property <float> fy: 66 + root.from * 60;
-    property <float> fx: root.left ? root.v.node + 14 : board.width / 1px - root.v.node - 14;
-    property <bool> beside: root.left ? root.px * 1px > board.width - root.v.node * 1px - 40px : root.px < root.v.node + 40;
-    property <int> target: root.from >= 0 && root.beside && root.usable(!root.left, floor((root.py - 36) / 60)) ? floor((root.py - 36) / 60) : -1;
-    // whether there is one a cable can go to
-    pure function usable(left: bool, i: int) -> bool {
-        return i >= 0 && i < (left ? root.v.whens.length : root.v.thens.length);
-    }
-    changed last-spark => { root.since = 0; }
     spacing: 14px;
 
-    Timer { interval: 16ms; running: root.since < 1500; triggered => { root.since += 16; } }
+    Timer { interval: 15ms; running: root.moves; triggered => { root.frame(); } }
 
-    Hint { text: "Pull a cable from a When to a Then to make an automation. Click a cable or a card to change or delete it."; font-size: 13px; }
     board := Rectangle {
         height: root.v.height * 1px;
-        border-radius: 8px;
-        border-width: 1px;
-        border-color: Look.card-border;
-        background: Look.card;
-        clip: true;
-        Text { x: 14px; y: 12px; text: "When"; font-size: 12px; font-weight: 600; color: Look.text-dim; }
-        Text { x: board.width - 14px - root.v.node * 1px; y: 12px; text: "Then"; font-size: 12px; font-weight: 600; color: Look.text-dim; }
-        for n[i] in root.v.whens: NodeBox { x: 14px; y: i * 60px + 41px; width: root.v.node * 1px; node: n; left: true; over: root.left ? root.from == i : root.target == i; }
-        for n[i] in root.v.thens: NodeBox { x: board.width - 14px - self.width; y: i * 60px + 41px; width: root.v.node * 1px; node: n; over: root.left ? root.target == i : root.from == i; }
-        for c in root.v.cables: Rectangle {
-            opacity: c.faint ? 0.28 : 1;
-            if c.chosen: Path { width: board.width; height: board.height; viewbox-width: board.width / 1px; viewbox-height: board.height / 1px; commands: c.d; stroke: root.v.wire-ink; stroke-width: 10px; }
-            Path { width: board.width; height: board.height; viewbox-width: board.width / 1px; viewbox-height: board.height / 1px; commands: c.d; stroke: c.color; stroke-width: 6px; }
-        }
-        for n[i] in root.v.whens: Jack { x: root.v.node * 1px + 2px; y: i * 60px + 54px; ring: root.v.jack; }
-        for n[i] in root.v.thens: Jack { x: board.width - root.v.node * 1px - 26px; y: i * 60px + 54px; ring: root.v.jack; }
-        for m in root.v.marks: Rectangle {
-            x: m.x * 1px - self.width / 2;
-            y: m.y * 1px - self.height / 2;
-            width: m.label == "" ? 16px : pill.preferred-width;
-            height: m.label == "" ? 16px : 28px;
-            opacity: m.faint ? 0.35 : 1;
-            border-radius: m.label == "" ? 8px : 6px;
-            border-width: m.red ? 3px : (m.chosen ? 2px : 1px);
-            border-color: m.red ? #e0281a : (m.chosen ? root.v.wire-ink : #10181c);
-            background: m.color;
-            pill := HorizontalLayout {
-                visible: m.label != "";
-                padding-left: 8px;
-                padding-right: 9px;
-                spacing: 6px;
-                VerticalLayout { alignment: center; Image { source: m.icon; width: 16px; height: 16px; colorize: #10181c; } }
-                Text { text: m.label; font-size: 12px; font-weight: 600; color: #10181c; vertical-alignment: center; }
-            }
-        }
-        if root.from >= 0: Path {
-            width: board.width;
-            height: board.height;
-            viewbox-width: board.width / 1px;
-            viewbox-height: board.height / 1px;
-            stroke: Look.accent;
-            stroke-width: 6px;
-            MoveTo { x: root.fx; y: root.fy; }
-            CubicTo {
-                x: root.px; y: root.py;
-                control-1-x: root.fx + (root.px - root.fx) * 0.35; control-1-y: root.fy + 34;
-                control-2-x: root.fx + (root.px - root.fx) * 0.65; control-2-y: root.py + 34;
-            }
-        }
-        for k in root.v.sparks: Rectangle {
-            property <BoardSpot> at: k.points[min(k.points.length - 1, floor(root.since / 1500 * k.points.length))];
-            visible: root.since < 1500;
-            x: self.at.x * 1px - 9px;
-            y: self.at.y * 1px - 9px;
-            width: 18px;
-            height: 18px;
-            border-radius: 9px;
-            border-width: 3px;
-            border-color: #10181c;
-            background: k.red && root.since > 1100 ? #e0281a : white;
-        }
-        if root.v.whens.length + root.v.thens.length == 0: Text { y: 58px; text: "Add a When and a Then, and pull a cable between them."; color: Look.text-dim; }
+        Image { x: 0; y: 0; source: root.image; width: self.source.width * 1phx; height: self.source.height * 1phx; }
         keys := FocusScope {
             focus-on-click: false;
-            key-pressed(e) => { if (e.text == Key.Delete && root.v.chosen) { root.delete(); return accept; } return reject; }
+            key-pressed(e) => { if (e.text == Key.Delete && root.v.kind > 0) { root.delete(); return accept; } return reject; }
         }
         ta := TouchArea {
-            property <length> column: root.v.node * 1px + 28px;
-            property <int> at: floor((self.mouse-y / 1px - 36) / 60);
-            property <bool> here: self.mouse-x < self.column ? root.usable(true, self.at) : (self.mouse-x > board.width - self.column && root.usable(false, self.at));
-            mouse-cursor: root.from >= 0 ? grabbing : (self.here ? grab : default);
-            moved => {
-                root.px = self.mouse-x / 1px;
-                root.py = self.mouse-y / 1px;
-                if (root.from < 0 && (self.pressed-x < self.column || self.pressed-x > board.width - self.column) && abs(self.mouse-x - self.pressed-x) + abs(self.mouse-y - self.pressed-y) > 10px) {
-                    root.left = self.pressed-x < self.column;
-                    root.from = root.usable(root.left, floor((self.pressed-y / 1px - 36) / 60)) ? floor((self.pressed-y / 1px - 36) / 60) : -1;
-                }
-            }
-            clicked => { keys.focus(); if (root.from < 0) { root.tap(self.mouse-x / 1px, self.mouse-y / 1px); } }
+            mouse-cursor: root.cursor == 1 ? pointer : (root.cursor == 2 ? grab : (root.cursor == 3 ? grabbing : default));
             pointer-event(e) => {
-                if (root.from >= 0 && (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel)) {
-                    if (e.kind == PointerEventKind.up && root.target >= 0) { root.pull(root.left, root.from, root.px, root.py); }
-                    root.from = -1;
-                }
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { keys.focus(); root.mouse(0, self.mouse-x / 1px, self.mouse-y / 1px); }
+                if (e.kind == PointerEventKind.move) { root.mouse(1, self.mouse-x / 1px, self.mouse-y / 1px); }
+                if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) { root.mouse(2, self.mouse-x / 1px, self.mouse-y / 1px); }
+                if (e.kind == PointerEventKind.cancel) { root.mouse(3, 0, 0); }
             }
+            changed has-hover => { if (!self.has-hover && !self.pressed) { root.mouse(3, 0, 0); } }
         }
-        Add { x: 14px + root.v.node * 1px - self.width; y: 7px; label: "Add When"; clicked => { root.add(true); } }
-        Add { x: board.width - 14px - self.width; y: 7px; label: "Add Then"; clicked => { root.add(false); } }
+        Text { x: 16px; y: 11px; text: "When"; font-size: 14px; font-weight: 600; color: Look.text-dim; }
+        Text { x: board.width - 16px - self.width; y: 11px; text: "Then"; font-size: 14px; font-weight: 600; color: Look.text-dim; }
+        Add { x: 66px; y: 6px; label: "Add When"; clicked => { root.add(true); } }
+        Add { x: board.width - 62px - self.width; y: 6px; label: "Add Then"; clicked => { root.add(false); } }
     }
     VerticalLayout {
         spacing: 2px;
@@ -230,35 +112,118 @@ export component BoardPage inherits VerticalLayout {
     }
 }
 
-// What is chosen on the board, and what can be done with it.
-export component BoardBar inherits Rectangle {
+component ShelfBox inherits VerticalLayout {
+    in property <BoardShelf> box;
+    // where in the window the mouse is. 0: it takes the box, 1: it moves, 2: it lets go, 3: it was only a click
+    callback mouse(int, length, length);
+    property <bool> holds;
+    alignment: center;
+    spacing: 1px;
+    ground := Rectangle {
+        height: 46px;
+        min-width: 60px;
+        accessible-role: button;
+        accessible-label: root.box.label;
+        accessible-action-default => { root.mouse(3, 0px, 0px); }
+        Image { source: root.box.image; width: self.source.width * 1phx; height: self.source.height * 1phx; opacity: root.holds ? 0.4 : 1; }
+        sfs := FocusScope {
+            focus-on-click: false;
+            key-pressed(e) => { if (e.text == Key.Space || e.text == Key.Return) { root.mouse(3, 0px, 0px); return accept; } return reject; }
+        }
+        Rectangle { visible: sfs.has-focus; border-radius: 7px; border-width: 2px; border-color: Look.text; }
+        sta := TouchArea {
+            mouse-cursor: root.holds ? grabbing : grab;
+            moved => {
+                if (!root.holds && abs(self.mouse-x - self.pressed-x) + abs(self.mouse-y - self.pressed-y) > 5px) {
+                    root.holds = true;
+                    root.mouse(0, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                } else if (root.holds) {
+                    root.mouse(1, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                    root.mouse(root.holds ? 2 : 3, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    root.holds = false;
+                }
+            }
+        }
+    }
+    Text { text: root.box.label; font-size: 12px; color: Look.text; horizontal-alignment: center; }
+}
+
+// Below the board: the boxes for the cables, and what is chosen.
+export component BoardPanel inherits VerticalLayout {
     in property <BoardView> v;
+    in property <[BoardShelf]> shelf;
+    in property <color> shelf-back;
+    in property <int> taken;
+    callback shelf-mouse(int, int, length, length);
     callback try();
     callback open();
     callback turn(bool);
+    callback join(int);
     callback unplug();
     callback delete();
-    background: Look.page;
-    Rectangle { y: 0; height: 1px; background: Look.line; }
-    VerticalLayout {
-        padding: 14px;
-        padding-left: 28px;
-        padding-right: 28px;
-        spacing: 8px;
+    callback choose(int, int);
+    callback typed(int, string, bool);
+    callback chip(int, int);
+    callback level(int, int);
+    callback normal();
+    Rectangle {
+        height: 76px;
+        background: root.shelf-back;
         HorizontalLayout {
-            spacing: 10px;
-            SectionTitle { horizontal-stretch: 1; min-width: 0px; text: root.v.name; vertical-alignment: center; overflow: elide; }
-            if !root.v.loose: Switch { property <bool> now: root.v.on; changed now => { self.checked = self.now; } checked: root.v.on; accessible-label: root.v.name; toggled => { root.turn(self.checked); } }
+            padding-left: 28px;
+            padding-right: 28px;
+            alignment: space-around;
+            for b[i] in root.shelf: ShelfBox { box: b; mouse(what, x, y) => { root.shelf-mouse(i, what, x, y); } }
         }
-        Text { text: root.v.text; color: Look.text; wrap: word-wrap; }
-        if root.v.said != "": Hint { text: root.v.said; color: Look.bad; }
-        HorizontalLayout {
-            alignment: start;
-            spacing: 8px;
-            Button { text: "Edit"; clicked => { root.open(); } }
-            if !root.v.loose: Button { text: root.v.trying ? "Stop" : "Try It"; clicked => { root.try(); } }
-            if !root.v.loose: Button { text: "Unplug"; clicked => { root.unplug(); } }
-            Button { text: "Delete"; clicked => { root.delete(); } }
+    }
+    panel := Rectangle {
+        background: Look.card;
+        // (as high as with a row to fill in: the board stays as large as it is)
+        min-height: 178px;
+        VerticalLayout {
+            alignment: space-between;
+            padding: 14px;
+            padding-left: 28px;
+            padding-right: 28px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 14px;
+                // (as high as two lines: the board stays where it is)
+                Text { horizontal-stretch: 1; min-width: 0px; min-height: 42px; text: root.v.said != "" ? root.v.said : root.v.text; color: root.v.said != "" && root.v.bad ? Look.bad : Look.text; font-size: 15px; font-weight: root.v.said != "" ? 600 : 400; wrap: word-wrap; }
+                if root.v.kind == 1: VerticalLayout { alignment: start; Switch { property <bool> now: root.v.on; changed now => { self.checked = self.now; } checked: root.v.on; accessible-label: root.v.title; toggled => { root.turn(self.checked); } } }
+            }
+            if root.v.kind > 0: FlexboxLayout {
+                spacing-horizontal: 14px;
+                spacing-vertical: 10px;
+                if root.v.join >= 0: VerticalLayout { alignment: end; Pills { names: ["OR", "AND", "NOR"]; now: root.v.join; tone: root.v.color; ink: #10181c; label: "Triggers"; chosen(i) => { root.join(i); } } }
+                for f in root.v.part.fields: VerticalLayout {
+                    alignment: end;
+                    if f.pills: Pills { names: f.choices; now: f.index; tone: root.v.color; ink: #10181c; label: f.label; chosen(i) => { root.choose(f.no, i); } }
+                    if f.slides: Bar { width: 260px; value: f.value; least: f.least; most: f.most; unit: f.unit; label: f.label; tone: root.v.color; set(to) => { root.typed(f.no, to, true); } }
+                    if !f.pills && !f.slides: FieldBox {
+                        field: f;
+                        taken: root.taken;
+                        bad: root.v.said != "";
+                        room: panel.width - 56px;
+                        choose(to) => { root.choose(f.no, to); }
+                        typed(t, left) => { root.typed(f.no, t, left); }
+                        chip(n) => { root.chip(f.no, n); }
+                    }
+                }
+            }
+            if root.v.kind > 0 && root.v.part.levels: Levels { line: root.v.part; level(w, v) => { root.level(w, v); } normal => { root.normal(); } }
+            if root.v.kind > 0: HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                if root.v.kind != 3: Button { text: root.v.trying ? "Stop" : "Try It"; clicked => { root.try(); } }
+                if root.v.kind == 1 || root.v.block: Button { text: "Edit"; clicked => { root.open(); } }
+                if root.v.kind == 1: Button { text: "Unplug"; clicked => { root.unplug(); } }
+                Button { text: root.v.kind == 3 ? "Take Off" : "Delete"; clicked => { root.delete(); } }
+            }
         }
     }
 }

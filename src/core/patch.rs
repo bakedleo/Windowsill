@@ -1,24 +1,23 @@
 //! The Patch Bay, a second view of the automations: what starts them on the left, what they do on the right, and a
 //! cable for each. What of it is where, and the sentence that says what an automation does.
 
-use crate::core::auto::{Part, Rule, Section};
+use crate::core::auto::{Join, Part, Place, Rule, Section, Slot};
 use crate::core::choose::{icon, World};
+pub use crate::core::rope::Point;
 use serde::{Deserialize, Serialize};
 
 /// Cables take the color of what starts them.
-pub const COLORS: [u32; 5] = [0xffbd4a, 0xff8fa8, 0x54d1b8, 0xa3b0ff, 0xff9b70];
+pub const COLORS: [u32; 5] = [0xffbd4a, 0xff6f91, 0x54d1b8, 0x8fa0ff, 0xff8a5c];
 
-/// Of the board: the first jack, from one to the next, and the height of what they belong to.
-pub const TOP: f32 = 66.0;
-pub const EACH: f32 = 60.0;
-pub const NODE: f32 = 50.0;
+/// Of the board: the middle of the first card, from one to the next, and how high they are.
+pub const TOP: f32 = 74.0;
+pub const EACH: f32 = 86.0;
+pub const CARD: f32 = 74.0;
 const EDGE: f32 = 14.0;
-/// Between two connectors, one above the other.
-const APART: f32 = 34.0;
-/// So close to a cable a click is on it.
-const NEAR: f32 = 10.0;
-
-pub type Point = (f32, f32);
+/// From a card to the middle of its socket.
+const BESIDE: f32 = 25.0;
+/// So many boxes a cable has room for; more of them are put together.
+pub const MOST_MARKS: usize = 3;
 
 /// Triggers and actions that are on the board, but not in an automation yet.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -77,13 +76,27 @@ pub struct Node {
     pub loose: u32,
 }
 
-/// What stands on a cable: a condition, a wait, a block.
+/// What a box on a cable is.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Is {
+    /// The cable goes on only if it is true.
+    #[default]
+    Condition,
+    /// It takes a while.
+    Wait,
+    /// A block with more in it.
+    Block,
+}
+
+/// A box on a cable: a condition, a wait, a block, or several of them.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Mark {
+    pub is: Is,
     pub parts: Vec<u32>,
-    pub icon: &'static str,
+    pub icon: String,
     pub device: String,
     pub label: String,
+    pub color: u32,
 }
 
 /// One end of a cable: the node, the parts that are it, and what is on the way to it.
@@ -101,8 +114,9 @@ pub struct Wire {
     pub on: bool,
     pub whens: Vec<End>,
     pub thens: Vec<End>,
+    pub join: Join,
     /// Its conditions, and what is on the way to all it does.
-    pub ifs: Option<Mark>,
+    pub marks: Vec<Mark>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -112,31 +126,81 @@ pub struct Board {
     pub wires: Vec<Wire>,
 }
 
-/// A piece of a cable, as a curve. `then`: it leads to this end of its automation (None: to where they part).
-#[derive(Debug, Clone, PartialEq)]
-pub struct Cable {
-    pub wire: usize,
-    pub when: Option<usize>,
-    pub then: Option<usize>,
-    pub at: [Point; 4],
-}
-
-/// A connector and where its middle is. Without a mark: where cables of one automation meet.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Plug {
-    pub wire: usize,
-    pub then: Option<usize>,
-    pub at: Point,
-    pub mark: Option<Mark>,
-}
-
-#[derive(Debug, Clone, PartialEq, Default)]
+/// Where all of it is, on a board so wide.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Lay {
-    pub height: f32,
-    /// How wide the nodes are.
-    pub node: f32,
-    pub cables: Vec<Cable>,
-    pub plugs: Vec<Plug>,
+    pub width: f32,
+    /// How wide the cards are.
+    pub card: f32,
+}
+
+/// Something on the board.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Spot {
+    /// A trigger (or an action), and which one.
+    Card(bool, usize),
+    Socket(bool, usize),
+}
+
+impl Lay {
+    pub fn new(width: f32) -> Lay {
+        Lay { width, card: (width * 0.215).clamp(112.0, 176.0) }
+    }
+
+    /// The upper left corner of a card.
+    pub fn corner(&self, left: bool, i: usize) -> Point {
+        (if left { EDGE } else { self.width - EDGE - self.card }, TOP + i as f32 * EACH - CARD / 2.0)
+    }
+
+    pub fn socket(&self, left: bool, i: usize) -> Point {
+        let x = EDGE + self.card + BESIDE;
+        (if left { x } else { self.width - x }, TOP + i as f32 * EACH)
+    }
+
+    /// The card or the socket here, among so many.
+    pub fn spot(&self, at: Point, whens: usize, thens: usize) -> Option<Spot> {
+        let i = ((at.1 - TOP) / EACH).round();
+        let left = at.0 < self.width / 2.0;
+        if i < 0.0 || i as usize >= if left { whens } else { thens } {
+            return None;
+        }
+        let i = i as usize;
+        let (s, c) = (self.socket(left, i), self.corner(left, i));
+        if (s.0 - at.0).hypot(s.1 - at.1) <= 19.0 {
+            return Some(Spot::Socket(left, i));
+        }
+        let on = (c.0..=c.0 + self.card).contains(&at.0) && (c.1..=c.1 + CARD).contains(&at.1);
+        on.then_some(Spot::Card(left, i))
+    }
+
+    /// Where a cable would go that is let go here: it need not be exactly on it.
+    pub fn goal(&self, at: Point, left: bool, n: usize) -> Option<usize> {
+        let x = EDGE + self.card + BESIDE + 30.0;
+        let there = if left { at.0 < x } else { at.0 > self.width - x };
+        let i = ((at.1 - TOP) / EACH).round();
+        (there && i >= 0.0 && (i as usize) < n && (at.1 - TOP - i * EACH).abs() < EACH / 2.0 - 2.0).then_some(i as usize)
+    }
+
+    pub fn height(&self, b: &Board) -> f32 {
+        TOP + b.whens.len().max(b.thens.len()).max(2) as f32 * EACH - EACH / 2.0 + 10.0
+    }
+}
+
+/// Where the boxes of a cable are.
+pub fn places(n: usize) -> &'static [f32] {
+    match n {
+        0 | 1 => &[0.5],
+        2 => &[0.3, 0.7],
+        _ => &[0.2, 0.5, 0.8],
+    }
+}
+
+/// How wide a box is.
+pub fn wide(m: &Mark) -> f32 {
+    match (m.is, m.parts.len()) {
+        (Is::Condition, 1) => 68.0,
+        _ => m.label.chars().count() as f32 * 7.0 + 44.0,
+    }
 }
 
 fn capital(t: &str) -> String {
@@ -187,12 +251,13 @@ fn deed(p: &Part, title: &str) -> String {
     }
 }
 
-fn condition(p: &Part, w: &World) -> Mark {
-    Mark { parts: vec![p.no], icon: icon(Section::Ifs, p), device: device(p), label: short(&p.title(Section::Ifs, w)) }
+pub fn condition(p: &Part, w: &World) -> Mark {
+    let color = if matches!(p.kind.as_str(), "time" | "days") { 0x8fa0ff } else { 0x5fd08a };
+    Mark { color, is: Is::Condition, parts: vec![p.no], icon: icon(Section::Ifs, p).into(), device: device(p), label: short(&p.title(Section::Ifs, w)) }
 }
 
 /// A wait or a block, on the way to what comes after it or is in it.
-fn step(p: &Part) -> Mark {
+pub fn step(p: &Part) -> Mark {
     let label = match p.kind.as_str() {
         "wait" => {
             let unit = match p.is.as_str() {
@@ -207,15 +272,22 @@ fn step(p: &Part) -> Mark {
         "repeat" => "Repeats".into(),
         _ => "If".into(),
     };
-    Mark { parts: vec![p.no], icon: icon(Section::Do, p), device: String::new(), label }
+    let is = if matches!(p.kind.as_str(), "wait" | "await") { Is::Wait } else { Is::Block };
+    let color = if is == Is::Wait { 0xffbd4a } else { 0xff8fb4 };
+    Mark { is, parts: vec![p.no], icon: icon(Section::Do, p).into(), device: String::new(), label, color }
 }
 
 /// All of them as one.
-fn together(mut all: Vec<Mark>, icon: &'static str, word: &str) -> Option<Mark> {
+fn together(mut all: Vec<Mark>, word: &str) -> Option<Mark> {
     match all.len() {
         0 => None,
         1 => all.pop(),
-        n => Some(Mark { parts: all.into_iter().flat_map(|m| m.parts).collect(), icon, device: String::new(), label: format!("{n} {word}") }),
+        n => {
+            let ifs = all.iter().all(|m| m.is == Is::Condition);
+            let (is, icon) = if ifs { (Is::Condition, "filter-outline") } else { (Is::Block, "dots-horizontal") };
+            let color = if ifs { 0x5fd08a } else { 0xff8fb4 };
+            Some(Mark { is, color, parts: all.into_iter().flat_map(|m| m.parts).collect(), icon: icon.into(), device: String::new(), label: format!("{n} {word}") })
+        }
     }
 }
 
@@ -266,15 +338,18 @@ impl Board {
             done(&r.then, &[], &mut all);
             // what is on the way to all of them stands before they part
             let first = all.first().map(|a| a.1.clone()).unwrap_or_default();
-            let same = if all.len() < 2 { 0 } else { all.iter().map(|a| a.1.iter().zip(&first).take_while(|(a, b)| a == b).count()).min().unwrap_or(0) };
+            let same = all.iter().map(|a| a.1.iter().zip(&first).take_while(|(a, b)| a == b).count()).min().unwrap_or(0);
             for (p, mut way) in all {
                 way.drain(..same);
-                end(&mut thens, node(&mut b.thens, Section::Do, p, &w), p.no, together(way, "dots-horizontal", "Steps"));
+                end(&mut thens, node(&mut b.thens, Section::Do, p, &w), p.no, together(way, "Steps"));
             }
             let ifs: Vec<Mark> = r.ifs.iter().filter(|p| !p.off).map(|p| condition(p, &w)).collect();
-            let word = if same == 0 { "Conditions" } else { "Steps" };
-            let ifs = together(ifs.into_iter().chain(first.into_iter().take(same)).collect(), "filter-outline", word);
-            b.wires.push(Wire { rule: r.id, on: r.on, whens, thens, ifs });
+            let mut steps: Vec<Mark> = first.into_iter().take(same).collect();
+            if steps.len() > 1 && ifs.len() + steps.len() > MOST_MARKS {
+                steps = together(steps, "Steps").into_iter().collect();
+            }
+            let ifs = if ifs.len() + steps.len() > MOST_MARKS { together(ifs, "Conditions").into_iter().collect() } else { ifs };
+            b.wires.push(Wire { rule: r.id, on: r.on, join: r.joined(), whens, thens, marks: ifs.into_iter().chain(steps).collect() });
         }
         for (left, all, section) in [(true, &mut b.whens, Section::When), (false, &mut b.thens, Section::Do)] {
             for p in loose.list(left) {
@@ -301,6 +376,32 @@ impl Board {
         self.wires.iter().filter(move |w| if left { &w.whens } else { &w.thens }.iter().any(|e| e.node == node))
     }
 
+    /// The cards stay where they were; new ones come below them. `was`: their names, on both sides.
+    pub fn stay(&mut self, was: &[Vec<String>; 2]) {
+        for (side, was) in was.iter().enumerate() {
+            let left = side == 0;
+            let mut all: Vec<(usize, Node)> = std::mem::take(if left { &mut self.whens } else { &mut self.thens }).into_iter().enumerate().collect();
+            // (one that was changed has another name)
+            let gone: Vec<usize> = (0..was.len()).filter(|i| all.iter().all(|n| n.1.title != was[*i])).collect();
+            let new: Vec<usize> = all.iter().filter(|n| !was.contains(&n.1.title)).map(|n| n.0).collect();
+            let place = |i: usize, title: &str| match was.iter().position(|w| w == title) {
+                Some(at) => at,
+                None if gone.len() == 1 && new.len() == 1 => gone[0],
+                None => was.len() + i,
+            };
+            all.sort_by_key(|(i, n)| place(*i, &n.title));
+            for e in self.wires.iter_mut().flat_map(|w| if left { &mut w.whens } else { &mut w.thens }) {
+                e.node = all.iter().position(|n| n.0 == e.node).unwrap_or(0);
+            }
+            let all = all.into_iter().map(|n| n.1).collect();
+            *if left { &mut self.whens } else { &mut self.thens } = all;
+        }
+    }
+
+    pub fn titles(&self) -> [Vec<String>; 2] {
+        [true, false].map(|left| self.nodes(left).iter().map(|n| n.title.clone()).collect())
+    }
+
     /// What is done goes beside what starts it, so that few cables cross.
     fn untangle(&mut self) {
         let mean = |i: usize| {
@@ -322,112 +423,6 @@ impl Board {
 
     pub fn wire(&self, rule: u32) -> Option<&Wire> {
         self.wires.iter().find(|w| w.rule == rule)
-    }
-
-    /// Where all of it is, on a board so wide.
-    pub fn lay(&self, width: f32) -> Lay {
-        let node = (width * 0.29).clamp(130.0, 250.0);
-        let (x1, x2) = (EDGE + node, width - EDGE - node);
-        let y = |i: usize| TOP + i as f32 * EACH;
-        let (mut cables, mut plugs): (Vec<Cable>, Vec<Plug>) = (vec![], vec![]);
-        for (i, w) in self.wires.iter().enumerate() {
-            if let ([a], [b]) = (&w.whens[..], &w.thens[..]) {
-                let at = hang((x1, y(a.node)), (x2, y(b.node)), 1.0);
-                cables.push(Cable { wire: i, when: Some(0), then: Some(0), at });
-                let marks: Vec<(Option<usize>, &Mark)> = w.ifs.iter().map(|m| (None, m)).chain(b.mark.iter().map(|m| (Some(0), m))).collect();
-                let places: &[f32] = if marks.len() == 2 { &[0.3, 0.7] } else { &[0.5] };
-                for ((then, m), k) in marks.into_iter().zip(places) {
-                    put(&mut plugs, i, then, Some(m.clone()), |d| on(&at, (k + d).clamp(0.18, 0.82)));
-                }
-                continue;
-            }
-            if w.whens.is_empty() && w.thens.is_empty() {
-                continue;
-            }
-            // several ends: they meet in one place
-            let all: Vec<f32> = w.whens.iter().chain(&w.thens).map(|e| y(e.node)).collect();
-            let mid = ((x1 + x2) / 2.0, all.iter().sum::<f32>() / all.len() as f32 + 12.0);
-            put(&mut plugs, i, None, w.ifs.clone(), |d| (mid.0 - (x2 - x1) * 0.08, mid.1 + d * 340.0));
-            let hub = plugs.last().map_or(mid, |p| p.at);
-            for (n, e) in w.whens.iter().enumerate() {
-                cables.push(Cable { wire: i, when: Some(n), then: None, at: hang((x1, y(e.node)), hub, 0.3) });
-            }
-            for (n, e) in w.thens.iter().enumerate() {
-                let at = hang(hub, (x2, y(e.node)), 0.3);
-                cables.push(Cable { wire: i, when: None, then: Some(n), at });
-                if let Some(m) = &e.mark {
-                    put(&mut plugs, i, Some(n), Some(m.clone()), |d| on(&at, (0.62 + d).clamp(0.3, 0.8)));
-                }
-            }
-        }
-        let low = cables.iter().flat_map(|c| (0..=10).map(|k| on(&c.at, k as f32 / 10.0).1)).chain(plugs.iter().map(|p| p.at.1 + 6.0)).fold(0.0, f32::max);
-        let rows = self.whens.len().max(self.thens.len()).max(1);
-        Lay { height: (TOP + (rows as f32 - 0.5) * EACH + 12.0).max(low + 22.0), node, cables, plugs }
-    }
-}
-
-/// How a cable hangs between two places.
-fn hang(a: Point, b: Point, slack: f32) -> [Point; 4] {
-    let (w, sag) = (b.0 - a.0, (26.0 + (b.1 - a.1).abs() * 0.12) * slack);
-    [a, (a.0 + 0.35 * w, a.1 + sag), (a.0 + 0.65 * w, b.1 + sag), b]
-}
-
-/// The place so far along a cable.
-pub fn on(c: &[Point; 4], t: f32) -> Point {
-    let u = 1.0 - t;
-    let k = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
-    (0..4).fold((0.0, 0.0), |s, i| (s.0 + k[i] * c[i].0, s.1 + k[i] * c[i].1))
-}
-
-fn wide(m: &Option<Mark>) -> f32 {
-    m.as_ref().map_or(16.0, |m| m.label.chars().count() as f32 * 6.8 + 42.0)
-}
-
-/// A connector goes where no other one is yet, close to where it belongs.
-fn put(plugs: &mut Vec<Plug>, wire: usize, then: Option<usize>, mark: Option<Mark>, place: impl Fn(f32) -> Point) {
-    let free = |at: &Point| plugs.iter().all(|p| (p.at.1 - at.1).abs() >= APART || (p.at.0 - at.0).abs() >= (wide(&p.mark) + wide(&mark)) / 2.0 + 4.0);
-    let at = (0..=14).map(|i| (i + 1) / 2 * if i % 2 == 0 { -1 } else { 1 }).map(|i| place(i as f32 * 0.06)).find(free).unwrap_or_else(|| place(0.0));
-    plugs.push(Plug { wire, then, at, mark });
-}
-
-impl Lay {
-    /// The automation whose cable or connector is here.
-    pub fn hit(&self, (x, y): Point) -> Option<usize> {
-        let on_plug = |p: &&Plug| (p.at.0 - x).abs() <= wide(&p.mark) / 2.0 && (p.at.1 - y).abs() <= 14.0;
-        if let Some(p) = self.plugs.iter().rev().find(on_plug) {
-            return Some(p.wire);
-        }
-        let far = |c: &Cable| (0..=60).map(|k| on(&c.at, k as f32 / 60.0)).map(|p| (p.0 - x).hypot(p.1 - y)).fold(f32::MAX, f32::min);
-        self.cables.iter().map(|c| (far(c), c.wire)).filter(|c| c.0 <= NEAR).min_by(|a, b| a.0.total_cmp(&b.0)).map(|c| c.1)
-    }
-
-    /// The way of a run: from what started it to each thing it did, or to the condition where it stopped.
-    pub fn sparks(&self, b: &Board, run: &Run) -> Vec<Vec<Point>> {
-        let Some((i, w)) = b.wires.iter().enumerate().find(|(_, w)| w.rule == run.rule) else { return vec![] };
-        let when = w.whens.iter().position(|e| e.parts.contains(&run.by)).unwrap_or(0);
-        let mine = |c: &&Cable| c.wire == i;
-        let first = self.cables.iter().filter(mine).find(|c| c.when == Some(when));
-        let Some(first) = first else { return vec![] };
-        let along = |c: &Cable, to: f32| (0..=30).map(|k| on(&c.at, to * k as f32 / 30.0)).collect::<Vec<_>>();
-        if run.stop.is_some() {
-            // (one cable goes on behind the condition)
-            let gate = self.plugs.iter().find(|p| p.wire == i && p.then.is_none()).map(|p| p.at.0);
-            let part = |x: f32| (x - first.at[0].0) / (first.at[3].0 - first.at[0].0);
-            // (a cable goes nearly evenly to the right)
-            let to = gate.map_or(1.0, |x| (0..=100).map(|k| k as f32 / 100.0).find(|t| on(&first.at, *t).0 >= x - 0.5).unwrap_or(part(x))).clamp(0.05, 1.0);
-            return vec![along(first, to)];
-        }
-        if first.then.is_some() {
-            return if run.did.is_empty() { vec![along(first, 0.5)] } else { vec![along(first, 1.0)] };
-        }
-        let start = along(first, 1.0);
-        let ends = self.cables.iter().filter(mine).filter(|c| c.then.is_some_and(|n| w.thens[n].parts.iter().any(|p| run.did.contains(p))));
-        let all: Vec<Vec<Point>> = ends.map(|c| start.iter().copied().chain(along(c, 1.0)).collect()).collect();
-        if all.is_empty() {
-            vec![start]
-        } else {
-            all
-        }
     }
 }
 
@@ -487,19 +482,51 @@ pub fn sentence(r: &Rule, world: &World) -> String {
         }
     };
     let ifs = if r.ifs.iter().all(|p| p.off) { String::new() } else { format!(", if {}", list(&r.ifs, Section::Ifs, "and")) };
-    format!("When {}{ifs}, {}.", list(&r.when, Section::When, "or"), list(&r.then, Section::Do, "and then"))
+    let when = match r.joined() {
+        Join::Any => list(&r.when, Section::When, "or"),
+        Join::All => list(&r.when, Section::When, "and"),
+        Join::None => format!("none of these is so any more ({})", list(&r.when, Section::When, "or")),
+    };
+    format!("When {when}{ifs}, {}.", list(&r.then, Section::Do, "and then"))
 }
 
-/// The triggers and the actions of an automation, each by itself. True: it is a trigger.
-pub fn ends(r: &Rule) -> Vec<(bool, Part)> {
+/// Puts a box on the cable of an automation, so far along it (or along its way to this action). Returns its number.
+pub fn insert(r: &mut Rule, section: Section, p: Part, end: Option<usize>, t: f32, world: &World) -> Option<u32> {
+    let p = Part { no: 0, off: false, ..p };
+    let b = Board::of(std::slice::from_ref(r), &Default::default(), world);
+    let w = b.wires.first()?;
+    let on = places(w.marks.len());
+    let before = |m: &(usize, &Mark)| on[m.0.min(on.len() - 1)] < t;
+    if section == Section::Ifs {
+        let n = w.marks.iter().enumerate().filter(|m| m.1.is == Is::Condition).filter(before).flat_map(|m| &m.1.parts).count();
+        return r.add(Place { of: 0, slot: Slot::Ifs }, n, p);
+    }
+    if let Some(no) = end.and_then(|e| w.thens.get(e)).and_then(|e| e.parts.first()) {
+        let (place, at) = r.place(*no)?;
+        return r.add(place, at, p);
+    }
+    let steps: Vec<(usize, &Mark)> = w.marks.iter().enumerate().filter(|m| m.1.is != Is::Condition).collect();
+    let next = steps.iter().find(|m| !before(m)).and_then(|m| m.1.parts.first());
+    let last = steps.iter().rfind(|m| before(m)).and_then(|m| m.1.parts.last());
+    let at = |no: &u32| r.then.iter().position(|p| p.no == *no);
+    let at = next.and_then(at).or_else(|| last.and_then(at).map(|i| i + 1)).unwrap_or(0);
+    r.add(Place { of: 0, slot: Slot::Then }, at, p)
+}
+
+/// The name of one that was given none: what starts it, and what it does.
+pub fn name(r: &Rule, world: &World) -> String {
+    let w = world.clone().of(r);
     let mut all = vec![];
     done(&r.then, &[], &mut all);
-    r.when.iter().filter(|p| !p.off).map(|p| (true, p.clone())).chain(all.into_iter().map(|a| (false, a.0.clone()))).collect()
-}
-
-/// The name for one that was made with a cable.
-pub fn name(when: &Node, then: &Node) -> String {
-    capital(&format!("{}, {}", when.title, deed(&then.part, &then.title))).chars().take(60).collect()
+    let when = r.when.iter().find(|p| !p.off).map(|p| p.title(Section::When, &w));
+    let then = all.first().map(|a| deed(a.0, &a.0.title(Section::Do, &w)));
+    let both: Vec<String> = when.into_iter().chain(then).collect();
+    let name = capital(&both.join(", "));
+    if name.chars().count() <= 60 {
+        return name;
+    }
+    let cut: String = name.chars().take(57).collect();
+    format!("{}...", cut.rsplit_once(' ').map_or(cut.as_str(), |c| c.0).trim_end_matches(','))
 }
 
 #[cfg(test)]
@@ -524,20 +551,23 @@ mod tests {
         let b = Board::of(&rules(), &Loose::default(), &World::default());
         // the same trigger and the same action are there once
         assert_eq!((b.whens.len(), b.thens.len()), (2, 3));
-        assert_eq!(b.wires[0].thens[0].mark.as_ref().unwrap().label, "10 Min");
+        assert_eq!(b.wires[0].marks.iter().map(|m| (m.is, m.label.as_str())).collect::<Vec<_>>(), [(Is::Condition, "PC is in use"), (Is::Wait, "10 Min")]);
+        assert_eq!(b.wires[0].thens[0].mark, None);
         assert_eq!(b.wires[1].thens[0].mark.as_ref().unwrap().label, "3 Ways");
         assert_eq!(b.wires[1].thens[2].mark, None);
-        assert_eq!(b.wires[1].ifs, None);
+        assert!(b.wires[1].marks.is_empty());
         assert_eq!(b.wires[1].whens[0].node, 1);
-        let l = b.lay(760.0);
-        assert_eq!((l.cables.len(), l.plugs.len()), (1 + 5, 2 + 3));
-        for (i, a) in l.plugs.iter().enumerate() {
-            assert!(l.plugs[..i].iter().all(|b| (a.at.0 - b.at.0).abs() > 40.0 || (a.at.1 - b.at.1).abs() >= APART), "{:?}", l.plugs);
-            assert_eq!(l.hit(a.at), Some(a.wire));
-        }
-        assert_eq!(l.hit(on(&l.cables[0].at, 0.1)), Some(0));
-        assert_eq!(l.hit((10.0, 10.0)), None);
-        assert!(Board::of(&[], &Loose::default(), &World::default()).lay(400.0).cables.is_empty());
+        let l = Lay::new(760.0);
+        let s = l.socket(false, 1);
+        assert_eq!(l.spot(s, 2, 3), Some(Spot::Socket(false, 1)));
+        assert_eq!(l.spot((30.0, TOP + EACH), 2, 3), Some(Spot::Card(true, 1)));
+        assert_eq!(l.spot((30.0, TOP + 2.0 * EACH), 2, 3), None);
+        assert_eq!((l.spot((380.0, TOP), 2, 3), l.goal((s.0 - 25.0, s.1 + 20.0), false, 3), l.goal(s, true, 3)), (None, Some(1), None));
+        // more than there is room for
+        let mut many = rules().remove(0);
+        many.ifs = (10..15).map(|no| p(no, "pc", if no % 2 == 0 { "used" } else { "locked" })).collect();
+        let b = Board::of(&[many], &Loose::default(), &World::default());
+        assert_eq!(b.wires[0].marks.iter().map(|m| (m.is, m.label.as_str(), m.parts.len())).collect::<Vec<_>>(), [(Is::Condition, "5 Conditions", 5), (Is::Wait, "10 Min", 1)]);
     }
 
     #[test]
@@ -554,32 +584,41 @@ mod tests {
         assert_eq!((board.at(true, 2).count(), board.at(true, 0).count()), (0, 2));
         assert_eq!(l.take(false, 1).map(|t| (t.0, t.1.kind)), Some((1, "mute".into())));
         assert_eq!((l.take(false, 1), l.then.len()), (None, 1));
-        assert_eq!(ends(&rules()[1]).iter().map(|e| (e.0, e.1.no)).collect::<Vec<_>>(), [(true, 1), (true, 2), (false, 4), (false, 5), (false, 6)]);
+        // the cards do not jump about
+        let mut b = board.clone();
+        let mut was = b.titles();
+        was[1].reverse();
+        b.stay(&was);
+        assert_eq!((b.titles(), b.wires[0].thens[0].node + board.wires[0].thens[0].node), (was.clone(), 3));
+        was[1][1] = "Renamed".into();
+        b.stay(&was);
+        assert_eq!(b.titles()[1][0], was[1][0]);
         let again: Loose = serde_json::from_str(&serde_json::to_string(&l).unwrap()).unwrap();
         assert_eq!((again, serde_json::from_str::<Loose>("{}").unwrap()), (l.clone(), Loose::default()));
-        let only = Board::of(&[], &l, &World::default()).lay(700.0);
-        assert!(only.cables.is_empty() && only.height > TOP);
+        assert!(Lay::new(700.0).height(&Board::of(&[], &l, &World::default())) > TOP);
     }
 
     #[test]
-    fn where_a_run_went() {
-        let b = Board::of(&rules(), &Loose::default(), &World::default());
-        let l = b.lay(760.0);
-        let run = |rule, by, did: &[u32], stop| Run { rule, by, did: did.to_vec(), stop, ..Default::default() };
-        // it stops at the condition
-        let s = l.sparks(&b, &run(1, 1, &[], Some(2)));
-        let (end, gate) = (s[0].last().unwrap(), l.plugs[0].at);
-        assert!((end.0 - gate.0).abs() < 8.0 && (end.1 - gate.1).abs() < 8.0, "{end:?} {gate:?}");
-        // one for each thing that was done, from the trigger that began it
-        let s = l.sparks(&b, &run(2, 2, &[4, 6], None));
-        assert_eq!((s.len(), s[0][0].1), (2, TOP));
-        assert!(l.sparks(&b, &run(9, 1, &[], None)).is_empty());
+    fn boxes_go_where_they_are_dropped() {
+        let w = World::default();
+        let mut r = rules().remove(0);
+        let wait = |n| Part { number: Some(n), ..p(9, "wait", "minutes") };
+        assert!(insert(&mut r, Section::Do, wait(1.0), None, 0.99, &w).is_some());
+        assert!(insert(&mut r, Section::Do, wait(2.0), None, 0.0, &w).is_some());
+        assert_eq!(r.then.iter().map(|p| p.number).collect::<Vec<_>>(), [Some(2.0), Some(10.0), Some(1.0), None]);
+        let new = insert(&mut r, Section::Ifs, p(9, "locked", "off"), None, 0.0, &w);
+        let last = insert(&mut r, Section::Ifs, p(9, "locked", "on"), None, 0.99, &w);
+        assert_eq!(r.ifs.iter().map(|p| Some(p.no)).collect::<Vec<_>>(), [new, Some(2), last]);
+        assert_eq!(name(&r, &w), "The PC is locked, turn off the monitors");
     }
 
     #[test]
     fn in_words() {
         let r = rules();
         assert_eq!(sentence(&r[0], &World::default()), "When the PC is locked, if the PC is in use, wait 10 minutes and then turn off the monitors.");
+        let joined = |join| sentence(&Rule { join, ..r[1].clone() }, &World::default());
+        assert!(joined(Join::All).starts_with("When you sign in to Windows and the PC is locked, "), "{}", joined(Join::All));
+        assert!(joined(Join::None).starts_with("When none of these is so any more (you sign in to Windows or the PC is locked), "), "{}", joined(Join::None));
         let mut all = vec![];
         let run = |at, stop| Run { at, rule: 1, by: 1, stop, ..Default::default() };
         for r in [run(1, Some(2)), run(2, None), run(3, Some(2)), run(4, None)] {

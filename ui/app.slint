@@ -4,8 +4,9 @@ import { Look, Icon, Hint, PageTitle, SectionTitle, ShortcutBox } from "look.sli
 import { PopupPage, CardRow, DesignRow, DesignTile, IconTile, PartRow } from "popup.slint";
 import { StepRow } from "button.slint";
 import { Slide, PictureLevels } from "slide.slint";
-import { AutoPage, AutoRow, AutoLine, AutoField, AutoFrame, AutoChip, AutoGroup, AutoKind } from "auto.slint";
-import { BoardView, BoardNode, BoardCable, BoardMark, BoardRun, BoardSpark, BoardSpot } from "board.slint";
+import { AutoPage, AutoRow, AutoGroup, AutoKind } from "auto.slint";
+import { AutoLine, AutoField, AutoFrame, AutoChip } from "fields.slint";
+import { BoardView, BoardRun, BoardShelf } from "board.slint";
 import { MenuItem } from "menu.slint";
 export { PictureLevels, AutoRow, AutoLine, AutoField, AutoFrame, AutoChip, AutoGroup, AutoKind, MenuItem }
 export { Look, DesignRow, DesignTile, IconTile, PartRow, StepRow }
@@ -379,7 +380,6 @@ export component SettingsWindow inherits Window {
     in property <bool> a-full;
     in property <string> a-gone;
     in property <bool> a-editing;
-    in property <bool> a-loose;
     in-out property <string> a-name;
     in property <int> a-group;
     in property <bool> a-active;
@@ -430,8 +430,17 @@ export component SettingsWindow inherits Window {
     in property <BoardView> a-bay;
     in-out property <float> a-board-width;
     callback a-board(bool);
-    callback a-tap(float, float);
-    callback a-pull(bool, int, float, float);
+    in property <image> a-board-image;
+    in property <[BoardShelf]> a-shelf;
+    in property <color> a-shelf-back;
+    in property <bool> a-bay-moves;
+    in property <int> a-bay-cursor;
+    in property <image> a-ghost;
+    in property <bool> a-ghost-on;
+    callback a-mouse(int, float, float);
+    callback a-on-shelf(int, int, float, float);
+    callback a-frame();
+    callback a-join(int);
     callback a-bay-add(bool);
     callback a-run(int);
     callback a-bay-try();
@@ -1268,7 +1277,6 @@ export component SettingsWindow inherits Window {
                 full: root.a-full;
                 gone: root.a-gone;
                 editing: root.a-editing;
-                loose: root.a-loose;
                 name <=> root.a-name;
                 group: root.a-group;
                 on: root.a-active;
@@ -1319,8 +1327,17 @@ export component SettingsWindow inherits Window {
                 bay: root.a-bay;
                 changed board-width => { root.a-board-width = self.board-width / 1px; root.a-wide(); }
                 board(on) => { root.a-board(on); }
-                tap(x, y) => { root.a-tap(x, y); }
-                pull(left, i, x, y) => { root.a-pull(left, i, x, y); }
+                board-image: root.a-board-image;
+                shelf: root.a-shelf;
+                shelf-back: root.a-shelf-back;
+                bay-moves: root.a-bay-moves;
+                bay-cursor: root.a-bay-cursor;
+                ghost: root.a-ghost;
+                ghost-on: root.a-ghost-on;
+                mouse(what, x, y) => { root.a-mouse(what, x, y); }
+                on-shelf(i, what, x, y) => { root.a-on-shelf(i, what, x, y); }
+                frame() => { root.a-frame(); }
+                join(j) => { root.a-join(j); }
                 bay-add(left) => { root.a-bay-add(left); }
                 run(i) => { root.a-run(i); }
                 bay-try => { root.a-bay-try(); }

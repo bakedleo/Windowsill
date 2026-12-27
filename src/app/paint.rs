@@ -26,6 +26,8 @@ pub const ALL: Corners = [true; 4];
 
 pub struct G {
     g: *mut GpGraphics,
+    /// What it draws on, if that is no window.
+    bmp: *mut GpBitmap,
 }
 
 impl G {
@@ -38,7 +40,46 @@ impl G {
             let _ = GdipSetPixelOffsetMode(g, PixelOffsetModeHalf);
             let _ = GdipSetInterpolationMode(g, InterpolationModeHighQualityBicubic);
         }
-        G { g }
+        G { g, bmp: std::ptr::null_mut() }
+    }
+
+    /// Draws on premultiplied pixels, everything so many times as large. (They have to stay there as long as this.)
+    pub fn on(px: &mut [u8], w: i32, h: i32, zoom: f32) -> G {
+        startup();
+        assert!(w > 0 && h > 0 && px.len() >= (w * h * 4) as usize);
+        let (mut g, mut bmp) = (std::ptr::null_mut(), std::ptr::null_mut());
+        unsafe {
+            let _ = GdipCreateBitmapFromScan0(w, h, w * 4, 0x000E_200B /* PixelFormat32bppPARGB */, Some(px.as_ptr()), &mut bmp);
+            let _ = GdipGetImageGraphicsContext(bmp as *mut GpImage, &mut g);
+            let _ = GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
+            let _ = GdipSetPixelOffsetMode(g, PixelOffsetModeHalf);
+            let _ = GdipScaleWorldTransform(g, zoom, zoom, MatrixOrderPrepend);
+        }
+        G { g, bmp }
+    }
+
+    /// A thick line that bends through all these places, with round ends.
+    pub fn rope(&self, at: &[(f32, f32)], color: u32, width: f32) {
+        let points: Vec<PointF> = at.iter().map(|(x, y)| PointF { X: *x, Y: *y }).collect();
+        unsafe {
+            let mut pen = std::ptr::null_mut();
+            let _ = GdipCreatePen1(argb(color, 255), width, UnitWorld, &mut pen);
+            let _ = GdipSetPenLineJoin(pen, LineJoinRound);
+            let _ = GdipSetPenLineCap197819(pen, LineCapRound, LineCapRound, DashCapRound);
+            let _ = GdipDrawCurve(self.g, pen, points.as_ptr(), points.len() as i32);
+            let _ = GdipDeletePen(pen);
+        }
+    }
+
+    /// A ring of dashes.
+    pub fn dashes(&self, cx: f32, cy: f32, r: f32, color: u32, width: f32) {
+        unsafe {
+            let mut pen = std::ptr::null_mut();
+            let _ = GdipCreatePen1(argb(color, 255), width, UnitWorld, &mut pen);
+            let _ = GdipSetPenDashStyle(pen, DashStyleDash);
+            let _ = GdipDrawEllipse(self.g, pen, cx - r, cy - r, 2.0 * r, 2.0 * r);
+            let _ = GdipDeletePen(pen);
+        }
     }
 
     unsafe fn path(x: f32, y: f32, w: f32, h: f32, r: f32) -> *mut GpPath {
@@ -396,6 +437,9 @@ impl Drop for G {
     fn drop(&mut self) {
         unsafe {
             let _ = GdipDeleteGraphics(self.g);
+            if !self.bmp.is_null() {
+                let _ = GdipDisposeImage(self.bmp as *mut GpImage);
+            }
         }
     }
 }

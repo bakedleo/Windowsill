@@ -150,6 +150,16 @@ pub fn over(g: &G, r: RECT, text: &str, f: Font, color: u32, align: Align, shado
     draw_over(g, r, text, f, Face::Smooth, color, align, shadow);
 }
 
+/// One line by itself: how wide and high it is, and how much of each pixel is covered.
+pub fn mask(text: &str, f: Font) -> (i32, i32, Vec<u8>) {
+    let (w, h) = (measure(text, f) + 2, f.px);
+    if text.is_empty() {
+        return (0, 0, vec![]);
+    }
+    let ink = coverage((w, h), 0, text, f, Face::Smooth, Align::Center);
+    (w, h, ink.into_iter().map(|a| (a * 255.0).round() as u8).collect())
+}
+
 /// One of Windows' symbols in the middle of `r`, `px` high.
 pub fn symbol(g: &G, r: RECT, sign: &str, px: i32, color: u32) {
     draw_over(g, r, sign, Font { px, weight: 400, mono: false }, Face::Symbols, color, Align::Center, false);
@@ -163,18 +173,7 @@ fn draw_over(g: &G, r: RECT, text: &str, f: Font, face: Face, color: u32, align:
         return;
     }
     let (w, h) = (tw + 2 * reach, th + 2 * reach);
-    // (drawn larger and made smaller: Windows bends small letters to whole pixels, a video player does not)
-    const K: i32 = 4;
-    let px = crate::app::gdi::pixels(w * K, h * K, |dc| {
-        crate::app::gdi::fill(dc, RECT { left: 0, top: 0, right: w * K, bottom: h * K }, COLORREF(0));
-        let inner = RECT { left: reach * K, top: reach * K, right: (reach + tw) * K, bottom: (reach + th) * K };
-        draw_with(dc, inner, text, handle_of(Font { px: f.px * K, ..f }, face), 0xffffff, align);
-    });
-    let mut ink = vec![0.0f32; (w * h) as usize];
-    for (i, p) in px.iter().enumerate() {
-        let (x, y) = (i as i32 % (w * K) / K, i as i32 / (w * K) / K);
-        ink[(y * w + x) as usize] += (p >> 8 & 0xff) as f32 / (255 * K * K) as f32;
-    }
+    let ink = coverage((tw, th), reach, text, f, face, align);
     let dark = if shadow { blurred(&ink, w as usize, h as usize, reach as usize / 2) } else { vec![] };
     let part = |shift: u32| (color >> shift & 0xff) as f32;
     let out: Vec<u32> = ink
@@ -187,6 +186,24 @@ fn draw_over(g: &G, r: RECT, text: &str, f: Font, face: Face, color: u32, align:
         })
         .collect();
     g.image(&out, w, h, r.left - reach, r.top - reach);
+}
+
+/// How much of each pixel a line covers, with this much space around it.
+fn coverage((tw, th): (i32, i32), reach: i32, text: &str, f: Font, face: Face, align: Align) -> Vec<f32> {
+    // (drawn larger and made smaller: Windows bends small letters to whole pixels, a video player does not)
+    const K: i32 = 4;
+    let (w, h) = (tw + 2 * reach, th + 2 * reach);
+    let px = crate::app::gdi::pixels(w * K, h * K, |dc| {
+        crate::app::gdi::fill(dc, RECT { left: 0, top: 0, right: w * K, bottom: h * K }, COLORREF(0));
+        let inner = RECT { left: reach * K, top: reach * K, right: (reach + tw) * K, bottom: (reach + th) * K };
+        draw_with(dc, inner, text, handle_of(Font { px: f.px * K, ..f }, face), 0xffffff, align);
+    });
+    let mut ink = vec![0.0f32; (w * h) as usize];
+    for (i, p) in px.iter().enumerate() {
+        let (x, y) = (i as i32 % (w * K) / K, i as i32 / (w * K) / K);
+        ink[(y * w + x) as usize] += (p >> 8 & 0xff) as f32 / (255 * K * K) as f32;
+    }
+    ink
 }
 
 /// The average of what is up to `by` away, twice.

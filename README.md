@@ -118,12 +118,16 @@ and the waits are actions too. *Remember* keeps how something is now, and *Put B
 this itself: only what has to do with home devices needs Home Assistant. Doors are never unlocked or opened without a
 click of yours, and no action starts a program.
 
-*Patch Bay* at the top right shows the same automations as cables, from what starts them to what they do, with the
-conditions and waits on the way. *Add When* and *Add Then* put a trigger or an action on the board by itself; a
-cable pulled between the two makes the automation. *Unplug* takes the cable away and leaves both on the board, *Delete*
-removes the automation. *What Just Happened* lists what
-ran, and which condition stopped the ones that did nothing: click an entry to see its way along the cable. This list stays
-on the PC.
+*Patch Bay* at the top right shows the same automations as cables, from what starts them to what they do. *Add When* and
+*Add Then* put a card on the board; pull a cable from the socket of one to another to make an automation, or let go
+in the empty to choose what goes there. Pull a plug out to move or unplug it. The boxes below the board go onto a cable: a
+wait, or a condition, whose lamp shows whether it is true now. The play button on a card tries it out, and a spark shows
+how far the cable was followed.
+
+Two cables that end at the same automation are joined by *OR*, *AND* or *NOR*: click it to change it. *AND* starts when all
+of them are true at once, and *NOR* when none of them is any more. A trigger that is only a moment, such as a time, can be
+one of an *AND*: it starts then if the others are true. *What Just Happened* lists what ran, and which condition stopped the
+ones that did nothing. This list stays on the PC. New automations from the board are in the group *Patch Bay*.
 
 <p><img src="docs/patch-bay.png" alt="The Patch Bay: triggers on the left, actions on the right, a cable for each automation" width="700"></p>
 

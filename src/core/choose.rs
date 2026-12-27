@@ -1,7 +1,7 @@
 //! What can be chosen for the parts of an automation (auto.rs): the kinds of triggers, conditions and actions, the
 //! fields of each, and how it reads on its card.
 
-use crate::core::auto::{Again, Part, Rule, Section, Slot, Thing};
+use crate::core::auto::{Again, Join, Part, Rule, Section, Slot, Thing};
 use crate::core::button::{choices, Choice, Number, Step};
 use crate::core::home::{number, value, with_unit};
 use crate::core::keep;
@@ -97,6 +97,15 @@ pub fn kinds(section: Section) -> &'static [Kind] {
 
 pub fn icon(section: Section, p: &Part) -> &'static str {
     kinds(section).iter().find(|k| k.kind == p.kind).map_or("help-circle-outline", |k| k.icon)
+}
+
+/// The devices at home that can be chosen for it: id and name.
+pub fn devices(section: Section, w: &World) -> Vec<(String, String)> {
+    let part = Part { kind: "device".into(), ..Default::default() };
+    match part.fields(section, w).into_iter().next().map(|f| f.what) {
+        Some(What::Choice { all, .. }) => all.into_iter().filter(|a| !a.0.is_empty()).collect(),
+        _ => vec![],
+    }
 }
 
 /// What there is to choose from.
@@ -410,6 +419,16 @@ impl Part {
         // (with one monitor there is nothing to choose)
         if let (true, [one]) = (matches!(kind.kind, "nvidia" | "windows" | "normal"), &w.screens[..]) {
             (p.id, p.name) = (one.id.clone(), one.name.clone());
+        }
+        p
+    }
+
+    /// The same for one of the `devices`.
+    pub fn of_device(section: Section, id: &str, w: &World) -> Part {
+        let mut p = Part { kind: "device".into(), ..Default::default() };
+        if let Some(Field { what: What::Choice { all, .. }, .. }) = p.fields(section, w).first() {
+            let at = all.iter().position(|a| a.0 == id).unwrap_or(0);
+            p.choose(section, w, 0, at);
         }
         p
     }
@@ -887,16 +906,17 @@ impl World {
 impl Rule {
     /// What is missing before it can be saved, and in which part (0: in the automation itself). None: nothing.
     pub fn gap(&self) -> Option<(u32, &'static str)> {
-        self.gap_of(&[Section::When, Section::Do])
-    }
-
-    /// The same if only these sections have to have something in them.
-    pub fn gap_of(&self, needs: &[Section]) -> Option<(u32, &'static str)> {
-        if self.when.is_empty() && needs.contains(&Section::When) {
+        if self.when.is_empty() {
             return Some((0, "Add at least one trigger"));
         }
-        if self.then.is_empty() && needs.contains(&Section::Do) {
+        if self.then.is_empty() {
             return Some((0, "Add at least one action"));
+        }
+        if !self.can_join(self.joined()) {
+            return Some((
+                0,
+                if self.join == Join::All { "Only one of these triggers can be a moment, such as a time" } else { "These triggers are only moments, so none of them can be over" },
+            ));
         }
         let all = [(Section::When, &self.when), (Section::Ifs, &self.ifs), (Section::Do, &self.then)];
         all.into_iter().find_map(|(s, l)| l.iter().find_map(|p| gap_in(p, s)))

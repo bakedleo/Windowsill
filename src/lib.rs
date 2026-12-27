@@ -28,6 +28,7 @@ pub mod core {
     pub mod place;
     pub mod protocol;
     pub mod risk;
+    pub mod rope;
     pub mod run;
     pub mod said;
     pub mod service;

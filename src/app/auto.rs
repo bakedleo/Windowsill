@@ -9,10 +9,10 @@ use crate::app::ui::PAGE_AUTO;
 use crate::app::{pc, sys, tray};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
-use windowsill::core::auto::{Again, Part, Rule};
+use windowsill::core::auto::{Again, Join, Part, Rule};
 use windowsill::core::button::is_button;
 use windowsill::core::choose::{World, TOGGLE};
-use windowsill::core::follow::{Follow, Key, Now};
+use windowsill::core::follow::{Follow, Key, Now, Watch};
 use windowsill::core::keep::{self, Kept};
 use windowsill::core::patch::Run;
 use windowsill::core::pc::{is_own, MediaKey, PcAction, Plan, SoundUse, Wish};
@@ -171,7 +171,12 @@ impl App {
             let waiting: Vec<(Key, Vec<Part>)> =
                 self.auto.jobs.iter().filter(|j| matches!(j.waits, Waits::Trigger(_))).filter_map(|j| j.step.as_ref().map(|p| ((j.id, p.no), p.when.clone()))).collect();
             let news = self.with_now(signed_in, |f, rules, now| {
-                let all: Vec<(Key, &[Part])> = rules.iter().filter(|r| r.on).map(|r| ((r.id, 0), &r.when[..])).chain(waiting.iter().map(|w| (w.0, &w.1[..]))).collect();
+                let all: Vec<Watch> = rules
+                    .iter()
+                    .filter(|r| r.on && r.gap().is_none())
+                    .map(|r| ((r.id, 0), r.joined(), &r.when[..]))
+                    .chain(waiting.iter().map(|w| (w.0, Join::Any, &w.1[..])))
+                    .collect();
                 f.look(&all, now)
             });
             for ((id, waits), by) in news.unwrap_or_default() {
@@ -185,7 +190,7 @@ impl App {
         self.auto_work(now);
     }
 
-    fn with_now<T>(&mut self, signed_in: bool, what: impl FnOnce(&mut Follow, &[Rule], &Now) -> T) -> Option<T> {
+    pub(super) fn with_now<T>(&mut self, signed_in: bool, what: impl FnOnce(&mut Follow, &[Rule], &Now) -> T) -> Option<T> {
         let mut follow = std::mem::take(&mut self.auto.follow);
         let out = self.facts.as_deref().map(|f| {
             // (what Home Assistant said before the connection broke off may no longer be so)
@@ -216,7 +221,7 @@ impl App {
         self.with_now(false, |f, _, now| f.met(ifs, by, now)) == Some(true)
     }
 
-    fn auto_triggered(&mut self, id: u32, by: u32) {
+    pub(super) fn auto_triggered(&mut self, id: u32, by: u32) {
         let Some(r) = self.settings.rule(id).cloned() else { return };
         if let Some(no) = self.with_now(false, |f, _, now| f.stops(&r.ifs, by, now)).unwrap_or(Some(0)) {
             log::info!("automation {id}: triggered, but its conditions are not met");
@@ -435,7 +440,7 @@ impl App {
             if !matches!(did, Did::Failed(_) | Did::Wait(Waits::Yes(_) | Waits::Home(_))) {
                 self.run_did(j.run, Some(p.no), false, "");
                 if j.id == TRY && self.auto.editor.is_shut() {
-                    self.try_did(p.no);
+                    self.try_did();
                 }
             }
             match did {

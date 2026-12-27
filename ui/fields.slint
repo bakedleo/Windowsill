@@ -1,0 +1,238 @@
+import { Button, LineEdit } from "std-widgets.slint";
+import { Pick } from "pick.slint";
+import { Look } from "look.slint";
+import { Slide, PictureLevels } from "slide.slint";
+
+// What can be filled in for a part of an automation: in the editor, and below the Patch Bay.
+
+export struct AutoChip { label: string, on: bool }
+// Something to fill in. kind: 1 a list, 2 a number with its unit, 3 a time, 4 text (unit: what is shown in the empty field), 5 days, 6 what to remember
+// no: its place among those of the part. pills: a few short choices. slides: a number that is easily set with a slider
+export struct AutoField { no: int, pills: bool, slides: bool, least: float, most: float, value: float, kind: int, label: string, text: string, choices: [string], index: int, longest: string, unit: string, chips: [AutoChip] }
+// The outline of a card or of a block in one that this line is part of, from the outside in. Its edges as distances from those of the line; below zero: it goes on there.
+export struct AutoFrame { block: bool, top: int, bottom: int, busy: bool }
+// A line of the editor. kind: 0 a card, 1 a heading, 2 the button that adds to a list, 3 the one that adds an option, 4 the heading of a part of the automation
+// join: how the triggers below a heading belong together, from 1 (0: there is only one)
+// mark: where something that is dragged would go: 1 above, 2 below, 3 here
+export struct AutoLine {
+    kind: int, no: int, of: int, slot: int, option: int, frames: [AutoFrame], pad-top: int, pad-bottom: int,
+    icon: image, title: string, off: bool, open: bool, folds: bool, first: bool, last: bool,
+    fields: [AutoField], hint: string, wrong: string, levels: bool, nvidia: bool, now: PictureLevels, mark: int, held: bool, join: int,
+}
+
+export component Choice inherits Pick {
+    in property <int> now;
+    in property <string> label;
+    callback chosen(int);
+    height: 32px;
+    current-index: root.now;
+    accessible-label: root.label;
+    changed now => { self.current-index = root.now; }
+    selected => {
+        root.chosen(self.current-index);
+        // (it moves once that is so)
+        self.current-index = root.now;
+    }
+}
+
+export component Typing inherits LineEdit {
+    in property <string> value;
+    in property <int> taken;
+    in property <bool> bad;
+    callback typed(string, bool);
+    height: 32px;
+    text: root.value;
+    edited => { root.typed(self.text, false); }
+    accepted => { root.typed(self.text, true); }
+    changed has-focus => { if (!self.has-focus) { root.typed(self.text, true); } }
+    changed value => { if (!self.has-focus) { self.text = root.value; } }
+    changed taken => { if (!self.has-focus && !root.bad) { self.text = root.value; } }
+}
+
+export component Chip inherits Rectangle {
+    in property <string> name;
+    in property <bool> on;
+    callback clicked();
+    height: 32px;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: root.on ? Look.accent : Look.card-border;
+    background: root.on ? Look.accent : (ta.has-hover ? Look.nav-hover : Look.card);
+    accessible-role: checkbox;
+    accessible-label: root.name;
+    accessible-checked: root.on;
+    accessible-action-default => { root.clicked(); }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { fs.focus(); root.clicked(); } }
+    fs := FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => { if (e.text == Key.Space || e.text == Key.Return) { root.clicked(); return accept; } return reject; }
+    }
+    Rectangle { visible: fs.has-focus; border-radius: 5px; border-width: 2px; border-color: Look.text; }
+    HorizontalLayout { padding-left: 11px; padding-right: 11px; Text { text: root.name; color: root.on ? Look.page : Look.text; vertical-alignment: center; horizontal-alignment: center; } }
+}
+
+export component FieldBox inherits VerticalLayout {
+    in property <AutoField> field;
+    in property <int> taken;
+    in property <bool> bad;
+    in property <length> room;
+    callback choose(int);
+    callback typed(string, bool);
+    callback chip(int);
+    spacing: 4px;
+    alignment: start;
+    Text { text: root.field.label; font-size: 12px; color: Look.text-dim; }
+    wide := Text { visible: false; width: 0px; height: 0px; text: root.field.longest; }
+    if root.field.kind == 1: Choice { width: min(clamp(wide.preferred-width + 52px, 190px, 420px), root.room); model: root.field.choices; now: root.field.index; label: root.field.label; chosen(to) => { root.choose(to); } }
+    if root.field.kind == 2: HorizontalLayout {
+        spacing: 6px;
+        Typing { width: 90px; horizontal-alignment: right; value: root.field.text; taken: root.taken; bad: root.bad; accessible-label: root.field.label; typed(t, left) => { root.typed(t, left); } }
+        if root.field.unit != "": Text { text: root.field.unit; color: Look.text; vertical-alignment: center; }
+    }
+    if root.field.kind == 3: Typing { width: 110px; value: root.field.text; taken: root.taken; bad: root.bad; accessible-label: root.field.label; typed(t, left) => { root.typed(t, left); } }
+    if root.field.kind == 4: Typing { width: min(460px, root.room); value: root.field.text; taken: root.taken; placeholder-text: root.field.unit; accessible-label: root.field.label; typed(t, left) => { root.typed(t, left); } }
+    if root.field.kind == 6: LineEdit { width: min(300px, root.room); height: 32px; placeholder-text: "Search"; accessible-label: "Search"; edited => { root.typed(self.text, false); } }
+    if root.field.kind == 6: Rectangle { height: 2px; }
+    if root.field.kind >= 5: FlexboxLayout {
+        width: root.room;
+        spacing-horizontal: 6px;
+        spacing-vertical: 6px;
+        for c[n] in root.field.chips: Chip { name: c.label; on: c.on; clicked => { root.chip(n); } }
+    }
+}
+
+
+// The sliders of a picture.
+export component Levels inherits VerticalLayout {
+    in property <AutoLine> line;
+    callback level(int, int);
+    callback normal();
+    HorizontalLayout {
+        spacing: 26px;
+        Slide { horizontal-stretch: 1; title-width: 104px; title: "Brightness"; value: root.line.now.brightness; shown: root.line.now.brightness + "%"; moved(v) => { root.level(0, v); } }
+        Slide { horizontal-stretch: 1; title-width: 104px; title: "Contrast"; value: root.line.now.contrast; shown: root.line.now.contrast + "%"; moved(v) => { root.level(1, v); } }
+    }
+    HorizontalLayout {
+        spacing: 26px;
+        Slide { horizontal-stretch: 1; title-width: 104px; title: "Gamma"; value: root.line.now.gamma; least: 30; most: 280; middle: 100; shown: floor(root.line.now.gamma / 100) + "." + (mod(root.line.now.gamma, 100) < 10 ? "0" : "") + mod(root.line.now.gamma, 100); moved(v) => { root.level(2, v); } }
+        if root.line.nvidia: Slide { horizontal-stretch: 1; title-width: 104px; title: "Digital Vibrance"; value: root.line.now.vibrance; shown: root.line.now.vibrance + "%"; moved(v) => { root.level(3, v); } }
+        if !root.line.nvidia: Rectangle { horizontal-stretch: 1; }
+    }
+    HorizontalLayout { alignment: start; padding-top: 4px; Button { text: "Reset"; clicked => { root.normal(); } } }
+}
+
+// All that can be filled in for a part.
+export component PartBody inherits VerticalLayout {
+    in property <AutoLine> line;
+    in property <int> taken;
+    in property <length> room;
+    callback choose(int, int);
+    callback typed(int, string, bool);
+    callback chip(int, int);
+    callback level(int, int);
+    callback normal();
+    spacing: 10px;
+    if root.line.fields.length > 0: FlexboxLayout {
+        spacing-horizontal: 14px;
+        spacing-vertical: 10px;
+        for f in root.line.fields: FieldBox {
+            field: f;
+            taken: root.taken;
+            bad: root.line.wrong != "";
+            room: root.room;
+            choose(to) => { root.choose(f.no, to); }
+            typed(t, left) => { root.typed(f.no, t, left); }
+            chip(n) => { root.chip(f.no, n); }
+        }
+    }
+    if root.line.levels: Levels { line: root.line; level(w, v) => { root.level(w, v); } normal => { root.normal(); } }
+}
+
+// One of a few, side by side. The chosen one is filled with `tone`.
+export component Pills inherits HorizontalLayout {
+    in property <[string]> names;
+    in property <int> now;
+    in property <color> tone: Look.accent;
+    in property <color> ink: Look.page;
+    in property <string> label;
+    callback chosen(int);
+    alignment: start;
+    spacing: 6px;
+    for name[i] in root.names: pill := Rectangle {
+        property <bool> on: root.now == i;
+        height: 34px;
+        border-radius: 17px;
+        background: self.on ? root.tone : (pta.has-hover ? Look.nav-hover.mix(Look.text, 0.93) : Look.nav-hover);
+        accessible-role: radio-button;
+        accessible-label: root.label + ": " + name;
+        accessible-checked: self.on;
+        accessible-action-default => { root.chosen(i); }
+        pta := TouchArea { mouse-cursor: pointer; clicked => { root.chosen(i); } }
+        pfs := FocusScope {
+            focus-on-click: false;
+            key-pressed(e) => { if (e.text == Key.Space || e.text == Key.Return) { root.chosen(i); return accept; } return reject; }
+        }
+        Rectangle { visible: pfs.has-focus; border-radius: 17px; border-width: 2px; border-color: Look.text; }
+        HorizontalLayout { padding-left: 15px; padding-right: 15px; Text { text: name; font-weight: pill.on ? 600 : 400; color: pill.on ? root.ink : Look.text; vertical-alignment: center; } }
+    }
+}
+
+// A number to drag: the bar is filled up to it.
+export component Bar inherits Rectangle {
+    in property <float> value;
+    in property <float> least;
+    in property <float> most: 100;
+    in property <string> unit;
+    in property <string> label;
+    in property <color> tone: Look.accent;
+    callback set(float);
+    property <bool> holds;
+    property <float> now;
+    property <float> shown: root.holds ? root.now : root.value;
+    property <length> filled: root.width * clamp((root.shown - root.least) / max(0.001, root.most - root.least), 0, 1);
+    function to(x: length) { root.now = round(root.least + clamp(x / root.width, 0, 1) * (root.most - root.least)); }
+    changed value => { root.holds = ta.pressed; }
+    height: 34px;
+    min-width: 180px;
+    border-radius: 17px;
+    background: Look.nav-hover;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value: root.shown;
+    accessible-value-minimum: root.least;
+    accessible-value-maximum: root.most;
+    accessible-value-step: 1;
+    accessible-action-increment => { root.set(min(root.most, root.value + 1)); }
+    accessible-action-decrement => { root.set(max(root.least, root.value - 1)); }
+    Rectangle {
+        x: 0;
+        width: max(root.filled, min(root.height, root.width));
+        opacity: clamp(root.filled / 1px, 0, 1);
+        border-radius: 17px;
+        background: root.tone;
+    }
+    Text {
+        x: root.filled > root.width * 0.45 ? 16px : root.width - self.width - 16px;
+        text: (root.label == "Percent" ? "" : root.label + " ") + round(root.shown) + root.unit;
+        font-weight: 600;
+        color: root.filled > root.width * 0.45 ? #10181c : Look.text;
+    }
+    fs := FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == Key.LeftArrow || e.text == Key.DownArrow) { root.set(max(root.least, root.value - 1)); return accept; }
+            if (e.text == Key.RightArrow || e.text == Key.UpArrow) { root.set(min(root.most, root.value + 1)); return accept; }
+            return reject;
+        }
+    }
+    Rectangle { visible: fs.has-focus; border-radius: 17px; border-width: 2px; border-color: Look.text; }
+    ta := TouchArea {
+        mouse-cursor: ew-resize;
+        moved => { root.to(self.mouse-x); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { root.to(self.mouse-x); root.holds = true; }
+            if (e.kind == PointerEventKind.up) { if (root.now != root.value) { root.set(root.now); } else { root.holds = false; } }
+            if (e.kind == PointerEventKind.cancel) { root.holds = false; }
+        }
+    }
+}

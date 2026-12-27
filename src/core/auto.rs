@@ -22,12 +22,40 @@ pub struct Rule {
     /// The name of its group. Empty: none.
     pub group: String,
     pub on: bool,
-    /// Any of these starts it.
+    /// What starts it, and how these belong together.
     pub when: Vec<Part>,
+    #[serde(skip_serializing_if = "is_any")]
+    pub join: Join,
     /// All of them have to be so when it starts.
     pub ifs: Vec<Part>,
     pub then: Vec<Part>,
     pub again: Again,
+}
+
+/// How several triggers belong together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Join {
+    /// OR: each of them starts it.
+    #[default]
+    Any,
+    /// AND: it starts at the moment all of them are so.
+    All,
+    /// NOR: it starts at the moment none of them is so any more.
+    None,
+}
+
+impl Join {
+    pub const ALL: [Join; 3] = [Join::Any, Join::All, Join::None];
+
+    /// On the box where their cables meet.
+    pub fn word(self) -> &'static str {
+        match self {
+            Join::Any => "OR",
+            Join::All => "AND",
+            Join::None => "NOR",
+        }
+    }
 }
 
 /// What happens when it is triggered while it still runs.
@@ -127,6 +155,10 @@ fn is_false(b: &bool) -> bool {
     !b
 }
 
+fn is_any(j: &Join) -> bool {
+    *j == Join::Any
+}
+
 fn is_zero(n: &u32) -> bool {
     *n == 0
 }
@@ -192,6 +224,16 @@ pub struct Place {
 impl Part {
     pub fn way(&self) -> Option<Way> {
         Way::read(&self.kind)
+    }
+
+    /// Whether what this trigger waits for is so for a while. (A time of day is only a moment.)
+    pub fn lasts(&self) -> bool {
+        match self.kind.as_str() {
+            "time" | "signin" => false,
+            "device" => self.is != "rings",
+            "defout" | "defin" => !self.id.is_empty(),
+            _ => true,
+        }
     }
 
     /// How long a wait is.
@@ -288,6 +330,27 @@ impl Rule {
         match self.name.trim() {
             "" => "Automation",
             name => name,
+        }
+    }
+
+    /// Whether its triggers can belong together like this. All of them can only be so at once if at most one is a
+    /// moment, and with moments alone there is nothing to be over.
+    pub fn can_join(&self, j: Join) -> bool {
+        let all: Vec<&Part> = self.when.iter().filter(|p| !p.off).collect();
+        let moments = all.iter().filter(|p| !p.lasts()).count();
+        match j {
+            Join::Any => true,
+            Join::All => moments <= 1,
+            Join::None => moments < all.len() || all.is_empty(),
+        }
+    }
+
+    /// How they belong together. (With one there is nothing to join.)
+    pub fn joined(&self) -> Join {
+        if self.when.iter().filter(|p| !p.off).count() < 2 {
+            Join::Any
+        } else {
+            self.join
         }
     }
 
@@ -463,6 +526,7 @@ struct Stored {
     group: String,
     on: bool,
     when: Vec<Part>,
+    join: Join,
     ifs: Vec<Part>,
     then: Vec<Part>,
     again: Again,
@@ -473,7 +537,7 @@ struct Stored {
 
 impl From<Stored> for Rule {
     fn from(s: Stored) -> Rule {
-        let mut r = Rule { id: s.id, name: s.name, group: s.group, on: s.on, when: s.when, ifs: s.ifs, then: s.then, again: s.again };
+        let mut r = Rule { id: s.id, name: s.name, group: s.group, on: s.on, when: s.when, join: s.join, ifs: s.ifs, then: s.then, again: s.again };
         for p in r.when.iter_mut().chain(&mut r.ifs).filter(|p| p.kind == "sound") {
             // (it was not kept which of the two it is; Windows puts it in the name)
             let name = p.id.to_lowercase();
