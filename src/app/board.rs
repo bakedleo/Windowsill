@@ -17,7 +17,7 @@ use windowsill::core::auto::{Group, Join, Part, Place, Rule, Section, Slot, MOST
 use windowsill::core::choose::{Field, Key, What, World};
 use windowsill::core::patch::{self, places, Board, Goal, Is, Lay, Mark, Point, Run, Spot, Wire, COLORS, EACH, TOP};
 use windowsill::core::picture::Way;
-use windowsill::core::rope::{Net, BEHIND};
+use windowsill::core::rope::{Net, USUAL};
 use windowsill::core::settings::Settings;
 
 /// So many of the last runs are shown.
@@ -60,6 +60,8 @@ enum On {
     /// Of this cable, the box with this part. True: it can be taken off.
     Box(usize, u32, bool),
     Join(usize),
+    /// The splitter of this cable.
+    Splitter(usize),
     /// A cable, and the end of it that is near.
     Rope(usize, Option<(bool, usize)>),
 }
@@ -77,6 +79,8 @@ enum Grab {
     Shelf(usize),
     /// The middle of a cable.
     Swing(u32),
+    /// The place where the triggers of a cable meet (or its splitter).
+    Knot(u32, bool),
 }
 
 /// Where something new goes.
@@ -362,6 +366,9 @@ impl Bay {
                     }
                 }
             }
+            if self.net(w.rule).and_then(Net::splitter).is_some_and(|at| far(p, at) <= 18.0) {
+                return Some(On::Splitter(*i));
+            }
         }
         let spot = self.lay.spot(p, whens, thens);
         if let Some(Spot::Socket(left, i)) = spot {
@@ -435,10 +442,18 @@ impl Bay {
             let same = self.board.wires[..i].iter().filter(|o| ends(&self.lay, o) == (a.clone(), b.clone())).count();
             // (several boxes on the way to one action need more room, if there is enough before it)
             let crowded = w.whens.len() > 1 && !w.marks.is_empty();
-            let behind = if !crowded && w.thens.iter().any(|e| e.marks.len() > 1) { 0.56 } else { BEHIND };
+            let far_off = if !crowded && w.thens.iter().any(|e| e.marks.len() > 1) { 0.44 } else { USUAL[1].0 };
+            // (the splitters of several between the same places do not lie on each other)
+            let usual = [USUAL[0], (far_off, same as f32 * 26.0)];
+            let mut knots = [0, 1].map(|i| w.knots[i].unwrap_or(usual[i]));
+            if let Some(Grab::Knot(rule, left)) = self.grab {
+                if let Some(n) = old.iter().find(|n| n.0 == rule && rule == w.rule) {
+                    knots[!left as usize] = n.1.knot(left);
+                }
+            }
             let kept = old.iter().position(|n| n.0 == w.rule).map(|at| old.remove(at).1);
-            let net = kept.and_then(|mut n| n.plug(&a, &b, behind).then_some(n)).unwrap_or_else(|| {
-                let mut n = Net::new(&a, &b, same as f32 * 26.0, behind);
+            let net = kept.and_then(|mut n| n.plug(&a, &b, knots, self.tall).then_some(n)).unwrap_or_else(|| {
+                let mut n = Net::new(&a, &b, same as f32 * 26.0, knots, self.tall);
                 if first {
                     n.settle();
                 }
@@ -1031,7 +1046,7 @@ impl App {
                     tip = line.tips.get(n).map(|t| (t.clone(), at));
                 }
             }
-            splitters.extend(b.net(w.rule).and_then(Net::splitter).map(|at| (at, line.color)));
+            splitters.extend(b.net(w.rule).and_then(Net::splitter).map(|at| (at, line.color, b.over == Some(On::Splitter(*i)))));
             if let Some(n) = b.net(w.rule).filter(|_| w.whens.len() > 1) {
                 joins.push((w.join.word(), n.on(0, 0.0), line.color, b.over == Some(On::Join(*i))));
             }
@@ -1075,8 +1090,8 @@ impl App {
         let mut to = Canvas { px: out.make_mut_bytes(), w: size.0, h: size.1, zoom, masks: &mut b.masks };
         to.ropes(&ropes, &c);
         plugs.iter().for_each(|p| to.plug(p.0, p.1));
-        for (at, color) in splitters {
-            to.socket(at, c.dark, false);
+        for (at, color, over) in splitters {
+            to.socket(at, c.dark, over);
             to.plug(at, color);
         }
         boxes.iter().for_each(|(m, at, lamp, chosen)| to.mark(m, *at, *lamp, *chosen, &c));
@@ -1309,6 +1324,13 @@ impl App {
                 }
                 return self.bay_wake(win);
             }
+            Some(Grab::Knot(rule, left)) => {
+                let (rule, left) = (*rule, *left);
+                if let Some(n) = b.net_mut(rule) {
+                    n.move_knot(left, at);
+                }
+                return self.bay_wake(win);
+            }
             Some(Grab::Box(..) | Grab::Shelf(_)) => return,
         };
         // it begins to be dragged
@@ -1316,7 +1338,7 @@ impl App {
         let new = |left: bool, i: usize, b: &Bay| {
             let s = b.lay.socket(left, i);
             let (whens, thens) = if left { ([s], [at]) } else { ([at], [s]) };
-            Grab::New(left, b.board.nodes(left)[i].card, Net::new(&whens, &thens, 0.0, BEHIND))
+            Grab::New(left, b.board.nodes(left)[i].card, Net::new(&whens, &thens, 0.0, USUAL, b.tall))
         };
         let mut ghost = None;
         b.grab = match from.1 {
@@ -1328,7 +1350,9 @@ impl App {
             }
             Some(On::Socket(left, i) | On::Card(left, i) | On::Play(left, i)) => Some(new(left, i, b)),
             Some(On::Rope(w, Some((left, e)))) => Some(Grab::End(b.board.wires[w].rule, left, e)),
-            Some(On::Rope(w, None) | On::Join(w)) => Some(Grab::Swing(b.board.wires[w].rule)),
+            Some(On::Rope(w, None)) => Some(Grab::Swing(b.board.wires[w].rule)),
+            Some(On::Join(w)) => Some(Grab::Knot(b.board.wires[w].rule, true)),
+            Some(On::Splitter(w)) => Some(Grab::Knot(b.board.wires[w].rule, false)),
             Some(On::Box(w, no, true)) => {
                 ghost = b.skin.lines[w].boxes.iter().chain(b.skin.lines[w].ends.iter().flatten()).find(|m| m.0.parts == [no]).cloned();
                 Some(Grab::Box(b.board.wires[w].rule, no))
@@ -1336,8 +1360,8 @@ impl App {
             Some(On::Box(w, ..)) => Some(Grab::Swing(b.board.wires[w].rule)),
             None => None,
         };
-        let cable = matches!(b.grab, Some(Grab::New(..) | Grab::End(..) | Grab::Box(..)));
-        if let Some(Grab::End(rule, ..) | Grab::Swing(rule) | Grab::Box(rule, _)) = b.grab {
+        let cable = matches!(b.grab, Some(Grab::New(..) | Grab::End(..) | Grab::Box(..) | Grab::Knot(..)));
+        if let Some(Grab::End(rule, ..) | Grab::Swing(rule) | Grab::Knot(rule, _) | Grab::Box(rule, _)) = b.grab {
             b.choose(Sel::Wire(rule));
         }
         if let Some((m, lamp)) = ghost {
@@ -1371,6 +1395,14 @@ impl App {
         match grab {
             Grab::Pressed(_, on) => self.bay_tap(on),
             Grab::Swing(_) | Grab::Shelf(_) => self.bay_let_go(),
+            Grab::Knot(rule, left) => {
+                let to = self.auto.bay.net(rule).map(|n| n.knot(left));
+                self.bay_change(None, None, true, |s, _| {
+                    if let Some(r) = s.rules.iter_mut().find(|r| r.id == rule) {
+                        r.knots[!left as usize] = to;
+                    }
+                });
+            }
             Grab::New(left, id, net) => {
                 let b = &mut self.auto.bay;
                 let Some(from) = b.node_of(left, id) else { return };
@@ -1470,7 +1502,7 @@ impl App {
                 b.choose(Sel::Wire(rule));
                 return self.bay_join(rule, None);
             }
-            Some(On::Rope(w, _)) => {
+            Some(On::Rope(w, _) | On::Splitter(w)) => {
                 let rule = rule(b, w);
                 b.open(Sel::Wire(rule));
             }

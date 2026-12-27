@@ -30,6 +30,9 @@ pub struct Rule {
     pub ifs: Vec<Part>,
     pub then: Vec<Part>,
     pub again: Again,
+    /// Where its triggers meet on the Patch Bay, and where its splitter is, if somebody has moved them.
+    #[serde(skip_serializing_if = "is_usual")]
+    pub knots: [Option<(f32, f32)>; 2],
 }
 
 /// How several triggers belong together.
@@ -162,6 +165,10 @@ pub struct Thing {
 
 fn is_false(b: &bool) -> bool {
     !b
+}
+
+fn is_usual(k: &[Option<(f32, f32)>; 2]) -> bool {
+    k.iter().all(Option::is_none)
 }
 
 fn is_any(j: &Join) -> bool {
@@ -368,7 +375,7 @@ impl Rule {
 
     /// What of it matters when it runs: without any names.
     pub fn bare(&self) -> Rule {
-        let mut r = Rule { name: String::new(), group: String::new(), ..self.clone() };
+        let mut r = Rule { name: String::new(), group: String::new(), knots: [None; 2], ..self.clone() };
         for p in r.when.iter_mut().chain(&mut r.ifs).chain(&mut r.then) {
             p.each_mut(&mut |p| (p.card, p.called) = (0, String::new()));
         }
@@ -601,6 +608,7 @@ struct Stored {
     ifs: Vec<Part>,
     then: Vec<Part>,
     again: Again,
+    knots: [Option<(f32, f32)>; 2],
     any: bool,
     end: String,
     after: Vec<Part>,
@@ -608,7 +616,7 @@ struct Stored {
 
 impl From<Stored> for Rule {
     fn from(s: Stored) -> Rule {
-        let mut r = Rule { id: s.id, name: s.name, group: s.group, on: s.on, when: s.when, join: s.join, ifs: s.ifs, then: s.then, again: s.again };
+        let mut r = Rule { id: s.id, name: s.name, group: s.group, on: s.on, when: s.when, join: s.join, ifs: s.ifs, then: s.then, again: s.again, knots: s.knots };
         for p in r.when.iter_mut().chain(&mut r.ifs).filter(|p| p.kind == "sound") {
             // (it was not kept which of the two it is; Windows puts it in the name)
             let name = p.id.to_lowercase();
@@ -732,5 +740,20 @@ mod tests {
         assert_eq!(serde_json::from_str::<Rule>(&now).unwrap(), r);
         let r: Rule = serde_json::from_str(r#"{"when":[{"kind":"locked","is":"on"}],"then":[{"kind":"lock"}],"end":"back"}"#).unwrap();
         assert_eq!((r.when.len(), r.then.len(), r.then[0].kind.as_str()), (1, 1, "lock"));
+    }
+}
+
+#[cfg(test)]
+mod knots {
+    use super::*;
+
+    #[test]
+    fn a_moved_splitter_is_kept() {
+        let r = Rule { id: 1, knots: [None, Some((0.25, 40.5))], ..Default::default() };
+        let text = serde_json::to_string(&r).unwrap();
+        assert_eq!(serde_json::from_str::<Rule>(&text).unwrap().knots, r.knots);
+        // nothing is written about one that was never moved, and to move it changes nothing it does
+        assert!(!serde_json::to_string(&Rule::default()).unwrap().contains("knots"));
+        assert_eq!(r.bare(), Rule { id: 1, ..Default::default() });
     }
 }

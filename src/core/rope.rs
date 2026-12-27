@@ -13,8 +13,12 @@ const ROUNDS: usize = 14;
 const STILL: f32 = 0.025;
 /// How fast an end gets to its new place.
 const GLIDE: f32 = 0.3;
-/// So much of the way is behind the splitter.
-pub const BEHIND: f32 = 0.42;
+/// Where cables meet: how far along the way from the middle of the triggers to that of the actions, and how far below it.
+pub type Knot = (f32, f32);
+/// Where triggers usually meet, and where the splitter usually is.
+pub const USUAL: [Knot; 2] = [(0.24, 0.0), (0.58, 0.0)];
+/// None is nearer to the upper and the lower end of the board than this.
+const RIM: f32 = 18.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Dot {
@@ -34,8 +38,10 @@ pub struct Net {
     sticks: Vec<(usize, usize, f32)>,
     ropes: Vec<Vec<usize>>,
     ends: (usize, usize),
-    /// So much of the way is behind the splitter.
-    behind: f32,
+    /// Where its triggers meet, and where its splitter is.
+    knots: [Knot; 2],
+    /// How high the board is.
+    tall: f32,
     /// Longer than the others: for one of several between the same two places.
     slack: f32,
     calm: u32,
@@ -60,8 +66,8 @@ fn mean(all: &[Point]) -> Point {
 
 impl Net {
     /// Straight between its ends; it falls into place from there.
-    pub fn new(whens: &[Point], thens: &[Point], slack: f32, behind: f32) -> Net {
-        let mut n = Net { ends: (whens.len(), thens.len()), behind, slack, ..Default::default() };
+    pub fn new(whens: &[Point], thens: &[Point], slack: f32, knots: [Knot; 2], tall: f32) -> Net {
+        let mut n = Net { ends: (whens.len(), thens.len()), knots, tall, slack, ..Default::default() };
         if whens.is_empty() || thens.is_empty() {
             return n;
         }
@@ -91,10 +97,34 @@ impl Net {
     /// Where the first rope begins and ends.
     fn homes(&self, whens: &[Point], thens: &[Point]) -> (Point, Point) {
         let (a, b) = (mean(whens), mean(thens));
-        let from = if whens.len() == 1 { a } else { between(a, b, 0.24) };
-        let to = if thens.len() == 1 { b } else { between(b, a, self.behind) };
-        // (the splitters of several between the same places do not lie on each other)
-        (from, if thens.len() == 1 { to } else { (to.0, to.1 + self.slack) })
+        let knot = |k: Knot| {
+            let at = between(a, b, k.0);
+            (at.0, self.on_board(at.1 + k.1))
+        };
+        (if whens.len() == 1 { a } else { knot(self.knots[0]) }, if thens.len() == 1 { b } else { knot(self.knots[1]) })
+    }
+
+    /// The mouse has the place where its triggers (or its actions) meet.
+    pub fn move_knot(&mut self, left: bool, at: Point) {
+        let all: Vec<Point> = self.pins().iter().map(|i| self.dots[*i].at).collect();
+        let Some(trunk) = self.ropes.first() else { return };
+        let i = trunk[if left { 0 } else { LONG - 1 }];
+        let (whens, thens) = all.split_at(self.ends.0);
+        let (a, b) = (mean(whens), mean(thens));
+        let on = ((at.0 - a.0) / (b.0 - a.0).max(1.0)).clamp(0.08, 0.92);
+        self.knots[!left as usize] = (on, self.on_board(at.1) - between(a, b, on).1);
+        let at = (between(a, b, on).0, self.on_board(at.1));
+        (self.dots[i].at, self.dots[i].was) = (at, at);
+        self.calm = 0;
+        self.fit();
+    }
+
+    fn on_board(&self, y: f32) -> f32 {
+        y.min(self.tall - RIM).max(RIM)
+    }
+
+    pub fn knot(&self, left: bool) -> Knot {
+        self.knots[!left as usize]
     }
 
     /// Where its splitter is, if it has one.
@@ -176,7 +206,7 @@ impl Net {
     }
 
     /// Its ends are here now. False: it has another number of them.
-    pub fn plug(&mut self, whens: &[Point], thens: &[Point], behind: f32) -> bool {
+    pub fn plug(&mut self, whens: &[Point], thens: &[Point], knots: [Knot; 2], tall: f32) -> bool {
         if self.ends != (whens.len(), thens.len()) {
             return false;
         }
@@ -186,7 +216,8 @@ impl Net {
                 self.calm = 0;
             }
         }
-        if std::mem::replace(&mut self.behind, behind) != behind {
+        if (self.knots, self.tall) != (knots, tall) {
+            (self.knots, self.tall) = (knots, tall);
             self.fit();
             self.calm = 0;
         }
@@ -338,7 +369,7 @@ mod tests {
 
     #[test]
     fn hangs_between_two_places() {
-        let mut n = Net::new(&[(100.0, 50.0)], &[(500.0, 200.0)], 0.0, BEHIND);
+        let mut n = Net::new(&[(100.0, 50.0)], &[(500.0, 200.0)], 0.0, USUAL, 400.0);
         n.settle();
         assert!(!n.moves());
         let r = n.points(0);
@@ -354,7 +385,7 @@ mod tests {
     fn several_meet() {
         let whens = [(100.0, 50.0), (100.0, 130.0)];
         let thens = [(500.0, 50.0), (500.0, 130.0), (500.0, 210.0)];
-        let mut n = Net::new(&whens, &thens, 0.0, BEHIND);
+        let mut n = Net::new(&whens, &thens, 0.0, USUAL, 400.0);
         n.settle();
         assert_eq!(n.ropes().count(), 6);
         for (i, w) in whens.iter().enumerate() {
@@ -369,18 +400,37 @@ mod tests {
         // the splitter sits firmly in its place, and goes to another
         assert!(a.0 > 130.0 && far(b, (332.0, 113.2)) < 1.0, "{a:?} {b:?}");
         assert_eq!(n.splitter(), Some(b));
-        assert!(n.plug(&whens, &thens, 0.56));
+        assert!(n.plug(&whens, &thens, [USUAL[0], (0.44, 0.0)], 400.0));
         n.settle();
         assert!(far(n.on(0, 1.0), (276.0, 107.6)) < 1.0);
+        // it goes where it is moved to, stays there, and comes along with the cards
+        n.move_knot(false, (300.0, 300.0));
+        n.settle();
+        assert!(far(n.on(0, 1.0), (300.0, 300.0)) < 0.5);
+        let at = n.knot(false);
+        let lower: Vec<Point> = thens.iter().map(|p| (p.0, p.1 + 74.0)).collect();
+        assert!(n.plug(&whens, &lower, [USUAL[0], at], 400.0));
+        n.settle();
+        assert!(far(n.on(0, 1.0), (300.0, 337.0)) < 1.0, "{:?}", n.on(0, 1.0));
+        // but not off the board
+        n.move_knot(false, (900.0, -50.0));
+        n.settle();
+        assert!(far(n.on(0, 1.0), (468.0, RIM)) < 1.0, "{:?}", n.on(0, 1.0));
+        // also when that gets smaller
+        n.move_knot(false, (300.0, 380.0));
+        let at = n.knot(false);
+        assert!(n.plug(&whens, &lower, [USUAL[0], at], 200.0));
+        n.settle();
+        assert!(far(n.on(0, 1.0), (300.0, 182.0)) < 1.0, "{:?}", n.on(0, 1.0));
     }
 
     #[test]
     fn swings_and_falls() {
-        let mut n = Net::new(&[(100.0, 50.0)], &[(500.0, 50.0)], 0.0, BEHIND);
+        let mut n = Net::new(&[(100.0, 50.0)], &[(500.0, 50.0)], 0.0, USUAL, 400.0);
         n.settle();
         // an end glides to its new place
-        assert!(n.plug(&[(100.0, 50.0)], &[(500.0, 200.0)], BEHIND) && n.moves());
-        assert!(!n.plug(&[(100.0, 50.0), (100.0, 90.0)], &[(500.0, 200.0)], BEHIND));
+        assert!(n.plug(&[(100.0, 50.0)], &[(500.0, 200.0)], USUAL, 400.0) && n.moves());
+        assert!(!n.plug(&[(100.0, 50.0), (100.0, 90.0)], &[(500.0, 200.0)], USUAL, 400.0));
         n.step();
         assert!((90.0..110.0).contains(&n.points(0)[14].1));
         n.settle();
@@ -395,6 +445,6 @@ mod tests {
         n.drop();
         (0..120).for_each(|_| n.step());
         assert!(n.high() > 900.0);
-        assert!(Net::new(&[], &[(1.0, 1.0)], 0.0, BEHIND).ropes().next().is_none());
+        assert!(Net::new(&[], &[(1.0, 1.0)], 0.0, USUAL, 400.0).ropes().next().is_none());
     }
 }

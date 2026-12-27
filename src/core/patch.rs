@@ -179,6 +179,8 @@ pub struct Wire {
     pub join: Join,
     /// Its conditions, and what is on the way to all it does.
     pub marks: Vec<Mark>,
+    /// Where its cables meet, if somebody has moved that.
+    pub knots: [Option<Point>; 2],
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -423,7 +425,7 @@ impl Board {
                 steps = together(steps, "Steps").into_iter().collect();
             }
             let ifs = if ifs.len() + steps.len() > MOST_MARKS { together(ifs, "Conditions").into_iter().collect() } else { ifs };
-            b.wires.push(Wire { rule: r.id, on: r.on, join: r.joined(), whens, thens, marks: ifs.into_iter().chain(steps).collect() });
+            b.wires.push(Wire { rule: r.id, on: r.on, join: r.joined(), whens, thens, marks: ifs.into_iter().chain(steps).collect(), knots: r.knots });
         }
         for (left, all, section) in [(true, &mut b.whens, Section::When), (false, &mut b.thens, Section::Do)] {
             for p in loose.list(left) {
