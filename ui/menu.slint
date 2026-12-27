@@ -43,7 +43,7 @@ export component More inherits Rectangle {
             key-pressed(e) => {
                 if (e.text == Key.UpArrow) { root.marked = max(root.marked - 1, 0); return accept; }
                 if (e.text == Key.DownArrow) { root.marked = min(root.marked + 1, root.items.length - 1); return accept; }
-                if ((e.text == Key.Return || e.text == Key.Space) && root.marked >= 0) { list.close(); root.chosen(root.items[root.marked].id); return accept; }
+                if ((e.text == Key.Return || e.text == Key.Space) && root.marked >= 0) { root.chosen(root.items[root.marked].id); list.close(); return accept; }
                 if (e.text == Key.Escape || e.text == Key.Tab) { list.close(); return accept; }
                 return reject;
             }
@@ -68,7 +68,7 @@ export component More inherits Rectangle {
                             background: i == root.marked || row.has-hover ? Look.nav-hover : transparent;
                             accessible-role: button;
                             accessible-label: m.label;
-                            row := TouchArea { clicked => { list.close(); root.chosen(m.id); } }
+                            row := TouchArea { clicked => { root.chosen(m.id); list.close(); } }
                             HorizontalLayout {
                                 padding-left: 12px;
                                 padding-right: 12px;
