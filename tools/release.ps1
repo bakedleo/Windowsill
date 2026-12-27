@@ -130,3 +130,5 @@ if (Test-Path $debug) {
     Remove-Item $debug -Recurse -Force -Confirm:$false -ErrorAction SilentlyContinue
     if (Test-Path $debug) { Write-Host "some of the old debug build is in use and stays" } else { Write-Host "old debug build cleared" }
 }
+# (every version leaves its own programs behind here; the libraries stay, so that the next release is quick)
+Remove-Item (Join-Path (Get-Location) "target\release\build\windowsill") -Recurse -Force -Confirm:$false -ErrorAction SilentlyContinue
