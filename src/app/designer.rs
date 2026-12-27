@@ -9,13 +9,13 @@ use crate::app::theme::{self, Palette};
 use crate::app::tiles::{kind_name, Now, TileView};
 use crate::app::ui::{image, q, rgb, s, UiAct};
 use crate::app::{cards, sys, tray};
-use crate::{CardRow, DesignRow, DesignTile, IconTile, PartRow, SettingsWindow, WatchRow};
+use crate::{CardRow, ColorRow, DesignRow, DesignTile, IconTile, PartRow, SettingsWindow, WatchRow};
 use slint::{Image, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use windowsill::core::button::{is_button, titled};
 use windowsill::core::card::{Card, ALL, KINDS};
-use windowsill::core::hand;
+use windowsill::core::hand::{self, Colors};
 use windowsill::core::home::short_name;
 use windowsill::core::pc;
 use windowsill::core::picture::Way;
@@ -112,6 +112,8 @@ pub enum Do {
     /// The page that is shown has cards, or tiles again.
     Cards(bool),
     TakeCard(String),
+    /// One of the colors of a page of cards (see COLORS). None: as it comes.
+    Color(i32, Option<u32>),
     /// The steps of one that is a button of the user's own.
     EditCard(String),
     IconsFiltered,
@@ -121,6 +123,44 @@ pub enum Do {
     Pressed(u32, Shortcut),
     NoShortcut(u32),
 }
+
+/// A color of a page of cards that can be chosen.
+struct Shade {
+    name: &'static str,
+    of: fn(&mut Colors) -> &mut Option<u32>,
+    /// As it comes, if the theme is dark or not.
+    usual: fn(bool) -> u32,
+    offers: [u32; 12],
+}
+
+const COLORS: [Shade; 4] = [
+    Shade {
+        name: "Table",
+        of: |c| &mut c.table,
+        usual: |dark| Colors::default().felt(dark).0,
+        offers: [0x1f5b45, 0x1d4a73, 0x5a2036, 0x4b2f63, 0x5b3d28, 0x2f363c, 0x4b9a78, 0x6fa3cc, 0xc98a9b, 0xa995cf, 0xd8c3a0, 0xe3e8ea],
+    },
+    Shade {
+        name: "Hand",
+        of: |c| &mut c.hand,
+        // (the table goes on there)
+        usual: |dark| Colors::default().felt(dark).1,
+        offers: [0x0b2a20, 0x0f2740, 0x33111e, 0x281838, 0x332115, 0x14191d, 0x24644a, 0x3f6d92, 0x8f5263, 0x6f5c98, 0xa88d63, 0xb9c3c7],
+    },
+    Shade {
+        name: "Cards",
+        of: |c| &mut c.cards,
+        usual: |_| Colors::default().paper(true).0,
+        offers: [0xfffdf7, 0xffffff, 0xf4e4c6, 0xdcebf7, 0xe0f0e3, 0xf7dfe4, 0x10202c, 0x24292e, 0x3b2a1e, 0x1c3a5e, 0x1d4634, 0x4a1f30],
+    },
+    Shade {
+        name: "Icons",
+        of: |c| &mut c.icons,
+        // (each device has its own)
+        usual: |_| 0x9fadb3,
+        offers: [0xffbd4a, 0xff8a5c, 0xff6d4a, 0xff8fb4, 0xbd8cff, 0x8fa0ff, 0x6db4ff, 0x38cdbb, 0x9fe0a8, 0xd9c08a, 0xc9d1d4, 0x10181c],
+    },
+];
 
 type Pictures = HashMap<String, (TileView, bool, Palette, u32, Image)>;
 
@@ -201,6 +241,11 @@ pub fn wire(w: &SettingsWindow) {
     w.on_d_room_page(move |room| d(Do::RoomPage(room.into())));
     w.on_d_show_cards(move |on| d(Do::Cards(on)));
     w.on_d_take_card(move |id| d(Do::TakeCard(id.into())));
+    let of = |c: slint::Color| (c.red() as u32) << 16 | (c.green() as u32) << 8 | c.blue() as u32;
+    w.on_d_set_color(move |i, c| d(Do::Color(i, Some(of(c)))));
+    w.on_d_reset_color(move |i| d(Do::Color(i, None)));
+    // (only once it is a color)
+    w.on_d_type_color(move |i, t| _ = hand::color(&t).map(|c| d(Do::Color(i, Some(c)))));
     w.on_d_edit_card(move |id| d(Do::EditCard(id.into())));
     w.on_d_icons_filtered(move || d(Do::IconsFiltered));
     w.on_d_pick_icon(move |n| d(Do::PickIcon(n.into())));
@@ -413,12 +458,18 @@ impl App {
                 self.show_cards(page, on);
                 self.design.chosen.clear();
             }
+            Do::Color(i, to) => {
+                let Some(c) = COLORS.get(i as usize) else { return };
+                // (dragging through the colors is one change)
+                let what = if to.is_some() { format!("color {i} {page}") } else { String::new() };
+                self.design(&what, |l| *(c.of)(&mut l.pages[page].colors) = to);
+            }
             Do::EditCard(id) => self.edit_button(&id),
             Do::TakeCard(id) => self.design("", |l| l.pages[page].cards.retain(|c| c.device != id)),
             Do::PickUp(id) if self.has_cards(page) => {
                 if let Some(c) = self.new_card(&id) {
                     let scale = zoom(w);
-                    let (cw, ch, px) = &*crate::app::hand::shot(&theme::palette(), &self.card_view(&c).new_face(&theme::palette()), scale);
+                    let (cw, ch, px) = &*crate::app::hand::shot(&theme::palette(), &self.card_view(&c).new_face(&theme::palette(), &self.settings.popup.pages[page].colors), scale);
                     w.set_d_held(from_pixels(*cw, *ch, px));
                     w.set_d_held_w(1);
                     w.set_d_held_h(1);
@@ -666,6 +717,19 @@ impl App {
         w.set_d_cards_page(as_cards);
         let held = popup.pages[page].held().unwrap_or_default().iter().map(|h| self.card_view(h));
         renew(w.get_d_cards(), held.map(|c| CardRow { id: s(&c.id), name: s(&c.name), icon: self.icon_image(&c.icon), own: is_button(&c.id) }).collect(), |m| w.set_d_cards(m));
+        let (mut colors, dark) = (popup.pages[page].colors, theme::palette().dark);
+        let there = w.get_d_colors();
+        let shades = COLORS.iter().enumerate().filter(|_| as_cards).map(|(i, c)| {
+            let own = *(c.of)(&mut colors);
+            // (the hand goes with a table that has its own color)
+            let usual = if c.name == "Hand" { colors.felt(dark).1 } else { (c.usual)(dark) };
+            let now = own.unwrap_or(usual);
+            let note = if c.name == "Icons" && own.is_none() { "Per Device" } else { "" };
+            // (the same list as before: a new one would count as a change)
+            let offers = there.row_data(i).map_or_else(|| model(c.offers.map(rgb).to_vec()), |r| r.offers);
+            ColorRow { name: s(c.name), color: rgb(now), text: s(&format!("#{now:06x}")), own: own.is_some(), note: s(note), offers }
+        });
+        renew(w.get_d_colors(), shades.collect(), |m| w.set_d_colors(m));
         let mut rows = vec![];
         let mut all = self.by_room();
         all.insert(0, self.own_buttons());

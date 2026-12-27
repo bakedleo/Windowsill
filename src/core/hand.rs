@@ -1,5 +1,6 @@
 //! A page of cards: what is on lies on the table, the higher the more, and what is off is in the hand below.
 
+use crate::core::appearance::{contrast, mix};
 use crate::core::button::{choices, is_button, Step};
 use crate::core::home::{at_step, speeds};
 use crate::core::pc::is_own;
@@ -12,11 +13,13 @@ pub const CARD: (f32, f32) = (70.0, 98.0);
 /// The icon on the cards that the user made of a table.
 pub const ICON: &str = "star";
 /// The least that is still on the table.
-const LEAST: u8 = 5;
+const LEAST: u8 = 1;
 /// Between the edges of the table and the middle of a card. (Left of the cards is how high they lie.)
 const LEFT: f32 = 78.0;
 const RIGHT: f32 = 40.0;
 const TOP: f32 = 66.0;
+/// Between the lower edge and the middle of the card in the middle of the hand.
+const HELD: f32 = 72.0;
 
 /// A device on a page of cards.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -29,6 +32,85 @@ pub struct Held {
     /// As last seen, to show the card before Home Assistant has answered.
     pub name: String,
     pub icon: String,
+}
+
+/// The colors the user gave a page of cards, each 0xRRGGBB. None: as it comes.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Colors {
+    #[serde(with = "hex", skip_serializing_if = "Option::is_none")]
+    pub table: Option<u32>,
+    /// Behind the hand. As it comes the table goes on there.
+    #[serde(with = "hex", skip_serializing_if = "Option::is_none")]
+    pub hand: Option<u32>,
+    #[serde(with = "hex", skip_serializing_if = "Option::is_none")]
+    pub cards: Option<u32>,
+    /// The frames and icons. As they come each device has its own.
+    #[serde(with = "hex", skip_serializing_if = "Option::is_none")]
+    pub icons: Option<u32>,
+}
+
+/// A color as the user writes it, like #1f5b45. The # may be left out.
+pub fn color(text: &str) -> Option<u32> {
+    let t = text.trim();
+    let t = t.strip_prefix('#').unwrap_or(t);
+    (t.len() == 6 && t.bytes().all(|b| b.is_ascii_hexdigit())).then(|| u32::from_str_radix(t, 16).ok())?
+}
+
+mod hex {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(c: &Option<u32>, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(&format_args!("#{:06x}", c.unwrap_or(0)))
+    }
+
+    /// (one that is no color is none: the rest of the settings is still good)
+    pub fn deserialize<'a, D: Deserializer<'a>>(d: D) -> Result<Option<u32>, D::Error> {
+        Ok(Option::<String>::deserialize(d)?.and_then(|t| super::color(&t)))
+    }
+}
+
+/// White or almost black: what is read best on all of these.
+pub fn ink(on: &[u32]) -> u32 {
+    let least = |c: u32| on.iter().map(|b| contrast(c, *b)).fold(f32::MAX, f32::min);
+    if least(0xffffff) >= least(0x10181c) {
+        0xffffff
+    } else {
+        0x10181c
+    }
+}
+
+impl Colors {
+    pub fn is_plain(&self) -> bool {
+        *self == Colors::default()
+    }
+
+    /// The table, in its middle and at its edge.
+    pub fn felt(&self, dark: bool) -> (u32, u32) {
+        match self.table {
+            None if dark => (0x1f5b45, 0x0b2a20),
+            None => (0x4b9a78, 0x24644a),
+            // (the edge is darker, but not so much that nothing could be read on both)
+            Some(c) => (c, mix(c, 0x000000, if ink(&[c]) == 0xffffff { 0.5 } else { 0.18 })),
+        }
+    }
+
+    /// What is written on the table.
+    pub fn on_felt(&self, dark: bool) -> u32 {
+        let (a, b) = self.felt(dark);
+        ink(&[a, b])
+    }
+
+    /// A card, and what is written on it. `lit`: what it stands for is on, or it is a scene.
+    pub fn paper(&self, lit: bool) -> (u32, u32) {
+        let c = match (self.cards, lit) {
+            (None, true) => 0xfffdf7,
+            (None, false) => 0xcbd4d6,
+            (Some(c), true) => c,
+            (Some(c), false) => mix(c, if ink(&[c]) == 0xffffff { 0x000000 } else { 0x5f6c72 }, 0.3),
+        };
+        (c, ink(&[c]))
+    }
 }
 
 /// Where a card is.
@@ -78,8 +160,8 @@ pub fn lies(d: &Device) -> Lies {
         ("volume", Some((level, _))) if d.muted != Some(true) => high(level),
         ("volume", _) => Lies::Hand,
         ("cover" | "valve", Some((level, _))) => match openness(d, level) {
-            // (never quite closed)
-            0..=2 => Lies::Hand,
+            // (slats never close quite)
+            0..=1 if d.only_tilt().is_some() => Lies::Hand,
             level => high(level),
         },
         ("light", Some((level, _))) if d.on == Some(true) => high(level.max(1)),
@@ -119,7 +201,8 @@ pub fn slider(d: &Device, high: u8) -> Option<u8> {
         ("fan", _) => at_step(high, d.steps).max(d.steps.filter(|n| *n > 0).map_or(1, |n| (100 / n).max(1) as u8)),
         (_, Some(t)) => {
             let closed = t.nearest_closed(now) as f32;
-            t.snap((closed + (t.open as f32 - closed) * high as f32 / 100.0).round() as u8)
+            // (one that lies on the table is not closed)
+            t.snap((closed + (t.open as f32 - closed) * high.max(2) as f32 / 100.0).round() as u8)
         }
         _ => high,
     })
@@ -179,18 +262,21 @@ pub fn next_name<'a>(names: impl Iterator<Item = &'a str> + Clone) -> String {
     (1..).map(|n| format!("Scene {n}")).find(|n| !names.clone().any(|x| x == n)).unwrap_or_default()
 }
 
-/// The middle of a card, and how it is turned, in degrees.
+/// The middle of a card, how it is turned, in degrees, and how far it is lifted: 0 it lies, 1 it is held.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Spot {
     pub x: f32,
     pub y: f32,
     pub turn: f32,
+    pub up: f32,
 }
 
 /// How far across the cards lie that were never moved, in the order of the page.
 const FREE: [f32; 7] = [0.0, 40.0, 80.0, 20.0, 60.0, 100.0, 10.0];
+/// How the cards on the table are turned, in the same order: nobody puts them down quite straight.
+const ASKEW: [f32; 7] = [-2.2, 1.6, -0.9, 2.8, -1.7, 2.1, 0.8];
 
-/// The table, with the hand along its lower edge. The upper edge of a card says how high it lies.
+/// The table, with the hand along its lower edge. The middle of a card says how high it lies.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Table {
     pub w: f32,
@@ -213,11 +299,6 @@ impl Table {
         TOP + (100 - high.min(100)) as f32 / 100.0 * (self.low() - TOP)
     }
 
-    /// Where its upper edge is then.
-    pub fn line(&self, high: u8) -> f32 {
-        self.y(high) - CARD.1 / 2.0
-    }
-
     /// How high a card lies there. None: it is in the hand.
     pub fn high(&self, y: f32) -> Option<u8> {
         (y < self.hand()).then(|| (100.0 - (y - TOP) / (self.low() - TOP) * 100.0).round().clamp(LEAST as f32, 100.0) as u8)
@@ -233,27 +314,29 @@ impl Table {
         (x.clamp(w, self.w - w), y.clamp(h, (self.h - h).max(h)))
     }
 
-    /// The places of all cards of a page, in their order.
-    pub fn lay(&self, all: &[(Lies, Option<u8>)]) -> Vec<Spot> {
-        let n = all.iter().filter(|c| c.0 == Lies::Hand).count();
+    /// The places of all cards of a page, in their order. `gone`: the one that is held with the mouse, the others
+    /// in the hand move together.
+    pub fn lay(&self, all: &[(Lies, Option<u8>)], gone: Option<usize>) -> Vec<Spot> {
+        let n = all.iter().enumerate().filter(|(i, c)| c.0 == Lies::Hand && gone != Some(*i)).count();
         let half = (n.max(1) - 1) as f32 / 2.0;
         // (with many cards the fan gets no wider and no rounder)
         let step = ((self.w - 84.0) / (2.0 * half).max(1.0)).min(46.0);
-        let turn = (22.0 / half.max(1.0)).min(3.4);
-        let down = (24.0 / half.max(1.0).powi(2)).min(1.4);
+        let turn = (18.0 / half.max(1.0)).min(5.2);
+        let down = (14.0 / half.max(1.0).powi(2)).min(3.0);
         let mut held = 0;
         all.iter()
             .enumerate()
             .map(|(i, (lies, across))| match lies {
+                Lies::Hand if gone == Some(i) => Spot { x: self.w / 2.0, y: self.h - HELD, turn: 0.0, up: 0.0 },
                 Lies::Hand => {
                     let u = held as f32 - half;
                     held += 1;
-                    Spot { x: self.w / 2.0 + u * step, y: self.h - 66.0 + u * u * down, turn: u * turn }
+                    Spot { x: self.w / 2.0 + u * step, y: self.h - HELD + u * u * down, turn: u * turn, up: 0.0 }
                 }
                 Lies::Table(high) => {
                     // (one that was never moved has its own place, whatever the others do)
                     let across = across.map_or(FREE[i % FREE.len()], f32::from);
-                    Spot { x: LEFT + across.min(100.0) / 100.0 * (self.w - LEFT - RIGHT), y: self.y(high.unwrap_or(0)), turn: 0.0 }
+                    Spot { x: LEFT + across.min(100.0) / 100.0 * (self.w - LEFT - RIGHT), y: self.y(high.unwrap_or(0)), turn: ASKEW[i % ASKEW.len()], up: 0.0 }
                 }
             })
             .collect()
@@ -281,11 +364,13 @@ mod tests {
         let fan = Device { on: Some(true), steps: Some(3), ..with_level("fan", 66) };
         assert_eq!((word(&fan, lies(&fan)).as_str(), word(&fan, Lies::Table(Some(90))).as_str()), ("Med", "High"));
         // the lowest place on the table is its lowest speed, not off
-        assert_eq!((slider(&fan, 5), slider(&fan, 60), slider(&fan, 100)), (Some(33), Some(66), Some(100)));
+        assert_eq!((slider(&fan, 1), slider(&fan, 60), slider(&fan, 100)), (Some(33), Some(66), Some(100)));
         let muted = Device { muted: Some(true), ..with_level("volume", 40) };
         assert_eq!((lies(&muted), lies(&with_level("volume", 40))), (Lies::Hand, Lies::Table(Some(40))));
         let lock = |s: &str| Device { state: Some(s.into()), ..d("lock") };
         assert_eq!((lies(&lock("locked")), lies(&lock("unlocked"))), (Lies::Hand, Lies::Table(None)));
+        // 1% is still on
+        assert_eq!((slider(&light(true), 0), lies(&with_level("cover", 1)), lies(&with_level("cover", 0))), (Some(1), Lies::Table(Some(1)), Lies::Hand));
         assert_eq!(lies(&Device { available: false, ..light(true) }), Lies::Hand);
         assert!(plays("light.x", &light(true)) && plays("btn:1", &d("macro")) && plays("pc:volume", &muted));
         assert!(!plays("camera.x", &d("camera")) && !plays("pc:sleep", &d("button")) && !plays("weather.x", &d("weather")));
@@ -320,24 +405,49 @@ mod tests {
     fn cards_have_their_places() {
         for (w, h) in [(362.0, 690.0), (276.0, 252.0), (706.0, 860.0)] {
             let t = Table { w, h };
-            assert!(t.y(100) < t.y(50) && t.y(50) < t.y(5) && t.y(5) < t.hand());
-            for high in [5, 20, 50, 77, 100] {
+            assert!(t.y(100) < t.y(50) && t.y(50) < t.y(1) && t.y(1) < t.hand());
+            for high in [1, 5, 20, 50, 77, 100] {
                 assert!(t.high(t.y(high)).unwrap().abs_diff(high) <= 1);
             }
             assert_eq!((t.high(t.h - 60.0), t.high(0.0)), (None, Some(100)));
             assert!([0, 40, 100].iter().all(|a| t.across(LEFT + *a as f32 / 100.0 * (w - LEFT - RIGHT)) == *a));
             for n in [1, 2, 7, 10, 24] {
-                let all = t.lay(&vec![(Lies::Hand, None); n]);
+                let all = t.lay(&vec![(Lies::Hand, None); n], None);
                 assert!(all.iter().all(|s| s.x >= 40.0 && s.x <= w - 40.0 && s.y <= h - 40.0 && s.turn.abs() < 24.0));
                 assert!((all[0].x + all[n - 1].x - w).abs() < 0.1);
             }
         }
         let t = Table { w: 362.0, h: 690.0 };
-        let some = t.lay(&[(Lies::Table(Some(100)), Some(50)), (Lies::Hand, None), (Lies::Table(None), None)]);
+        let some = t.lay(&[(Lies::Table(Some(100)), Some(50)), (Lies::Hand, None), (Lies::Table(None), None)], None);
         // each has a place of its own
-        let full = t.lay(&[(Lies::Table(Some(100)), None); 7]);
+        let full = t.lay(&[(Lies::Table(Some(100)), None); 7], None);
         assert!(full.iter().enumerate().all(|(i, a)| full[..i].iter().all(|b| (a.x - b.x).abs() > 20.0)));
-        assert_eq!(t.lay(&[(Lies::Table(None), None); 30]).len(), 30);
-        assert_eq!((some[0].x, some[0].y, some[1].x, some[2].turn), (200.0, 66.0, 181.0, 0.0));
+        assert_eq!(t.lay(&[(Lies::Table(None), None); 30], None).len(), 30);
+        assert_eq!((some[0].x, some[0].y, some[1].x), (200.0, 66.0, 181.0));
+        // the others close the gap of the one that is held
+        let hand = [(Lies::Hand, None); 3];
+        let (two, held) = (t.lay(&hand[..2], None), t.lay(&hand, Some(1)));
+        assert_eq!((held[0], held[2]), (two[0], two[1]));
+    }
+
+    #[test]
+    fn a_page_has_its_own_colors() {
+        let c = Colors { table: color("#1D3F66"), ..Default::default() };
+        let text = serde_json::to_string(&c).unwrap();
+        assert_eq!(text, r##"{"table":"#1d3f66"}"##);
+        assert_eq!(serde_json::from_str::<Colors>(&text).unwrap(), c);
+        assert_eq!(serde_json::from_str::<Colors>(r#"{"table":"red","hand":null}"#).unwrap(), Colors::default());
+        assert_eq!((color("abcdef"), color("#abc"), color("+12345")), (Some(0xabcdef), None, None));
+        // whatever the color is, what stands on it can be read
+        for n in 0..4096u32 {
+            let one = (n >> 8 & 15) * 0x110000 | (n >> 4 & 15) * 0x1100 | (n & 15) * 0x11;
+            let c = Colors { table: Some(one), cards: Some(one), ..Default::default() };
+            let (a, b) = c.felt(true);
+            assert!(contrast(c.on_felt(true), a).min(contrast(c.on_felt(true), b)) >= 3.0, "{one:06x}");
+            for lit in [true, false] {
+                let (paper, ink) = c.paper(lit);
+                assert!(contrast(ink, paper) >= 4.0, "{one:06x}");
+            }
+        }
     }
 }

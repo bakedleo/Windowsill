@@ -3,6 +3,7 @@ import { Pick } from "pick.slint";
 import { Look, Icon, Hint, PageTitle, SectionTitle, Tool, ShortcutBox, IconButton } from "look.slint";
 import { Slide } from "slide.slint";
 import { ButtonEditor, StepRow } from "button.slint";
+import { ColorPick, ColorRow } from "color.slint";
 
 export struct IconTile { name: string, image: image }
 // a line of the list: the name of a room, a device, or a card with its controls in the lines below it, two each
@@ -164,6 +165,11 @@ export component PopupPage inherits FocusScope {
     callback show-cards(bool);
     callback take-card(string);
     callback edit-card(string);
+    in property <[ColorRow]> colors;
+    callback set-color(int, color);
+    callback type-color(int, string);
+    callback reset-color(int);
+    property <int> color-open: -1;
     // it is a button of the user's own
     in property <bool> is-button;
     callback new-button();
@@ -606,6 +612,15 @@ export component PopupPage inherits FocusScope {
                     spacing: 4px;
                     Chip { text: "Tiles"; choice: true; on: !root.cards-page; clicked => { root.show-cards(false); } }
                     Chip { text: "Cards"; choice: true; on: root.cards-page; clicked => { root.show-cards(true); } }
+                }
+                if root.cards-page: Text { text: "Colors"; color: Look.text-dim; font-size: 12px; font-weight: 600; }
+                for c[i] in root.colors: ColorPick {
+                    what: c;
+                    open: root.color-open == i;
+                    toggle => { root.color-open = root.color-open == i ? -1 : i; }
+                    pick(to) => { root.set-color(i, to); }
+                    typed(t) => { root.type-color(i, t); }
+                    reset => { root.reset-color(i); }
                 }
                 for c in root.cards: HorizontalLayout {
                     height: 32px;

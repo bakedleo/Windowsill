@@ -2,7 +2,7 @@
 //! which name.
 
 use crate::core::card::Card;
-use crate::core::hand::Held;
+use crate::core::hand::{Colors, Held};
 use crate::core::protocol::Device;
 use serde::{Deserialize, Serialize};
 
@@ -171,6 +171,8 @@ pub struct Page {
     pub as_cards: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cards: Vec<Held>,
+    #[serde(skip_serializing_if = "Colors::is_plain")]
+    pub colors: Colors,
 }
 
 impl Page {

@@ -179,6 +179,11 @@ pub enum Draw {
         slide: Option<(Act, u8, u8, f32)>,
         on: bool,
     },
+    /// The table below the cards, lighter in its middle.
+    Felt {
+        middle: u32,
+        edge: u32,
+    },
     /// A playing card (see hand.rs), turned by so many degrees, and the slider it is for the arrow keys.
     Card {
         id: String,
@@ -1036,11 +1041,12 @@ impl Sheet {
                         }
                     }
                     Draw::Card { id, face, .. } => {
-                        let held = self.carry.as_ref().filter(|c| c.moved && c.id == *id);
+                        let held = self.carry.as_ref().filter(|c| c.moved.is_some() && c.id == *id);
                         let Some(at) = self.card_at(e) else { continue };
                         let at = Spot { x: at.x + dx as f32, y: at.y + (r.top - e.r.top) as f32, ..at };
-                        hand::paint(&g, p, s, held.map_or(face, |c| &c.face), at, held.is_some(), hot && held.is_none());
+                        hand::paint(dc, &g, p, s, held.map_or(face, |c| &c.face), at, hot && held.is_none(), self.rests(id, at));
                     }
+                    Draw::Felt { middle, edge } => hand::felt(dc, (r.left, r.top, w, h), *middle, *edge),
                     // (Windows draws it)
                     Draw::Field => {}
                     Draw::Halo { color, radius } => {
@@ -1116,7 +1122,7 @@ impl Sheet {
                             one(r.top, if p.dark { 0xffffff } else { 0x000000 }, if is(&self.pressed, e) { 34 } else { 16 });
                         }
                     }
-                    Draw::Dashes { color, down } => faces::dashes(&g, s, (r.left, r.top, w, h), *color, *down),
+                    Draw::Dashes { color, down } => faces::dashes(dc, &g, s, (r.left, r.top, w, h), *color, *down),
                     Draw::Ring { color, dot } => faces::ring(&g, s, (r.left, r.top, w, h), *color, *dot),
                     Draw::Glow { color, radius } => g.round_soft(r.left, r.top, w, h, radius * s, *color, 9.0 * s, if p.dark { 0.6 } else { 0.7 }),
                     Draw::Bar(b) => self.bar(&g, e, b, r, hot),

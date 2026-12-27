@@ -53,6 +53,7 @@ impl G {
             let _ = GdipGetImageGraphicsContext(bmp as *mut GpImage, &mut g);
             let _ = GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
             let _ = GdipSetPixelOffsetMode(g, PixelOffsetModeHalf);
+            let _ = GdipSetInterpolationMode(g, InterpolationModeHighQualityBicubic);
             let _ = GdipScaleWorldTransform(g, zoom, zoom, MatrixOrderPrepend);
         }
         G { g, bmp }
@@ -409,7 +410,10 @@ impl G {
             let mut bmp = std::ptr::null_mut();
             let _ = GdipCreateBitmapFromScan0(w, h, w * 4, 0x000E_200B /* PixelFormat32bppPARGB */, Some(px.as_ptr() as *const u8), &mut bmp);
             if !bmp.is_null() {
+                // (nothing to smooth: this is several times as fast)
+                let _ = GdipSetInterpolationMode(self.g, InterpolationModeNearestNeighbor);
                 let _ = GdipDrawImageRectI(self.g, bmp as *mut GpImage, x, y, w, h);
+                let _ = GdipSetInterpolationMode(self.g, InterpolationModeHighQualityBicubic);
                 let _ = GdipDisposeImage(bmp as *mut GpImage);
             }
         }

@@ -1,0 +1,140 @@
+import { LineEdit } from "std-widgets.slint";
+import { Look, Hint, Tool } from "look.slint";
+
+// a color that can be chosen. own: it is not as it comes. text: like #1f5b45. note: said in place of a color
+export struct ColorRow { name: string, color: color, text: string, own: bool, note: string, offers: [color] }
+
+// One color: closed it is a line, open there is everything to choose it with.
+export component ColorPick inherits VerticalLayout {
+    in property <ColorRow> what;
+    in property <bool> open;
+    callback toggle();
+    callback pick(color);
+    callback typed(string);
+    callback reset();
+    // (a grey has no hue: where the mouse was is kept here)
+    property <float> hue;
+    property <float> strength;
+    property <float> light;
+    property <color> mine;
+    property <color> now: what.color;
+    function take() {
+        hue = now.to-hsv().hue;
+        strength = now.to-hsv().saturation;
+        light = now.to-hsv().value;
+        mine = now;
+    }
+    function choose() {
+        mine = hsv(hue, strength, light);
+        pick(mine);
+    }
+    init => { take(); }
+    changed now => { if (now != mine) { take(); } }
+    spacing: 8px;
+
+    Rectangle {
+        height: 32px;
+        accessible-role: button;
+        accessible-label: "Color of " + root.what.name;
+        accessible-value: root.what.text;
+        accessible-expandable: true;
+        accessible-expanded: root.open;
+        accessible-action-default => { root.toggle(); }
+        Rectangle { border-radius: 6px; background: line-ta.has-hover ? Look.nav-hover : transparent; }
+        line-ta := TouchArea { mouse-cursor: pointer; clicked => { root.toggle(); } }
+        HorizontalLayout {
+            padding-left: 6px;
+            spacing: 6px;
+            Text { text: root.what.name; color: Look.text; vertical-alignment: center; horizontal-stretch: 1; min-width: 0; overflow: elide; }
+            if root.what.own: Tool { icon: "\u{E7A7}"; label: "Usual Color"; clicked => { root.reset(); } }
+            if root.what.note != "": Text { text: root.what.note; color: Look.text-dim; vertical-alignment: center; }
+            if root.what.note != "": Rectangle { width: 0px; }
+            if root.what.note == "": VerticalLayout {
+                alignment: center;
+                padding-right: 6px;
+                Rectangle { width: 36px; height: 20px; border-radius: 5px; background: root.what.color; border-width: 1px; border-color: Look.text-faint; }
+            }
+        }
+    }
+    if root.open: VerticalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        padding-bottom: 8px;
+        spacing: 8px;
+        // the usual ones
+        offers := Rectangle {
+            height: 46px;
+            for c[i] in root.what.offers: Rectangle {
+                x: mod(i, 6) * (offers.width - 20px) / 5;
+                y: floor(i / 6) * 26px;
+                width: 20px;
+                height: 20px;
+                border-radius: 5px;
+                background: c;
+                border-width: c == root.now ? 2px : 1px;
+                border-color: c == root.now ? Look.text : Look.text-faint;
+                accessible-role: button;
+                accessible-label: root.what.name + " " + (i + 1);
+                accessible-action-default => { root.pick(c); }
+                TouchArea { mouse-cursor: pointer; clicked => { root.pick(c); } }
+            }
+        }
+        // how strong, and how light
+        Rectangle {
+            height: 96px;
+            border-radius: 6px;
+            clip: true;
+            Rectangle { background: @linear-gradient(90deg, #ffffff 0%, hsv(root.hue, 1, 1) 100%); }
+            Rectangle { background: @linear-gradient(180deg, #00000000 0%, #000000ff 100%); }
+            Rectangle {
+                x: root.strength * parent.width - 7px;
+                y: (1 - root.light) * parent.height - 7px;
+                width: 14px; height: 14px; border-radius: 7px;
+                background: root.now;
+                border-width: 2px;
+                border-color: root.light > 0.6 && root.strength < 0.5 ? #000000 : #ffffff;
+            }
+            TouchArea {
+                function follow() {
+                    root.strength = clamp(self.mouse-x / self.width, 0, 1);
+                    root.light = 1 - clamp(self.mouse-y / self.height, 0, 1);
+                    root.choose();
+                }
+                pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { self.follow(); } }
+                moved => { self.follow(); }
+                // (the page does not scroll below it)
+                scroll-event(e) => { return reject; }
+            }
+        }
+        Rectangle {
+            height: 14px;
+            border-radius: 7px;
+            background: @linear-gradient(90deg, #ff0000 0%, #ffff00 16.7%, #00ff00 33.3%, #00ffff 50%, #0000ff 66.7%, #ff00ff 83.3%, #ff0000 100%);
+            Rectangle {
+                x: root.hue / 360 * (parent.width - 14px);
+                width: 14px; height: 14px; border-radius: 7px;
+                background: hsv(root.hue, 1, 1);
+                border-width: 2px;
+                border-color: #ffffff;
+            }
+            TouchArea {
+                function follow() {
+                    root.hue = clamp((self.mouse-x - 7px) / (self.width - 14px), 0, 1) * 359;
+                    // (white, grey and black look the same in every hue)
+                    if (root.strength < 0.05) { root.strength = 0.6; }
+                    if (root.light < 0.05) { root.light = 0.5; }
+                    root.choose();
+                }
+                pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { self.follow(); } }
+                moved => { self.follow(); }
+            }
+        }
+        code := LineEdit {
+            property <string> given: root.what.text;
+            text: root.what.text;
+            accessible-label: root.what.name + ", as a Code";
+            changed given => { if (!self.has-focus) { self.text = self.given; } }
+            edited(t) => { root.typed(t); }
+        }
+    }
+}

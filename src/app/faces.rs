@@ -270,13 +270,17 @@ fn train(g: &G, s: f32, color: u32, around: u32, window: u32) {
 }
 
 /// Short lines one after the other.
-pub fn dashes(g: &G, s: f32, (x, y, w, h): Spot, color: u32, down: bool) {
+pub fn dashes(dc: HDC, g: &G, s: f32, (x, y, w, h): Spot, color: u32, down: bool) {
     let (long, dash, gap) = (if down { h } else { w }, (5.0 * s).round() as i32, (4.0 * s).round().max(1.0) as i32);
     let mut at = 0;
     while at < long {
         let len = dash.min(long - at);
         let r = if down { (x, y + at, w, len) } else { (x + at, y, len, h) };
-        g.round_rect(r.0, r.1, r.2, r.3, 0.0, color, 255);
+        if color >> 24 == 0 {
+            crate::app::gdi::fill(dc, RECT { left: r.0, top: r.1, right: r.0 + r.2, bottom: r.1 + r.3 }, crate::app::text::colorref(color));
+        } else {
+            g.round_rect(r.0, r.1, r.2, r.3, 0.0, color, 255);
+        }
         at += dash + gap;
     }
 }

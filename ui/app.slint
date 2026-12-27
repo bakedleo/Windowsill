@@ -3,6 +3,7 @@ import { Pick } from "pick.slint";
 import { Look, Icon, Hint, PageTitle, SectionTitle, ShortcutBox } from "look.slint";
 import { PopupPage, CardRow, DesignRow, DesignTile, IconTile, PartRow } from "popup.slint";
 import { StepRow } from "button.slint";
+import { ColorRow } from "color.slint";
 import { Slide, PictureLevels } from "slide.slint";
 import { AutoPage, AutoRow, AutoGroup, AutoKind } from "auto.slint";
 import { AutoLine, AutoField, AutoFrame, AutoChip } from "fields.slint";
@@ -312,6 +313,10 @@ export component SettingsWindow inherits Window {
     callback d-show-cards(bool);
     callback d-take-card(string);
     callback d-edit-card(string);
+    in property <[ColorRow]> d-colors;
+    callback d-set-color(int, color);
+    callback d-type-color(int, string);
+    callback d-reset-color(int);
     in-out property <bool> d-picking;
     in-out property <string> d-icon-filter;
     in property <[IconTile]> d-found;
@@ -776,6 +781,10 @@ export component SettingsWindow inherits Window {
                 show-cards(a) => { root.d-show-cards(a); }
                 take-card(a) => { root.d-take-card(a); }
                 edit-card(a) => { root.d-edit-card(a); }
+                colors: root.d-colors;
+                set-color(a, b) => { root.d-set-color(a, b); }
+                type-color(a, b) => { root.d-type-color(a, b); }
+                reset-color(a) => { root.d-reset-color(a); }
                 room-page(a) => { root.d-room-page(a); }
                 picking <=> root.d-picking;
                 icon-filter <=> root.d-icon-filter;

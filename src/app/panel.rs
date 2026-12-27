@@ -22,7 +22,6 @@ use crate::app::tiles::{grid_size, Mate, Now, TileView};
 use crate::app::ui_queue::{push, Cmd};
 use crate::app::weather::Forecast;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::sync::Arc;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::*;
@@ -893,7 +892,7 @@ impl Panel {
         let e = self.hit(x, y)?;
         let Draw::Card { id, face, .. } = &e.draw else { return None };
         let at = self.card_at(e)?;
-        Some(Carry { id: id.clone(), from: (x, y), was: (at.x, at.y), at, moved: false, face: face.clone() })
+        Some(Carry { id: id.clone(), from: (x, y), was: (at.x, at.y), at, moved: None, face: face.clone() })
     }
 
     fn table(&self) -> Table {
@@ -905,35 +904,52 @@ impl Panel {
         let (table, s, pal) = (self.table(), self.s, self.pal);
         let c = self.sheet.carry.as_mut()?;
         let (dx, dy) = (x - c.from.0, y - c.from.1);
-        if !c.moved && dx.abs().max(dy.abs()) <= (5.0 * s) as i32 {
+        let first = c.moved.is_none();
+        if first && dx.abs().max(dy.abs()) <= (5.0 * s) as i32 {
             return None;
         }
-        c.moved = true;
+        c.moved.get_or_insert_with(mono_ms);
         let (px, py) = table.within((c.was.0 + dx as f32) / s, (c.was.1 + dy as f32) / s);
         let before = table.high(c.at.y / s);
-        c.at = Spot { x: px * s, y: py * s, turn: 0.0 };
+        (c.at.x, c.at.y) = (px * s, py * s);
+        let (at, id) = (c.at, c.id.clone());
         let high = table.high(py);
+        if first {
+            self.gather(Some(id), at);
+        }
         let View::Grid { hand: Some(hand), .. } = &self.state.view else { return None };
+        let c = self.sheet.carry.as_mut()?;
         let card = hand.cards.iter().find(|h| h.id == c.id)?;
         let device = card.device.as_ref()?;
         let level = windowsill::core::tiles::level(device).and(high);
-        c.face = card.face(&pal, high.map_or(Lies::Hand, |_| Lies::Table(level)));
+        c.face = card.face(&pal, &hand.colors, high.map_or(Lies::Hand, |_| Lies::Table(level)));
         (high != before && high.is_some()).then(|| Act::Lay { device: c.id.clone(), across: table.across(px), high, done: false })
+    }
+
+    /// The cards in the hand close the gap of the one that is held, or make room for it again.
+    fn gather(&mut self, held: Option<String>, at: Spot) {
+        let mut was = self.lying();
+        if let View::Grid { hand: Some(hand), .. } = &mut self.state.view {
+            was.extend(hand.held.take().map(|id| (id, at)));
+            hand.held = held;
+        }
+        self.place();
+        if moves() {
+            self.fly(was);
+            unsafe { SetTimer(self.hwnd, FLIP_TIMER, 12, None) };
+        }
     }
 
     /// The held card was let go: from there it goes to its place.
     fn put_down(&mut self, c: Carry) -> Option<Act> {
         let (table, s) = (self.table(), self.s);
-        let was = HashMap::from([(c.id.clone(), c.at)]);
         let r = |v: f32, d: f32| ((v + d) * s) as i32;
         let (x, y) = (c.at.x / s, c.at.y / s);
         let top = self.plan.head as f32 / s;
         self.click_at(RECT { left: r(x, -35.0), top: r(y + top, -49.0), right: r(x, 35.0), bottom: r(y + top, 49.0) });
-        if moves() {
-            let mut all = self.lying();
-            all.extend(was);
-            self.fly(all);
-        }
+        // (from here, not from where it was taken)
+        self.flights.remove(&c.id);
+        self.gather(None, Spot { turn: 0.0, up: 1.0, ..c.at });
         Some(Act::Lay { device: c.id, across: table.across(x), high: table.high(y), done: true })
     }
 
@@ -1197,6 +1213,11 @@ pub fn update(state: State) {
             _ => None,
         };
         p.state = state;
+        // (it is still held)
+        let held = p.carry.as_ref().filter(|c| c.moved.is_some()).map(|c| c.id.clone());
+        if let View::Grid { hand: Some(hand), .. } = &mut p.state.view {
+            hand.held = held;
+        }
         p.pal = frame::palette(&theme::palette(), p.state.style);
         let (was, lay) = (p.standing(), p.lying());
         let old = std::mem::take(&mut p.plan.els);
@@ -1448,11 +1469,9 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     }
                     return moved.then_some(Act::Moved(r.left, r.top));
                 }
-                if let Some(c) = p.carry.take().filter(|c| c.moved) {
+                if let Some(c) = p.carry.take().filter(|c| c.moved.is_some()) {
                     p.pressed = None;
-                    let act = p.put_down(c);
-                    unsafe { SetTimer(p.hwnd, FLIP_TIMER, 12, None) };
-                    return act;
+                    return p.put_down(c);
                 }
                 let was = p.standing();
                 let held = p.held.take();
