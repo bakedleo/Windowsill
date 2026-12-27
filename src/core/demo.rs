@@ -7,7 +7,7 @@ use crate::core::protocol::{Action, Device, FromHome, Hour, Mode, Room, Tilt, We
 use crate::core::settings::{Door, Settings};
 use crate::core::tiles::{first_size, Layout, Page, Size, Tile};
 use crate::core::timers::Told;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -405,7 +405,21 @@ impl Demo {
         });
         let asked = asked.to_lowercase();
         let meant = self.devices.iter().filter(|(_, d)| asked.contains(&d.name.to_lowercase())).max_by_key(|(_, d)| d.name.len()).map(|(id, d)| (id.clone(), d.clone()));
+        let mut changed = vec![];
+        let percent = asked.split_once('%').and_then(|a| a.0.rsplit(' ').next()?.parse::<u8>().ok());
         let text = match meant {
+            _ if asked.contains("cozy") => {
+                for (id, name, data) in [
+                    ("light.ceiling", "turn_on", json!({"brightness": 30})),
+                    ("climate.thermostat", "set_target", json!({"target": 71.0})),
+                    ("light.floor_lamp", "turn_on", json!({"brightness": 45})),
+                    ("fan.ceiling", "set_level", json!({"level": 33})),
+                ] {
+                    out.extend(self.change(id, name, &data));
+                    changed.push(id.to_string());
+                }
+                "It is cozy now. The ceiling light is at 30%, and the thermostat is set to 71°.".into()
+            }
             _ if asked.contains("timer") => {
                 let number = asked.split(|c: char| !c.is_ascii_digit()).find_map(|w| w.parse::<u64>().ok()).unwrap_or(10).clamp(1, 999);
                 let (seconds, unit) = if asked.contains("second") { (number, "second") } else { (number * 60, "minute") };
@@ -413,8 +427,16 @@ impl Demo {
                 out.push(self.timer(name, seconds));
                 format!("Timer set for {number} {unit}{}", if number == 1 { "" } else { "s" })
             }
+            Some((id, d)) if percent.is_some_and(|p| p <= 100) => {
+                let to = percent.unwrap_or(0);
+                let (name, data) = if d.kind == "light" { ("turn_on", json!({"brightness": to})) } else { ("set_level", json!({"level": to})) };
+                out.extend(self.change(&id, name, &data));
+                changed.push(id);
+                format!("I set the {} to {to}%.", d.name.to_lowercase())
+            }
             Some((id, d)) if asked.contains("turn o") => {
                 let on = !asked.contains("turn off");
+                changed.push(id.clone());
                 out.extend(self.change(&id, if on { "turn_on" } else { "turn_off" }, &Value::Null));
                 format!("Turned {} the {}", if on { "on" } else { "off" }, d.name.to_lowercase())
             }
@@ -425,7 +447,10 @@ impl Demo {
             Some((_, d)) if d.text.is_some() => format!("The {} is {} {}", d.name.to_lowercase(), d.text.unwrap_or_default(), d.unit.unwrap_or_default()),
             _ => "This is a made-up home, and I only know a few things. Try turning a light on or off.".into(),
         };
-        out.push(news("answer", text.trim()));
+        out.push(match news("answer", text.trim()) {
+            FromHome::AssistEvent(n) => FromHome::AssistEvent(News { changed, ..n }),
+            other => other,
+        });
         out
     }
 

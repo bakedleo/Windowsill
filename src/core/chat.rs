@@ -1,6 +1,7 @@
 //! What is said to Home Assistant's assistant, and what it answers.
 
 use crate::core::protocol::Device;
+use crate::core::said::{self, Known, Word};
 use serde_json::json;
 
 /// As the integration takes them.
@@ -19,6 +20,9 @@ pub struct Line {
     pub text: String,
     /// It says what went wrong.
     pub bad: bool,
+    /// What is in it about the devices the assistant has set, and those that there is no word about.
+    pub words: Vec<Word>,
+    pub others: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -42,6 +46,8 @@ pub struct News {
     pub first: bool,
     /// The answer is a question itself.
     pub more: bool,
+    /// The devices the assistant has set, from version 0.30 of the integration on.
+    pub changed: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -87,7 +93,7 @@ impl Chat {
     }
 
     fn put(&mut self, mine: bool, text: &str, bad: bool) {
-        self.lines.push(Line { mine, text: text.trim().into(), bad });
+        self.lines.push(Line { mine, text: text.trim().into(), bad, words: vec![], others: vec![] });
         let over = self.lines.len().saturating_sub(MOST);
         self.lines.drain(..over);
     }
@@ -145,6 +151,14 @@ impl Chat {
         self.growing = false;
         self.hearing.clear();
         self.put(false, why, true);
+    }
+
+    /// Finds the words for what the assistant has set in its last answer.
+    pub fn name(&mut self, all: &[Known]) {
+        if let Some(l) = self.lines.last_mut().filter(|l| !l.mine && !l.bad) {
+            l.words = said::place(&l.text, all);
+            l.others = all.iter().map(|k| &k.id).filter(|id| l.words.iter().all(|w| w.id != **id)).cloned().collect();
+        }
     }
 
     pub fn came(&mut self, n: News) -> Then {

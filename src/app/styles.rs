@@ -27,7 +27,7 @@ mod pc;
 use windows::Win32::Foundation::RECT;
 use windowsill::core::appearance::{clear, mix};
 use windowsill::core::glyph;
-use windowsill::core::home::{amount, cover_word, from_level, number, with_unit, word};
+use windowsill::core::home::{amount, cover_word, from_level, number, speeds, with_unit, word};
 use windowsill::core::pc::is_own;
 use windowsill::core::protocol::Action;
 use windowsill::core::tiles::{self, Size, Style};
@@ -331,7 +331,7 @@ fn what<'a>(now: &Now, t: &'a TileView) -> What<'a> {
         }
         "fan" => {
             let now = if on { d.level.unwrap_or(0) } else { 0 };
-            let speeds = cards::speeds(d);
+            let speeds = speeds(d);
             if let Some(i) = speeds.iter().position(|s| on && s.1.abs_diff(now) <= 1) {
                 w.more_words = format!("Speed {} of {}", i + 1, speeds.len());
             }

@@ -1300,6 +1300,7 @@ impl App {
         Some(match d.kind.as_str() {
             "light" => (Action::Brightness(level), true),
             "media_player" | "volume" => (Action::Level(level), true),
+            "climate" | "humidifier" => (Action::Target(from_level(&d, level)?), false),
             "number" | "input_number" => (Action::Target(from_level(&d, level)?), pc_core::is_own(device)),
             // (a motor should not start and stop on the way)
             _ if d.only_tilt().is_some() => (Action::Level(d.only_tilt()?.snap(level)), false),
@@ -1385,7 +1386,10 @@ impl App {
 
     fn on_panel(&mut self, a: Act) {
         self.note = None;
-        if !matches!(a, Act::Assistant | Act::Ask(_) | Act::Listen | Act::StartOver | Act::Mute | Act::Moved(..)) && self.screen == Screen::Assistant {
+        let talk = matches!(a, Act::Assistant | Act::Ask(_) | Act::Listen | Act::StartOver | Act::Mute | Act::Moved(..));
+        // (the words of an answer are controls)
+        let word = matches!(a, Act::Do { .. } | Act::Slide { .. } | Act::Nudge { .. } | Act::Step { .. } | Act::List(_) | Act::Yes | Act::NotNow);
+        if !talk && !word && self.screen == Screen::Assistant {
             self.leave_assistant();
         }
         // (a list closes with what is chosen in it, unless there may be more to choose)
@@ -1466,6 +1470,7 @@ impl App {
                 }
                 self.slide(device, level, done);
             }
+            Act::Nudge { device, up, .. } if self.device(&device).is_some_and(|d| matches!(d.kind.as_str(), "climate" | "humidifier")) => self.step(device, up),
             Act::Nudge { device, level, up } => {
                 let steps = self.device(&device).and_then(|d| d.steps);
                 let level = nudged(level, steps, up);

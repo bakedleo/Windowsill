@@ -8,7 +8,8 @@ import asyncio
 from collections.abc import AsyncGenerator, Callable
 from typing import Any
 
-from homeassistant.core import Context, HomeAssistant, callback
+from homeassistant.const import EVENT_STATE_CHANGED
+from homeassistant.core import Context, Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import chat_session
 from homeassistant.loader import IntegrationNotLoaded, async_get_loaded_integration
 
@@ -34,6 +35,8 @@ _TROUBLE = {
 _NO_ANSWER = "The assistant did not answer"
 
 type Send = Callable[[dict[str, Any]], None]
+# What a PC calls an entity that is shared with it.
+type Shared = Callable[[str], str | None]
 
 
 @callback
@@ -69,6 +72,17 @@ def _local_engine(hass: HomeAssistant, engine_id: str) -> Any:
     return engine if works.startswith("local") else None
 
 
+@callback
+def _acted_on(response: Any) -> list[str]:
+    """Return the entities that an answer of Home Assistant's own commands says it has set."""
+    if not isinstance(response, dict) or response.get("response_type") != "action_done":
+        return []
+    data = response.get("data")
+    done = data.get("success") if isinstance(data, dict) else None
+    targets = [t for t in done or () if isinstance(t, dict) and t.get("type") == "entity"]
+    return [t["id"] for t in targets if isinstance(t.get("id"), str)]
+
+
 async def _pieces(sound: bytes) -> AsyncGenerator[bytes]:
     for at in range(0, len(sound), 32_000):
         yield sound[at : at + 32_000]
@@ -77,10 +91,11 @@ async def _pieces(sound: bytes) -> AsyncGenerator[bytes]:
 class Talk:
     """What a connected PC says to the assistant. One question at a time: a new one ends the one before."""
 
-    def __init__(self, hass: HomeAssistant, send: Send) -> None:
+    def __init__(self, hass: HomeAssistant, send: Send, shared: Shared) -> None:
         """Start without a conversation."""
         self._hass = hass
         self._send = send
+        self._shared = shared
         self._conversation: str | None = None
         self._seq = 0
         self._task: asyncio.Task[None] | None = None
@@ -195,6 +210,14 @@ class Talk:
                 yield piece
 
         hearing: asyncio.Task[None] | None = None
+        context = Context()
+        # The devices the assistant has set, in this order. (A script it runs has the same context.)
+        changed: dict[str, None] = {}
+
+        @callback
+        def set_by_it(event: Event[EventStateChangedData]) -> None:
+            if event.context.id == context.id:
+                changed[event.data["entity_id"]] = None
 
         @callback
         def listened() -> None:
@@ -213,6 +236,11 @@ class Talk:
                 say("heard", text=data["stt_output"]["text"])
             elif event.type is Event.INTENT_PROGRESS:
                 delta = data.get("chat_log_delta") or {}
+                if delta.get("role") == "tool_result":
+                    result = delta.get("result")
+                    changed.update(
+                        dict.fromkeys(_acted_on(result.get("data") if isinstance(result, dict) else None))
+                    )
                 if delta.get("role") == "assistant":
                     say("part", text="", first=True)
                 if isinstance(delta.get("content"), str) and delta.get("role", "assistant") == "assistant":
@@ -221,7 +249,14 @@ class Talk:
                 output = data["intent_output"]
                 self._conversation = output.get("conversation_id")
                 speech = output["response"].get("speech", {}).get("plain", {}).get("speech") or ""
-                say("answer", text=speech, more=output.get("continue_conversation") is True)
+                changed.update(dict.fromkeys(_acted_on(output["response"])))
+                say(
+                    "answer",
+                    text=speech,
+                    more=output.get("continue_conversation") is True,
+                    # (the PC only knows what is shared with it)
+                    changed=[ref for e in changed if (ref := self._shared(e))],
+                )
             elif event.type is Event.ERROR:
                 LOGGER.debug("The assistant: %s", data)
                 say("failed", text=_TROUBLE.get(data.get("code", ""), _NO_ANSWER))
@@ -242,11 +277,12 @@ class Talk:
                 hearing = self._hass.async_create_background_task(
                     self._hear(say, self._heard, pipeline.stt_engine, metadata), "windowsill hearing"
                 )
+        unlisten = self._hass.bus.async_listen(EVENT_STATE_CHANGED, set_by_it)
         try:
             with chat_session.async_get_chat_session(self._hass, self._conversation, context=None) as session:
                 run = PipelineRun(
                     self._hass,
-                    context=Context(),
+                    context=context,
                     pipeline=pipeline,
                     start_stage=PipelineStage.INTENT if text is not None else PipelineStage.STT,
                     end_stage=PipelineStage.INTENT,
@@ -257,5 +293,6 @@ class Talk:
                     validate=True
                 )
         finally:
+            unlisten()
             if hearing is not None:
                 hearing.cancel()

@@ -15,7 +15,7 @@ use std::sync::Arc;
 use windows::Win32::Foundation::RECT;
 use windowsill::core::appearance::{clear, mix};
 use windowsill::core::glyph;
-use windowsill::core::home::{number, reading, with_unit, word};
+use windowsill::core::home::{number, reading, speeds, with_unit, word};
 use windowsill::core::pc::is_own;
 use windowsill::core::protocol::{Action, Device};
 use windowsill::core::tiles::{self, Size, Style};
@@ -189,7 +189,7 @@ pub fn brief(d: &Device) -> String {
             if level == 0 {
                 return "Off".into();
             }
-            cards::speeds(d).into_iter().find(|s| s.1.abs_diff(level) <= 1).map(|s| s.0).unwrap_or_else(|| format!("{level}%"))
+            speeds(d).into_iter().find(|s| s.1.abs_diff(level) <= 1).map(|s| s.0).unwrap_or_else(|| format!("{level}%"))
         }
         "media_player" => d.title.clone().unwrap_or_else(|| word(d)),
         "cover" | "valve" if d.state.as_deref() == Some("open") && d.only_tilt().is_none() => match d.level {
@@ -887,7 +887,7 @@ impl Maker {
                 }
             }
             "fan" => {
-                let steps = cards::speeds(d);
+                let steps = speeds(d);
                 let area = if d.modes.is_empty() { all } else { first };
                 if !d.modes.is_empty() {
                     self.drop(l, second, "", &d.mode.as_ref().map_or_else(|| "Mode".into(), |_| crate::app::pctiles::chosen(d)), list);

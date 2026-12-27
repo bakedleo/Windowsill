@@ -170,6 +170,13 @@ pub enum Draw {
         graph: Arc<Graph>,
         color: u32,
     },
+    /// Behind a word of a text that is a control: its line is filled as far as its slider is.
+    Word {
+        color: u32,
+        /// The slider, where it stands, its low end, and how many pixels the mouse goes for all of it.
+        slide: Option<(Act, u8, u8, f32)>,
+        on: bool,
+    },
     /// Where the text field goes.
     Field,
     /// Behind the microphone button while it listens: grows with the voice.
@@ -520,8 +527,9 @@ impl Sheet {
     /// Where a slider is drawn.
     fn stands(&self, e: &El) -> f32 {
         let Some((device, level)) = slider(e) else {
-            return match e.draw {
-                Draw::Level { level, .. } | Draw::Slider { level, .. } | Draw::Bar(Bar { level, .. }) => level as f32,
+            return match &e.draw {
+                Draw::Level { level, .. } | Draw::Slider { level, .. } | Draw::Bar(Bar { level, .. }) => *level as f32,
+                Draw::Word { slide: Some((act, level, ..)), .. } => self.held.filter(|_| self.pressed.as_ref().is_some_and(|p| same(p, act))).unwrap_or(*level as f32),
                 _ => 0.0,
             };
         };
@@ -619,6 +627,10 @@ impl Sheet {
     pub fn click(&self, x: i32, y: i32) -> Option<Click> {
         let bar = |e: &El| matches!(e.draw, Draw::Level { .. } | Draw::Bar(_));
         let e = self.at(x, y).find(|e| !matches!(e.draw, Draw::Spot))?;
+        if let Draw::Word { slide, .. } = &e.draw {
+            let slide = slide.as_ref().map(|(act, _, low, far)| (act.clone(), Grip { from: (x, y), level: self.stands(e), far: (far * self.s, 0.0), low: *low as f32 }));
+            return Some(Click { act: e.act.clone(), r: self.spot(e), slide });
+        }
         let on = if bar(e) {
             Some(e)
         } else if matches!(e.draw, Draw::Zone { .. }) {
@@ -979,6 +991,27 @@ impl Sheet {
                     Draw::Icon { name, color, size } => {
                         let px = glyph::premultiplied(name, *size as u32, 1.0, *color);
                         g.image(&px, *size, *size, r.left + (w - size) / 2, r.top + (h - size) / 2);
+                    }
+                    Draw::Word { color, slide, on } => {
+                        let held = matches!((&self.pressed, slide), (Some(a), Some((b, ..))) if self.held.is_some() && same(a, b));
+                        g.round_rect(r.left, r.top, w, h, 5.0 * s, clear(*color, if held || hot { 0.28 } else { 0.13 }), 255);
+                        let line = (2.0 * s).round().max(1.0) as i32;
+                        let (x, wide) = (r.left + (3.0 * s) as i32, w - 2 * (3.0 * s) as i32);
+                        let far = match slide {
+                            Some(_) => (wide as f32 * self.stands(e) / 100.0).round() as i32,
+                            None => {
+                                if *on {
+                                    wide
+                                } else {
+                                    0
+                                }
+                            }
+                        };
+                        for (len, k) in [(wide, 0.35), (far, 1.0)] {
+                            if len > 0 {
+                                g.round_rect(x, r.bottom - line, len, line, 0.0, clear(*color, k), 255);
+                            }
+                        }
                     }
                     // (Windows draws it)
                     Draw::Field => {}

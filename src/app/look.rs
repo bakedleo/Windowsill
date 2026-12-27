@@ -120,6 +120,15 @@ fn until(c: u32, to: u32, on: u32, least: f32) -> u32 {
     (0..=20).map(|i| mix(c, to, i as f32 / 20.0)).find(|c| contrast(on, *c) >= least).unwrap_or(to)
 }
 
+/// The color of a word that is a control, on a surface of this color.
+pub fn word(p: &Palette, (a, b): (u32, u32), on: u32) -> u32 {
+    if p.dark {
+        until(tone(a), WHITE, on, 5.0)
+    } else {
+        until(tone(b), 0x000000, on, 4.8)
+    }
+}
+
 /// The palette with another color for what is chosen.
 pub fn in_its_color(p: &Palette, c: u32) -> Palette {
     Palette { accent: c, on_accent: if contrast(WHITE, c) >= 4.5 { WHITE } else { INK }, ..*p }

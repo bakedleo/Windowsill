@@ -53,7 +53,7 @@ class Connection(PcLink):
         self._rooms_due = True
         self._devices_due: dict[str, None] = {}
         self._commands: set[asyncio.Task[None]] = set()
-        self._talk = Talk(self._hass, self._say)
+        self._talk = Talk(self._hass, self._say, lambda entity_id: self._by_entity.get(entity_id))
         self._outbox = Outbox(self._wake.set)
         self._watches = Watches(self._hass, self._outbox, self._say)
         self._speech = Speech(self._hass, self._outbox)

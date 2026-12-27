@@ -9,7 +9,7 @@ use crate::app::theme::Palette;
 use std::sync::Arc;
 use windowsill::core::appearance::{clear, mix};
 use windowsill::core::glyph;
-use windowsill::core::home::{amount, cover_word, number, reading, short_name, to_level, with_unit, word};
+use windowsill::core::home::{amount, cover_word, number, reading, short_name, speeds, to_level, with_unit, word};
 use windowsill::core::protocol::{Action, Device};
 use windowsill::core::tiles;
 
@@ -167,19 +167,6 @@ pub fn sub(d: &Device) -> String {
 
 fn mode_name(d: &Device, id: &str) -> String {
     d.modes.iter().find(|m| m.id == id).map(|m| m.name.clone()).unwrap_or_else(|| id.into())
-}
-
-/// Speeds with a button each, for a fan that has only a few.
-pub fn speeds(d: &Device) -> Vec<(String, u8)> {
-    let n = d.steps.unwrap_or(100);
-    let names: &[&str] = match n {
-        2 => &["Low", "High"],
-        3 => &["Low", "Medium", "High"],
-        4 => &["1", "2", "3", "4"],
-        _ => return vec![],
-    };
-    // (rounded down, as Home Assistant names them: 33, 66, 100)
-    names.iter().enumerate().map(|(i, l)| (l.to_string(), (100 * (i as u32 + 1) / n) as u8)).collect()
 }
 
 /// How a button looks.

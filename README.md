@@ -83,7 +83,11 @@ to know or have done, or press the microphone and speak. Your words appear while
 goes off when you stop. Answers to spoken questions are read aloud, and if the assistant asks something back, the
 microphone goes on again. See [Assistant](#assistant) for how to turn it on.
 
-<p><img src="docs/assistant.png" alt="The assistant: questions on the right, answers on the left, a field to type in and a microphone below" width="280"></p>
+When the assistant has set something, its answer stays in touch with the devices: "The ceiling light is at **70%**" shows
+how bright the light is now. Drag such a word left or right to change it, or click it to turn the device on or off. What
+the answer does not mention is listed below it. This works for the devices shared with this PC.
+
+<p><img src="docs/assistant.png" alt="The assistant: questions on the right, answers with the values of devices as controls on the left, a field to type in and a microphone below" width="280"></p>
 
 It does lights, fans, switches, thermostats, humidifiers, media players, covers, valves, locks, vacuums,
 scenes, scripts, buttons, lists, numbers, on/off helpers and sensors. Fifteen icons, each with a color

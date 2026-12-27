@@ -369,6 +369,19 @@ pub fn at_step(level: u8, steps: Option<u32>) -> u8 {
     }
 }
 
+/// Speeds with a button each, for a fan that has only a few.
+pub fn speeds(d: &Device) -> Vec<(String, u8)> {
+    let n = d.steps.unwrap_or(100);
+    let names: &[&str] = match n {
+        2 => &["Low", "High"],
+        3 => &["Low", "Medium", "High"],
+        4 => &["1", "2", "3", "4"],
+        _ => return vec![],
+    };
+    // (rounded down, as Home Assistant names them: 33, 66, 100)
+    names.iter().enumerate().map(|(i, l)| (l.to_string(), (100 * (i as u32 + 1) / n) as u8)).collect()
+}
+
 /// The next level up or down: the next speed of a fan with a few.
 pub fn nudged(level: u8, steps: Option<u32>, up: bool) -> u8 {
     let far = steps.filter(|n| *n > 0).map_or(5, |n| (100 / n).clamp(5, 100) as u8);

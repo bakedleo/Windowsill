@@ -148,6 +148,23 @@ pub struct Talk {
     pub voice: bool,
     /// What could be asked.
     pub ideas: Vec<String>,
+    /// For each line the devices in it that can be set there.
+    pub live: Vec<Vec<LiveWord>>,
+}
+
+/// The value of a device in an answer of the assistant. It can be clicked, and dragged like a slider.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveWord {
+    /// Where it is in the text. None: below it, with the name.
+    pub at: Option<std::ops::Range<usize>>,
+    pub name: String,
+    pub text: String,
+    /// (as for its tile)
+    pub hue: (u32, u32),
+    pub tap: Option<Act>,
+    /// The slider, where it stands, its low end, and how many pixels the mouse goes for all of it.
+    pub slide: Option<(Act, u8, u8, f32)>,
+    pub on: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -351,7 +368,16 @@ impl Maker {
         let most = w * 0.84;
         let mine = mix(p.bg, p.accent, if p.dark { 0.4 } else { 0.24 });
         let mut y = 4.0;
-        for l in &talk.lines {
+        let last = talk.live.iter().rposition(|l| l.iter().any(|w| w.slide.is_some()));
+        for (i, l) in talk.lines.iter().enumerate() {
+            if let Some(live) = talk.live.get(i).filter(|l| !l.is_empty()) {
+                y += self.answer(p, &l.text, live, y, most) + 8.0;
+                if last == Some(i) {
+                    self.text(24.0, y - 5.0, w - 10.0, 16.0, "Drag a colored word to change it.", 11.0, 400, p.text_dim);
+                    y += 16.0;
+                }
+                continue;
+            }
             let lines = text::wrap(&l.text, f, self.px(most - 26.0), 200);
             let wide = lines.iter().map(|t| measure(t, f)).max().unwrap_or(0) as f32 / self.s;
             let (bw, bh) = ((wide + 28.0).min(most), LINE * lines.len() as f32 + 16.0);
@@ -833,6 +859,9 @@ impl Panel {
 
     /// What moves the slider `e` is, or the one that covers this tile.
     fn slider(&self, e: &El) -> Option<Act> {
+        if let Draw::Word { slide, .. } = &e.draw {
+            return slide.as_ref().map(|s| s.0.clone());
+        }
         let mut here = self.plan.els.iter().filter(|b| b.r == e.r && b.zone == e.zone);
         here.find_map(|b| b.act.clone().filter(|a| matches!(a, Act::Slide { .. })))
     }

@@ -14,6 +14,7 @@ mod app {
     pub mod assistant;
     pub mod auto;
     pub mod autoedit;
+    pub mod bubble;
     pub mod buttons;
     pub mod camera;
     pub mod camwin;

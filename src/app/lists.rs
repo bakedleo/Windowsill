@@ -10,7 +10,7 @@ use crate::app::theme::Palette;
 use crate::app::tiles::{can, Mate};
 use windowsill::core::appearance::mix;
 use windowsill::core::card::{Card, ALL, POWER};
-use windowsill::core::home::{amount, middle, TOGETHER};
+use windowsill::core::home::{amount, middle, speeds, TOGETHER};
 use windowsill::core::pc::{self, is_own};
 use windowsill::core::protocol::{Action, Device};
 
@@ -114,7 +114,7 @@ pub fn of_device(id: &str, d: &Device, mates: &[Mate], together: Option<u8>) -> 
         }
         "fan" => {
             if can(d, "level") {
-                let speeds = cards::speeds(d);
+                let speeds = speeds(d);
                 out.push(head("Speed"));
                 out.push(levels(id, if speeds.is_empty() { quarters() } else { speeds }, d.level.filter(|_| on), Action::Level));
             }

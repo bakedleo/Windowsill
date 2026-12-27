@@ -1530,6 +1530,7 @@ async def test_assistant_typed_and_spoken(s, pc):
     answer = (await until_over(pc))[-1]
     assert (answer["event"], answer["seq"]) == ("answer", 5), answer
     assert answer["text"]
+    assert answer["changed"] == []
     await s.home.wait_state("light.plain_light", "on")
     await s.home.call("light.turn_off", "light.plain_light")
     # not a question
@@ -1544,6 +1545,7 @@ async def test_assistant_typed_and_spoken(s, pc):
     assert {e["seq"] for e in events} == {7}
     assert [e["text"] for e in events if e["event"] == "heard"] == ["Turn on the heater"]
     assert events[-1]["event"] == "answer", events
+    assert events[-1]["changed"] == [s.ids["switch.heater"]]
     await s.home.wait_state("switch.heater", "on")
     await s.home.call("switch.turn_off", "switch.heater")
     # what was understood so far comes while somebody is still speaking
@@ -1576,6 +1578,36 @@ async def test_assistant_typed_and_spoken(s, pc):
     assert await pc.read("assist") == nothing
     await pc.ws.send_json({"type": "assist", "seq": 12, "text": "Turn on the Plain Light"})
     assert (await until_over(pc))[-1]["event"] == "failed"
+
+
+async def test_what_the_assistant_changed(s, pc):
+    await allow_assistant(s, True)
+
+    async def ask(seq: int, text: str) -> dict:
+        await pc.ws.send_json({"type": "assist", "seq": seq, "text": text, "fresh": True})
+        answer = (await until_over(pc))[-1]
+        assert answer["event"] == "answer", answer
+        return answer
+
+    heater = s.ids["switch.heater"]
+    try:
+        assert (await ask(50, "Turn on the heater"))["changed"] == [heater]
+        # one that is on already is one of them
+        assert (await ask(51, "Turn on the heater"))["changed"] == [heater]
+        # a question is not
+        assert (await ask(52, "Is the heater on?"))["changed"] == []
+        await s.home.call("switch.turn_off", "switch.heater")
+        # what a script does for it
+        await s.home.ws(
+            type="homeassistant/expose_entity",
+            assistants=["conversation"],
+            entity_ids=["script.cozy_evening"],
+            should_expose=True,
+        )
+        assert heater in (await ask(53, "Run Cozy evening"))["changed"]
+    finally:
+        await s.home.call("switch.turn_off", "switch.heater")
+        await allow_assistant(s, False)
 
 
 async def test_speech(s, pc):

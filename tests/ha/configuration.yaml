@@ -49,6 +49,10 @@ script:
     alias: Good night
     sequence:
       - { action: input_boolean.turn_on, target: { entity_id: input_boolean.script_ran } }
+  cozy_evening:
+    alias: Cozy evening
+    sequence:
+      - { action: switch.turn_on, target: { entity_id: switch.heater } }
 climate:
   - platform: test_player
   - platform: generic_thermostat

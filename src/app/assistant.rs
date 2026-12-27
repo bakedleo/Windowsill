@@ -1,13 +1,20 @@
 //! Talking to Home Assistant's assistant: by text, with the microphone, and after "Okay Nabu".
 
+use crate::app::cards::switch;
 use crate::app::field;
-use crate::app::panel::{self, Talk};
+use crate::app::lists::List;
+use crate::app::look;
+use crate::app::panel::{self, Act, LiveWord, Talk};
 use crate::app::state::{App, Screen};
 use crate::app::sys;
+use crate::app::theme;
+use crate::app::tiles::{click, is_active};
 use crate::app::ui::s;
 use crate::SettingsWindow;
-use windowsill::core::chat::{ideas, Doing, News, Then};
-use windowsill::core::protocol;
+use windowsill::core::chat::{ideas, Doing, Line, News, Then};
+use windowsill::core::home::short_name;
+use windowsill::core::protocol::{self, Action};
+use windowsill::core::said::{self, Known, Tap, Word};
 use windowsill::core::settings::Bar;
 
 /// The number of its shortcut, among those of the icons.
@@ -58,7 +65,50 @@ impl App {
         } else {
             vec![]
         };
-        Talk { lines: self.chat.lines.clone(), doing: self.chat.doing, hearing: self.chat.hearing.clone(), voice: self.assistant().1, ideas }
+        let live = self.chat.lines.iter().map(|l| self.live_words(l)).collect();
+        Talk { live, lines: self.chat.lines.clone(), doing: self.chat.doing, hearing: self.chat.hearing.clone(), voice: self.assistant().1, ideas }
+    }
+
+    /// The devices in a line that can be set there, as they are now.
+    fn live_words(&self, l: &Line) -> Vec<LiveWord> {
+        if !self.is_online() {
+            return vec![];
+        }
+        let p = theme::palette();
+        let words = l.words.iter().map(|w| (&w.id, Some(w))).chain(l.others.iter().map(|id| (id, None)));
+        let live = |(id, word): (&String, Option<&Word>)| {
+            let d = self.device(id).filter(said::has_value)?;
+            let of = |action: Action| Act::Do { device: id.clone(), action };
+            let tap = match word.map_or(Tap::Click, |w| w.tap(&d)) {
+                Tap::Switch => switch(&d).map(|on| of(if on { Action::Off } else { Action::On })).or_else(|| click(id, &d)),
+                Tap::Click => click(id, &d),
+                Tap::List => Some(Act::List(List::Device(id.clone()))),
+            };
+            let slide = said::slide(&d).filter(|_| word.is_none_or(Word::slides));
+            Some(LiveWord {
+                at: word.map(|w| w.at.clone()),
+                name: self.name_of(id, &d),
+                text: word.map_or_else(|| said::value(&d), |w| w.now(&d)),
+                hue: look::hues(&p, id, &d),
+                tap,
+                slide: slide.map(|(level, low, far)| (Act::Slide { device: id.clone(), level, done: false }, level, low, far)),
+                on: is_active(&d),
+            })
+        };
+        words.filter_map(live).collect()
+    }
+
+    /// What the assistant has set, for the answer that says so.
+    fn known(&self, ids: &[String]) -> Vec<Known> {
+        let one = |id: &String| {
+            let device = self.device(id).filter(said::has_value)?;
+            let (name, room) = (self.name_of(id, &device), self.room_of(id).unwrap_or(""));
+            let mut names = vec![name.clone(), device.name.clone()];
+            names.push(short_name(&device.name, room).into());
+            names.push(format!("{room} {name}"));
+            Some(Known { id: id.clone(), names, device })
+        };
+        ids.iter().filter_map(one).collect()
     }
 
     /// Turns the listening for the words on or off, after anything it depends on has changed.
@@ -214,10 +264,14 @@ impl App {
     }
 
     pub(super) fn assistant_news(&mut self, n: News) {
+        let changed = n.changed.clone();
         match self.chat.came(n) {
             Then::Nothing => {}
             Then::MicOff => self.ears.hush(false),
             Then::Over { spoken, answer, more } => {
+                if answer.is_some() {
+                    self.chat.name(&self.known(&changed));
+                }
                 self.ears.hush(false);
                 let seen = self.screen == Screen::Assistant && panel::is_open();
                 self.follow_up = spoken && more && seen;
