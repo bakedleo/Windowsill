@@ -17,7 +17,9 @@ pub const EACH: f32 = 74.0;
 pub const CARD: f32 = 62.0;
 const EDGE: f32 = 20.0;
 /// From a card to the middle of its socket.
-const BESIDE: f32 = 25.0;
+const BESIDE: f32 = 15.0;
+/// So far from a card its socket can be taken: it is much smaller than that.
+const GRIP: f32 = 44.0;
 /// So many boxes a cable has room for; more of them are put together.
 pub const MOST_MARKS: usize = 3;
 
@@ -263,7 +265,7 @@ impl Lay {
         let (s, c) = (self.socket(left, i), self.corner(left, i));
         // (from the card to a little past it, so that it is easy to take)
         let beside = if left { at.0 - c.0 - self.card } else { c.0 - at.0 };
-        if (s.0 - at.0).hypot(s.1 - at.1) <= 22.0 || (0.0..=BESIDE).contains(&beside) && (s.1 - at.1).abs() <= 22.0 {
+        if (0.0..=GRIP).contains(&beside) && (s.1 - at.1).abs() <= 22.0 {
             return Some(Spot::Socket(left, i));
         }
         let on = (c.0..=c.0 + self.card).contains(&at.0) && (c.1..=c.1 + CARD).contains(&at.1);

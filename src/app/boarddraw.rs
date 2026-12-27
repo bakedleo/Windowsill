@@ -164,14 +164,18 @@ impl Canvas<'_> {
 
     pub fn socket(&mut self, at: Point, dark: bool, goal: bool) {
         let z = self.zoom;
-        let (x, y) = (at.0 * z, at.1 * z);
-        let g = self.g();
         if goal {
-            g.light(x, y, 34.0 * z, turned(0xffffff), if dark { 0.5 } else { 0.95 });
+            self.g().light(at.0 * z, at.1 * z, 30.0 * z, turned(0xffffff), if dark { 0.5 } else { 0.95 });
         }
-        g.circle(x, y, 16.5 * z, turned(if dark { 0x0a0e10 } else { 0x8b979d }));
-        g.circle(x, y, 13.0 * z, turned(if dark { 0x3e4b53 } else { 0xeef2f4 }));
-        g.circle(x, y, 7.5 * z, turned(0x0a0e10));
+        self.ring(at, if dark { 0x5f6f79 } else { 0x8b979d }, dark);
+    }
+
+    /// The end of a cable, or a place for one.
+    fn ring(&mut self, at: Point, color: u32, dark: bool) {
+        let z = self.zoom;
+        let g = self.g();
+        g.circle(at.0 * z, at.1 * z, 7.5 * z, turned(color));
+        g.circle(at.0 * z, at.1 * z, 4.6 * z, turned(if dark { 0x1a2025 } else { 0xf4f7f8 }));
     }
 
     /// The light around a card that is so now. It lies below all cards.
@@ -226,17 +230,14 @@ impl Canvas<'_> {
         for (ropes, color, chosen) in all {
             let ropes: Vec<Vec<Point>> = ropes.iter().map(|r| r.iter().map(|p| (p.0 * z, p.1 * z)).collect()).collect();
             let edge = if *chosen { c.text } else { mix(c.board, 0x000000, 0.38) };
-            for (color, wide) in [(edge, if *chosen { 13.5 } else { 11.0 }), (*color, 8.0), (mix(*color, 0xffffff, 0.42), 2.0)] {
+            for (color, wide) in [(edge, if *chosen { 7.5 } else { 5.0 }), (*color, 3.0)] {
                 ropes.iter().for_each(|r| g.rope(r, turned(color), wide * z));
             }
         }
     }
 
-    pub fn plug(&mut self, at: Point, color: u32) {
-        let z = self.zoom;
-        let g = self.g();
-        g.circle(at.0 * z, at.1 * z, 11.0 * z, turned(color));
-        g.circle((at.0 - 2.8) * z, (at.1 - 3.4) * z, 3.0 * z, turned(mix(color, 0xffffff, 0.6)));
+    pub fn plug(&mut self, at: Point, color: u32, c: &Colors) {
+        self.ring(at, color, c.dark);
     }
 
     pub fn tag(&mut self, t: &Tag, c: &Colors) {
@@ -313,10 +314,10 @@ impl Canvas<'_> {
 
     /// Where triggers meet: how they belong together.
     pub fn join(&mut self, word: &str, at: Point, color: u32, over: bool, c: &Colors) {
-        let (w, h) = (46.0, 28.0);
+        let (w, h) = (40.0, 22.0);
         self.plate((at.0 - w / 2.0, at.1 - h / 2.0 + 2.5, w, h), 14.0, mix(c.board, 0x000000, 0.35), None);
-        self.plate((at.0 - w / 2.0, at.1 - h / 2.0, w, h), 14.0, if over { mix(INK, 0xffffff, 0.16) } else { INK }, Some((color, 2.4)));
-        self.words(word, at, 12.0, 700, 0xffffff);
+        self.plate((at.0 - w / 2.0, at.1 - h / 2.0, w, h), 14.0, if over { mix(INK, 0xffffff, 0.16) } else { INK }, Some((color, 1.8)));
+        self.words(word, at, 11.0, 700, 0xffffff);
     }
 
     /// What a box is, on a small plate below it.
@@ -340,13 +341,13 @@ impl Canvas<'_> {
     pub fn spark(&mut self, at: Point) {
         let z = self.zoom;
         let g = self.g();
-        g.light(at.0 * z, at.1 * z, 36.0 * z, turned(0xfff3c0), 0.95);
-        g.circle(at.0 * z, at.1 * z, 7.0 * z, turned(0xffffff));
+        g.light(at.0 * z, at.1 * z, 30.0 * z, turned(0xfff3c0), 0.95);
+        g.circle(at.0 * z, at.1 * z, 5.0 * z, turned(0xffffff));
     }
 
     pub fn dot(&mut self, at: Point) {
         let z = self.zoom;
-        self.g().circle(at.0 * z, at.1 * z, 7.0 * z, turned(NO));
+        self.g().circle(at.0 * z, at.1 * z, 5.0 * z, turned(NO));
     }
 }
 

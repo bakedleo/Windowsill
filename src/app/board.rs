@@ -231,10 +231,10 @@ struct Hung {
 fn paint(to: &mut Canvas, all: &[&Hung], c: &Colors) {
     let ropes: Vec<_> = all.iter().map(|h| h.rope.clone()).collect();
     to.ropes(&ropes, c);
-    all.iter().flat_map(|h| &h.plugs).for_each(|p| to.plug(p.0, p.1));
+    all.iter().flat_map(|h| &h.plugs).for_each(|p| to.plug(p.0, p.1, c));
     for (at, color, over) in all.iter().filter_map(|h| h.splitter) {
         to.socket(at, c.dark, over);
-        to.plug(at, color);
+        to.plug(at, color, c);
     }
     all.iter().filter_map(|h| h.off).for_each(|at| to.join("OFF", at, 0x8b979d, false, c));
     all.iter().flat_map(|h| &h.tags).for_each(|t| to.tag(t, c));
