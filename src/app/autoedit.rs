@@ -278,6 +278,8 @@ pub fn wire(w: &SettingsWindow) {
     w.on_a_bay_try(move || e(AutoAct::Bay(BayAct::Try)));
     w.on_a_bay_open(move || e(AutoAct::Bay(BayAct::Open)));
     w.on_a_bay_turn(move |on| e(AutoAct::Bay(BayAct::On(on))));
+    w.on_a_bay_ends(move |on| e(AutoAct::Bay(BayAct::Ends(on))));
+    w.on_a_bay_only(move |on| e(AutoAct::Bay(BayAct::Only(on))));
     w.on_a_unplug(move || e(AutoAct::Bay(BayAct::Unplug)));
     w.on_a_bay_delete(move || e(AutoAct::Bay(BayAct::Delete)));
     w.on_a_bay_close(move || e(AutoAct::Bay(BayAct::Close)));
@@ -333,6 +335,8 @@ fn heading(p: &Part, slot: Slot) -> String {
     match (p.kind.as_str(), slot) {
         ("any", _) => "Any of These Is True".into(),
         ("not", _) => "None of These Is True".into(),
+        ("wait", Slot::Ifs) => "Wait Only If".into(),
+        ("same", Slot::OptThen(i)) => format!("Branch {}", i + 1),
         ("repeat", Slot::Ifs) => if p.is == "while" { "While" } else { "Until" }.into(),
         ("repeat", _) => "Actions".into(),
         ("choose", Slot::Other) => "If None Matches".into(),
@@ -453,7 +457,7 @@ impl Draw<'_> {
         for slot in slots.into_iter().filter(|_| open) {
             let place = Place { of: p.no, slot };
             // (the two lists of an option are in one outline)
-            let (begins, ends) = (!matches!(slot, Slot::OptThen(_)), !matches!(slot, Slot::OptIfs(_)));
+            let (begins, ends) = (p.kind == "same" || !matches!(slot, Slot::OptThen(_)), !matches!(slot, Slot::OptIfs(_)));
             if slot == Slot::Other && p.kind == "choose" {
                 self.add_option(p);
             }
@@ -462,6 +466,7 @@ impl Draw<'_> {
             }
             let option = match slot {
                 Slot::OptIfs(i) if p.options.len() > 1 => i as i32,
+                Slot::OptThen(i) if p.kind == "same" && p.options.len() > 1 => i as i32,
                 _ => -1,
             };
             let line = AutoLine { kind: HEADING, title: s(&heading(p, slot)), option, pad_top: if begins { 4 } else { 0 }, pad_bottom: 4, ..self.blank() };
@@ -471,12 +476,15 @@ impl Draw<'_> {
                 self.close();
             }
         }
+        if p.kind == "same" && open {
+            self.add_option(p);
+        }
         self.close();
     }
 
     fn add_option(&mut self, p: &Part) {
         if p.options.len() < MOST_OPTIONS {
-            let line = AutoLine { kind: ADD_OPTION, title: s("Add Option"), ..self.blank() };
+            let line = AutoLine { kind: ADD_OPTION, title: s(if p.kind == "same" { "Add Branch" } else { "Add Option" }), ..self.blank() };
             self.line(line, At { kind: ADD_OPTION, no: 0, place: Place { of: p.no, slot: Slot::OptIfs(p.options.len()) }, index: 0 }, false);
         }
     }
@@ -1022,7 +1030,8 @@ impl App {
                     match usize::try_from(i) {
                         Ok(i) if i < p.options.len() => {
                             p.options.remove(i);
-                            self.gone("The option was deleted.".into(), Before::Draft(was));
+                            let what = if p.kind == "same" { "branch" } else { "option" };
+                            self.gone(format!("The {what} was deleted."), Before::Draft(was));
                         }
                         Err(_) if p.options.len() < MOST_OPTIONS => p.options.push(Default::default()),
                         _ => {}

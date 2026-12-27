@@ -350,6 +350,8 @@ export component AutoPage inherits Rectangle {
     callback bay-try();
     callback bay-open();
     callback bay-turn(bool);
+    callback bay-ends(bool);
+    callback bay-only(bool);
     callback unplug();
     callback bay-delete();
     callback bay-close();
@@ -554,6 +556,8 @@ export component AutoPage inherits Rectangle {
                 try => { root.bay-try(); }
                 open => { root.bay-open(); }
                 turn(on) => { root.bay-turn(on); }
+                ends(on) => { root.bay-ends(on); }
+                only(on) => { root.bay-only(on); }
                 join(j) => { root.join(j); }
                 unplug => { root.unplug(); }
                 delete => { root.bay-delete(); }

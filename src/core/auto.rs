@@ -125,6 +125,9 @@ pub struct Part {
     /// The number of the trigger that has to have started it. 0: not chosen.
     #[serde(skip_serializing_if = "is_zero")]
     pub by: u32,
+    /// Of a wait: it ends, and with it what comes after it, once what the trigger waited for is no longer so.
+    #[serde(skip_serializing_if = "is_false")]
+    pub ends: bool,
     /// What is to be remembered.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub what: Vec<Thing>,
@@ -260,7 +263,10 @@ impl Part {
     /// The lists it has, in the order they are shown.
     pub fn slots(&self) -> Vec<Slot> {
         match self.kind.as_str() {
-            "any" | "not" => vec![Slot::Ifs],
+            "any" | "not" | "only" => vec![Slot::Ifs],
+            // (it waits only if these are met)
+            "wait" if !self.ifs.is_empty() => vec![Slot::Ifs],
+            "same" => (0..self.options.len()).map(Slot::OptThen).collect(),
             "if" => vec![Slot::Ifs, Slot::Then, Slot::Other],
             "choose" => (0..self.options.len()).flat_map(|i| [Slot::OptIfs(i), Slot::OptThen(i)]).chain([Slot::Other]).collect(),
             "repeat" if self.is == "times" => vec![Slot::Then],
@@ -307,7 +313,7 @@ impl Part {
         }
     }
 
-    fn holds(&self, no: u32) -> bool {
+    pub fn holds(&self, no: u32) -> bool {
         let mut found = false;
         self.each(&mut |p| found |= p.no == no);
         found
@@ -357,6 +363,65 @@ impl Rule {
             Join::Any
         } else {
             self.join
+        }
+    }
+
+    /// What of it matters when it runs: without any names.
+    pub fn bare(&self) -> Rule {
+        let mut r = Rule { name: String::new(), group: String::new(), ..self.clone() };
+        for p in r.when.iter_mut().chain(&mut r.ifs).chain(&mut r.then) {
+            p.each_mut(&mut |p| (p.card, p.called) = (0, String::new()));
+        }
+        r
+    }
+
+    /// Makes its actions go at the same time, each in a branch of its own, and leaves what comes before the first where it
+    /// is. Each is still done when it was before: the waits it came after are in its branch too.
+    pub fn part_ways(&mut self) {
+        if self.then.last().is_some_and(|p| p.kind == "same" && !p.off) {
+            return;
+        }
+        let is_step = |p: &Part| matches!(p.kind.as_str(), "wait" | "await" | "only");
+        let first = self.then.iter().position(|p| !is_step(p)).unwrap_or(self.then.len());
+        let rest = self.then.split_off(first);
+        let mut ways: Vec<Vec<Part>> = vec![];
+        if rest.iter().any(|p| matches!(p.kind.as_str(), "if" | "choose" | "repeat" | "same" | "stop")) {
+            // (when that is done is known only once it runs)
+            ways.push(rest);
+        } else {
+            let mut before: Vec<Part> = vec![];
+            for p in rest {
+                if is_step(&p) {
+                    before.push(p);
+                    continue;
+                }
+                ways.push(before.iter().cloned().chain([p]).collect());
+                // (there is each of them only once)
+                before.iter_mut().for_each(|p| p.each_mut(&mut |p| p.no = 0));
+            }
+        }
+        let options = ways.into_iter().map(|then| Opt { ifs: vec![], then }).collect();
+        self.then.push(Part { kind: "same".into(), options, ..Default::default() });
+        self.number();
+    }
+
+    /// Takes out what has nothing left in it: conditions without any, and branches in which nothing is done.
+    pub fn tidy(&mut self) {
+        fn does(p: &Part) -> bool {
+            !matches!(p.kind.as_str(), "wait" | "await" | "only")
+        }
+        self.then.retain(|p| p.kind != "only" || !p.ifs.is_empty());
+        for i in (0..self.then.len()).rev() {
+            if self.then[i].kind != "same" {
+                continue;
+            }
+            let all = &mut self.then[i].options;
+            all.iter_mut().for_each(|o| o.then.retain(|p| p.kind != "only" || !p.ifs.is_empty()));
+            all.retain(|o| o.then.iter().any(does));
+            if all.len() < 2 {
+                let rest: Vec<Part> = std::mem::take(all).into_iter().flat_map(|o| o.then).collect();
+                self.then.splice(i..=i, rest);
+            }
         }
     }
 

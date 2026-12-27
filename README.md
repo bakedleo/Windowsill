@@ -114,16 +114,21 @@ movie is full-screen they wait, and come when it is over.
 
 *Settings > Automations* is for what the PC should do by itself. An automation has triggers, such as a program that
 starts, a sound device that is plugged in, a time or a home device that changes; conditions, if you want any; and actions,
-one after another, such as another picture on a monitor, another sound output or a light. If / Then / Else, Choose, Repeat
-and the waits are actions too. *Remember* keeps how something is now, and *Put Back* brings that back later. The app does
+one after another or at the same time, such as another picture on a monitor, another sound output or a light. If / Then /
+Else, Choose, Repeat and the waits are actions too. *Remember* keeps how something is now, and *Put Back* brings that back later. The app does
 this itself: only what has to do with home devices needs Home Assistant. Doors are never unlocked or opened without a
 click of yours, and no action starts a program.
 
 *Patch Bay* at the top right shows the same automations as cables, from what starts them to what they do. *Add When* and
 *Add Then* put a card on the board; pull a cable from the socket of one to another to make an automation, or let go
 in the empty to choose what goes there. Pull a plug out to move or unplug it. The boxes at the top go onto a cable: a
-wait, or a condition, whose lamp shows whether it is true now. The play button on a card tries it out, and a spark shows
-how far the cable was followed.
+wait, or a condition, whose lamp shows whether it is true now. Before the cable splits, a box counts for all of its
+actions; behind that, only for the one it is on the way to. The actions of a cable go at the same time, so a wait on one
+does not hold up the others. A condition let go on a wait belongs to that: it waits only if this is true. A wait can stop
+once its trigger is over. The play button on a card tries it out, and a spark shows how far the cable was followed.
+
+An automation that starts more than 20 times in a minute, because two of them start each other, is turned off, and
+Windowsill says so.
 
 Click a card, a cable or a box on one, and its settings open beside it. A card can have a name of your own there. Each one
 you add is a card by itself, so there can be two of the same kind, such as two pictures for the same monitor.

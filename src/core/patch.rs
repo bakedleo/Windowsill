@@ -1,7 +1,7 @@
 //! The Patch Bay, a second view of the automations: what starts them on the left, what they do on the right, and a
 //! cable for each. What of it is where, and the sentence that says what an automation does.
 
-use crate::core::auto::{Join, Part, Place, Rule, Section, Slot};
+use crate::core::auto::{Join, Opt, Part, Place, Rule, Section, Slot, MOST_OPTIONS};
 use crate::core::choose::{icon, World};
 pub use crate::core::rope::Point;
 use serde::{Deserialize, Serialize};
@@ -61,8 +61,8 @@ fn cards(rules: &mut [Rule], loose: &mut Loose, what: &mut dyn FnMut(bool, &mut 
     fn deeds(list: &mut [Part], what: &mut dyn FnMut(bool, &mut Part)) {
         for p in list {
             match p.kind.as_str() {
-                "wait" | "await" | "stop" => {}
-                "if" | "choose" | "repeat" => {
+                "wait" | "await" | "stop" | "only" => {}
+                "if" | "choose" | "repeat" | "same" => {
                     for s in p.slots().into_iter().filter(|s| s.section() == Section::Do) {
                         deeds(p.list_mut(s).map_or(&mut [], |l| l), what);
                     }
@@ -157,6 +157,8 @@ pub struct Mark {
     pub device: String,
     pub label: String,
     pub color: u32,
+    /// Of a wait: it waits only if this is so.
+    pub own: Option<Box<Mark>>,
 }
 
 /// One end of a cable: the node, the parts that are it, and what is on the way to it.
@@ -164,7 +166,7 @@ pub struct Mark {
 pub struct End {
     pub node: usize,
     pub parts: Vec<u32>,
-    pub mark: Option<Mark>,
+    pub marks: Vec<Mark>,
 }
 
 /// An automation on the board.
@@ -255,11 +257,23 @@ pub fn places(n: usize) -> &'static [f32] {
     }
 }
 
+/// Where the boxes are that stand before a cable parts. (Then it parts behind the last of them.)
+pub fn spots(n: usize, parts: bool) -> Vec<f32> {
+    if parts {
+        (1..=n).map(|i| i as f32 / n as f32).collect()
+    } else {
+        places(n).to_vec()
+    }
+}
+
+/// How wide the condition in the box of a wait is.
+pub const OWN: f32 = 50.0;
+
 /// How wide a box is.
 pub fn wide(m: &Mark) -> f32 {
     match (m.is, m.parts.len()) {
         (Is::Condition, 1) => 56.0,
-        _ => m.label.chars().count() as f32 * 6.8 + 38.0,
+        _ => m.label.chars().count() as f32 * 6.8 + 38.0 + if m.own.is_some() { OWN } else { 0.0 },
     }
 }
 
@@ -288,7 +302,8 @@ fn inside(p: &Part, section: Section, w: &World) -> String {
         return t;
     }
     if section == Section::Do {
-        return deed(p, &t);
+        let ways = || p.options.iter().map(|o| way_in_words(&o.then, w)).collect::<Vec<_>>().join("; ");
+        return if p.kind == "same" { ways() } else { deed(p, &t) };
     }
     match p.kind.as_str() {
         "program" | "device" | "days" => t,
@@ -317,11 +332,11 @@ fn deed(p: &Part, title: &str) -> String {
 
 pub fn condition(p: &Part, w: &World) -> Mark {
     let color = if matches!(p.kind.as_str(), "time" | "days") { 0x8fa0ff } else { 0x5fd08a };
-    Mark { color, is: Is::Condition, parts: vec![p.no], icon: icon(Section::Ifs, p).into(), device: device(p), label: short(&p.title(Section::Ifs, w)) }
+    Mark { color, is: Is::Condition, parts: vec![p.no], icon: icon(Section::Ifs, p).into(), device: device(p), label: short(&p.title(Section::Ifs, w)), own: None }
 }
 
 /// A wait or a block, on the way to what comes after it or is in it.
-pub fn step(p: &Part) -> Mark {
+pub fn step(p: &Part, w: &World) -> Mark {
     let label = match p.kind.as_str() {
         "wait" => {
             let unit = match p.is.as_str() {
@@ -338,7 +353,9 @@ pub fn step(p: &Part) -> Mark {
     };
     let is = if matches!(p.kind.as_str(), "wait" | "await") { Is::Wait } else { Is::Block };
     let color = if is == Is::Wait { 0xffbd4a } else { 0xff8fb4 };
-    Mark { is, parts: vec![p.no], icon: icon(Section::Do, p).into(), device: String::new(), label, color }
+    let ifs = if p.kind == "wait" { p.ifs.iter().filter(|p| !p.off).map(|p| condition(p, w)).collect() } else { vec![] };
+    let own = together(ifs, "Conditions").map(Box::new);
+    Mark { is, parts: vec![p.no], icon: icon(Section::Do, p).into(), device: String::new(), label, color, own }
 }
 
 /// All of them as one.
@@ -350,21 +367,23 @@ fn together(mut all: Vec<Mark>, word: &str) -> Option<Mark> {
             let ifs = all.iter().all(|m| m.is == Is::Condition);
             let (is, icon) = if ifs { (Is::Condition, "filter-outline") } else { (Is::Block, "dots-horizontal") };
             let color = if ifs { 0x5fd08a } else { 0xff8fb4 };
-            Some(Mark { is, color, parts: all.into_iter().flat_map(|m| m.parts).collect(), icon: icon.into(), device: String::new(), label: format!("{n} {word}") })
+            Some(Mark { is, color, parts: all.into_iter().flat_map(|m| m.parts).collect(), icon: icon.into(), device: String::new(), label: format!("{n} {word}"), own: None })
         }
     }
 }
 
 /// What is done, one after the other, and what is on the way to each.
-fn done<'a>(list: &'a [Part], way: &[Mark], out: &mut Vec<(&'a Part, Vec<Mark>)>) {
+fn done<'a>(list: &'a [Part], way: &[Mark], w: &World, out: &mut Vec<(&'a Part, Vec<Mark>)>) {
     let mut way = way.to_vec();
     for p in list.iter().filter(|p| !p.off) {
         match p.kind.as_str() {
-            "wait" | "await" => way.push(step(p)),
+            "wait" | "await" => way.push(step(p, w)),
+            "only" => way.extend(p.ifs.iter().filter(|p| !p.off).map(|p| condition(p, w))),
+            "same" => p.options.iter().for_each(|o| done(&o.then, &way, w, out)),
             "if" | "choose" | "repeat" => {
-                let within: Vec<Mark> = way.iter().cloned().chain([step(p)]).collect();
+                let within: Vec<Mark> = way.iter().cloned().chain([step(p, w)]).collect();
                 for s in p.slots().into_iter().filter(|s| s.section() == Section::Do) {
-                    done(p.list(s).map_or(&[], |l| l), &within, out);
+                    done(p.list(s).map_or(&[], |l| l), &within, w, out);
                 }
             }
             "stop" => {}
@@ -380,10 +399,10 @@ fn node(all: &mut Vec<Node>, section: Section, p: &Part, w: &World) -> usize {
     })
 }
 
-fn end(ends: &mut Vec<End>, node: usize, no: u32, mark: Option<Mark>) {
+fn end(ends: &mut Vec<End>, node: usize, no: u32, marks: Vec<Mark>) {
     match ends.iter_mut().find(|e| e.node == node) {
         Some(e) => e.parts.push(no),
-        None => ends.push(End { node, parts: vec![no], mark }),
+        None => ends.push(End { node, parts: vec![no], marks }),
     }
 }
 
@@ -395,16 +414,17 @@ impl Board {
             let w = world.clone().of(r);
             let (mut whens, mut thens) = (vec![], vec![]);
             for p in r.when.iter().filter(|p| !p.off) {
-                end(&mut whens, node(&mut b.whens, Section::When, p, &w), p.no, None);
+                end(&mut whens, node(&mut b.whens, Section::When, p, &w), p.no, vec![]);
             }
             let mut all = vec![];
-            done(&r.then, &[], &mut all);
+            done(&r.then, &[], &w, &mut all);
             // what is on the way to all of them stands before they part
             let first = all.first().map(|a| a.1.clone()).unwrap_or_default();
             let same = all.iter().map(|a| a.1.iter().zip(&first).take_while(|(a, b)| a == b).count()).min().unwrap_or(0);
             for (p, mut way) in all {
                 way.drain(..same);
-                end(&mut thens, node(&mut b.thens, Section::Do, p, &w), p.no, together(way, "Steps"));
+                let way = if way.len() > MOST_MARKS { together(way, "Steps").into_iter().collect() } else { way };
+                end(&mut thens, node(&mut b.thens, Section::Do, p, &w), p.no, way);
             }
             let ifs: Vec<Mark> = r.ifs.iter().filter(|p| !p.off).map(|p| condition(p, &w)).collect();
             let mut steps: Vec<Mark> = first.into_iter().take(same).collect();
@@ -499,6 +519,14 @@ pub struct Run {
     pub why: String,
     #[serde(skip)]
     pub runs: bool,
+    /// The boxes it has come past, and those where it went no further.
+    #[serde(skip)]
+    pub past: Vec<u32>,
+    #[serde(skip)]
+    pub fell: Vec<u32>,
+    /// Why it went no further.
+    #[serde(skip)]
+    pub note: String,
     #[serde(skip)]
     pub no: u64,
 }
@@ -527,17 +555,32 @@ pub fn what(all: &[&Part], w: &World) -> String {
     }
 }
 
+fn listed(all: Vec<String>, word: &str) -> String {
+    match all.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} {word} {last}", rest.join(", ")),
+        None => "...".into(),
+    }
+}
+
+/// What is done, with what is on the way to it: "after 5 minutes, turn off Floor lamp".
+fn way_in_words(all: &[Part], w: &World) -> String {
+    let mut out = String::new();
+    let mut deeds = vec![];
+    for p in all.iter().filter(|p| !p.off) {
+        let t = inside(p, Section::Do, w);
+        match p.kind.as_str() {
+            "wait" | "only" if deeds.is_empty() => out += &format!("{}, ", t.replacen("wait ", "after ", 1).replacen("go on only if ", "if ", 1)),
+            _ => deeds.push(t),
+        }
+    }
+    out + &listed(deeds, "and then")
+}
+
 /// An automation as a sentence.
 pub fn sentence(r: &Rule, world: &World) -> String {
     let w = world.clone().of(r);
-    let list = |all: &[Part], s: Section, word: &str| {
-        let all: Vec<String> = all.iter().filter(|p| !p.off).map(|p| inside(p, s, &w)).collect();
-        match all.split_last() {
-            Some((last, [])) => last.clone(),
-            Some((last, rest)) => format!("{} {word} {last}", rest.join(", ")),
-            None => "...".into(),
-        }
-    };
+    let list = |all: &[Part], s: Section, word: &str| listed(all.iter().filter(|p| !p.off).map(|p| inside(p, s, &w)).collect(), word);
     let ifs = if r.ifs.iter().all(|p| p.off) { String::new() } else { format!(", if {}", list(&r.ifs, Section::Ifs, "and")) };
     let when = match r.joined() {
         Join::Any => list(&r.when, Section::When, "or"),
@@ -547,36 +590,77 @@ pub fn sentence(r: &Rule, world: &World) -> String {
     format!("When {when}{ifs}, {}.", list(&r.then, Section::Do, "and then"))
 }
 
-/// Puts a box on the cable of an automation, so far along it (or along its way to this action). Returns its number.
-pub fn insert(r: &mut Rule, section: Section, p: Part, end: Option<usize>, t: f32, world: &World) -> Option<u32> {
-    let p = Part { no: 0, off: false, ..p };
+/// Where a box goes: so far along the cable (or along its way to this action), or into the box of this wait.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Goal {
+    Cable(Option<usize>, f32),
+    Wait(u32),
+}
+
+/// One more action for an automation, at the same time as the others.
+pub fn join(r: &mut Rule, p: Part) -> Option<u32> {
+    r.part_ways();
+    let same = r.then.last_mut().filter(|s| s.options.len() < MOST_OPTIONS)?;
+    same.options.push(Opt::default());
+    let place = Place { of: same.no, slot: Slot::OptThen(same.options.len() - 1) };
+    let no = r.add(place, 0, Part { no: 0, ..p });
+    r.tidy();
+    no
+}
+
+/// Takes a part out, and what is empty then.
+pub fn take(r: &mut Rule, no: u32) -> Option<Part> {
+    let p = r.remove(no);
+    r.tidy();
+    p
+}
+
+/// Puts a box on the cable of an automation. Returns its number.
+pub fn insert(r: &mut Rule, section: Section, p: Part, goal: Goal, world: &World) -> Option<u32> {
+    // (a wait from another cable may have come to a trigger that is never over)
+    let ends = p.ends && r.when.iter().any(|p| !p.off && p.lasts());
+    let p = Part { no: 0, off: false, ends, ..p };
+    let (end, t) = match goal {
+        Goal::Wait(no) => return r.add(Place { of: no, slot: Slot::Ifs }, usize::MAX, p),
+        Goal::Cable(end, t) => (end, t),
+    };
+    // (a condition on the way to an action is a part of its own)
+    let own = |p: Part| if section == Section::Ifs { Part { kind: "only".into(), ifs: vec![p], ..Default::default() } } else { p };
+    let number = |r: &Rule, no: u32| if section == Section::Ifs { r.part(no)?.ifs.first().map(|p| p.no) } else { Some(no) };
     let mut one = [r.clone()];
     number_cards(&mut one, &mut Loose::default());
     let b = Board::of(&one, &Default::default(), world);
     let w = b.wires.first()?;
-    let on = places(w.marks.len());
+    if let Some((e, no)) = end.and_then(|e| w.thens.get(e)).and_then(|e| Some((e, *e.parts.first()?))) {
+        r.part_ways();
+        let (place, last) = r.place(no)?;
+        // (those further along come after it)
+        let after = places(e.marks.len()).iter().zip(&e.marks).filter(|m| *m.0 >= t).count();
+        let its_own = place.slot != Slot::Then && r.part(place.of).is_some_and(|p| p.kind == "same");
+        let at = if its_own { last.saturating_sub(after) } else { last };
+        return r.add(place, at, own(p)).and_then(|no| number(r, no));
+    }
+    let on = spots(w.marks.len(), w.thens.len() > 1);
     let before = |m: &(usize, &Mark)| on[m.0.min(on.len() - 1)] < t;
-    if section == Section::Ifs {
-        let n = w.marks.iter().enumerate().filter(|m| m.1.is == Is::Condition).filter(before).flat_map(|m| &m.1.parts).count();
+    // (what is asked at the start stands first)
+    let at_start = |m: &(usize, &Mark)| m.1.parts.iter().all(|no| r.ifs.iter().any(|p| p.no == *no));
+    let steps: Vec<(usize, &Mark)> = w.marks.iter().enumerate().filter(|m| !at_start(m)).collect();
+    if section == Section::Ifs && !steps.iter().any(before) {
+        let n = w.marks.iter().enumerate().filter(at_start).filter(before).flat_map(|m| &m.1.parts).count();
         return r.add(Place { of: 0, slot: Slot::Ifs }, n, p);
     }
-    if let Some(no) = end.and_then(|e| w.thens.get(e)).and_then(|e| e.parts.first()) {
-        let (place, at) = r.place(*no)?;
-        return r.add(place, at, p);
-    }
-    let steps: Vec<(usize, &Mark)> = w.marks.iter().enumerate().filter(|m| m.1.is != Is::Condition).collect();
     let next = steps.iter().find(|m| !before(m)).and_then(|m| m.1.parts.first());
     let last = steps.iter().rfind(|m| before(m)).and_then(|m| m.1.parts.last());
-    let at = |no: &u32| r.then.iter().position(|p| p.no == *no);
+    let at = |no: &u32| r.then.iter().position(|p| p.holds(*no));
     let at = next.and_then(at).or_else(|| last.and_then(at).map(|i| i + 1)).unwrap_or(0);
-    r.add(Place { of: 0, slot: Slot::Then }, at, p)
+    r.add(Place { of: 0, slot: Slot::Then }, at, own(p)).and_then(|no| number(r, no))
 }
 
 /// The name of one that was given none: what starts it, and what it does.
 pub fn name(r: &Rule, world: &World) -> String {
     let w = world.clone().of(r);
     let mut all = vec![];
-    done(&r.then, &[], &mut all);
+    done(&r.then, &[], &w, &mut all);
     let when = r.when.iter().find(|p| !p.off).map(|p| p.title(Section::When, &w));
     let then = all.first().map(|a| deed(a.0, &a.0.title(Section::Do, &w)));
     let both: Vec<String> = when.into_iter().chain(then).collect();
@@ -613,9 +697,9 @@ mod tests {
         // the same trigger and the same action are there once
         assert_eq!((b.whens.len(), b.thens.len()), (2, 3));
         assert_eq!(b.wires[0].marks.iter().map(|m| (m.is, m.label.as_str())).collect::<Vec<_>>(), [(Is::Condition, "PC is in use"), (Is::Wait, "10 Min")]);
-        assert_eq!(b.wires[0].thens[0].mark, None);
-        assert_eq!(b.wires[1].thens[0].mark.as_ref().unwrap().label, "3 Ways");
-        assert_eq!(b.wires[1].thens[2].mark, None);
+        assert!(b.wires[0].thens[0].marks.is_empty());
+        assert_eq!(b.wires[1].thens[0].marks[0].label, "3 Ways");
+        assert!(b.wires[1].thens[2].marks.is_empty());
         assert!(b.wires[1].marks.is_empty());
         assert_eq!(b.wires[1].whens[0].node, 1);
         let l = Lay::new(760.0);
@@ -687,13 +771,79 @@ mod tests {
         let w = World::default();
         let mut r = rules().remove(0);
         let wait = |n| Part { number: Some(n), ..p(9, "wait", "minutes") };
-        assert!(insert(&mut r, Section::Do, wait(1.0), None, 0.99, &w).is_some());
-        assert!(insert(&mut r, Section::Do, wait(2.0), None, 0.0, &w).is_some());
+        let on = |t| Goal::Cable(None, t);
+        assert!(insert(&mut r, Section::Do, wait(1.0), on(0.99), &w).is_some());
+        assert!(insert(&mut r, Section::Do, wait(2.0), on(0.0), &w).is_some());
         assert_eq!(r.then.iter().map(|p| p.number).collect::<Vec<_>>(), [Some(2.0), Some(10.0), Some(1.0), None]);
-        let new = insert(&mut r, Section::Ifs, p(9, "locked", "off"), None, 0.0, &w);
-        let last = insert(&mut r, Section::Ifs, p(9, "locked", "on"), None, 0.99, &w);
-        assert_eq!(r.ifs.iter().map(|p| Some(p.no)).collect::<Vec<_>>(), [new, Some(2), last]);
+        let new = insert(&mut r, Section::Ifs, p(9, "locked", "off"), on(0.0), &w);
+        assert_eq!(r.ifs.iter().map(|p| Some(p.no)).collect::<Vec<_>>(), [new, Some(2)]);
+        // behind a wait it is asked after the wait
+        let last = insert(&mut r, Section::Ifs, p(9, "locked", "on"), on(0.99), &w);
+        assert_eq!((r.then[3].kind.as_str(), Some(r.then[3].ifs[0].no)), ("only", last));
         assert_eq!(name(&r, &w), "The PC is locked, turn off the monitors");
+        // a wait can have its own
+        let no = r.then[0].no;
+        assert!(insert(&mut r, Section::Ifs, p(9, "pc", "used"), Goal::Wait(no), &w).is_some());
+        let b = Board::of(&[r.clone()], &Loose::default(), &w);
+        assert_eq!(b.wires[0].marks.last().map(|m| (m.is, m.parts.len())), Some((Is::Block, 4)));
+        assert_eq!(step(&r.then[0], &w).own.map(|m| m.label), Some("PC is in use".into()));
+        take(&mut r, last.unwrap());
+        assert_eq!(r.then.len(), 4);
+    }
+
+    #[test]
+    fn a_box_on_a_branch_is_only_its_own() {
+        let w = World::default();
+        let card = |no, kind: &str| Part { card: no, ..p(no, kind, "") };
+        let wait = |n| Part { number: Some(n), ..p(0, "wait", "minutes") };
+        let mut r = Rule { id: 1, on: true, when: vec![p(1, "locked", "on")], then: vec![card(2, "monitors"), card(3, "lock")], ..Default::default() };
+        r.number();
+        let marks = |r: &Rule| {
+            let b = Board::of(&[r.clone()], &Loose::default(), &w);
+            let of = |all: &[Mark]| all.iter().map(|m| m.label.clone()).collect::<Vec<_>>().join(", ");
+            (of(&b.wires[0].marks), b.wires[0].thens.iter().map(|e| of(&e.marks)).collect::<Vec<_>>())
+        };
+        assert!(insert(&mut r, Section::Do, wait(5.0), Goal::Cable(Some(0), 0.5), &w).is_some());
+        assert_eq!(marks(&r), (String::new(), vec!["5 Min".to_string(), String::new()]));
+        // before and after the one that is there
+        insert(&mut r, Section::Ifs, p(0, "pc", "used"), Goal::Cable(Some(0), 0.2), &w);
+        insert(&mut r, Section::Do, wait(7.0), Goal::Cable(Some(0), 0.9), &w);
+        insert(&mut r, Section::Do, wait(1.0), Goal::Cable(None, 0.0), &w);
+        let new = join(&mut r, card(4, "mute")).unwrap();
+        assert_eq!(marks(&r), ("1 Min".into(), vec!["PC is in use, 5 Min, 7 Min".to_string(), String::new(), String::new()]));
+        assert!(sentence(&r, &w).contains("wait 1 minute and then if the PC is in use, after 5 minutes, after 7 minutes, "), "{}", sentence(&r, &w));
+        // a branch in which nothing is done any more goes, and one alone is none
+        take(&mut r, 2);
+        assert_eq!(marks(&r).1.len(), 2);
+        take(&mut r, new);
+        assert_eq!(r.then.iter().map(|p| p.kind.as_str()).collect::<Vec<_>>(), ["wait", "lock"]);
+    }
+
+    #[test]
+    fn what_was_in_order_stays_in_time() {
+        let w = World::default();
+        let card = |no, kind: &str| Part { card: no, ..p(no, kind, "") };
+        let wait = |no, n| Part { number: Some(n), ..p(no, "wait", "minutes") };
+        let mut r = Rule {
+            when: vec![p(1, "locked", "on")],
+            then: vec![wait(2, 1.0), card(3, "monitors"), wait(4, 5.0), card(5, "lock"), wait(6, 2.0), card(7, "mute")],
+            ..Default::default()
+        };
+        let was = Board::of(&[r.clone()], &Loose::default(), &w);
+        r.part_ways();
+        let now = Board::of(&[r.clone()], &Loose::default(), &w);
+        let of = |b: &Board| b.wires[0].thens.iter().map(|e| e.marks.iter().map(|m| m.label.clone()).collect::<Vec<_>>()).collect::<Vec<_>>();
+        assert_eq!((of(&was), was.wires[0].marks.clone()), (of(&now), now.wires[0].marks.clone()));
+        assert_eq!(of(&now), [vec![], vec!["5 Min"], vec!["5 Min", "2 Min"]]);
+        let mut all = vec![];
+        r.each(&mut |p| all.push(p.no));
+        let n = all.len();
+        all.sort();
+        all.dedup();
+        assert_eq!(all.len(), n);
+        let same = r.clone();
+        r.part_ways();
+        assert_eq!(r, same);
     }
 
     #[test]

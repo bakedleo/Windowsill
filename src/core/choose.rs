@@ -60,7 +60,7 @@ const IFS: [Kind; 12] = [
     k(BLOCKS, "gate-nor", "None of These", "not", ""),
 ];
 
-const DO: [Kind; 24] = [
+const DO: [Kind; 26] = [
     k(PICTURE, "monitor-shimmer", "NVIDIA Picture", "nvidia", ""),
     k(PICTURE, "monitor-shimmer", "Windows Picture", "windows", ""),
     k(PICTURE, "backup-restore", "Reset Picture", "normal", "both"),
@@ -81,6 +81,8 @@ const DO: [Kind; 24] = [
     k(PC, "power", "Power", "power", "shut_down"),
     k(BLOCKS, "call-split", "If / Then / Else", "if", ""),
     k(BLOCKS, "arrow-decision-outline", "Choose", "choose", ""),
+    k(BLOCKS, "source-branch", "At the Same Time", "same", ""),
+    k(BLOCKS, "filter-outline", "Go On Only If", "only", ""),
     k(BLOCKS, "repeat", "Repeat", "repeat", "times"),
     k(BLOCKS, "timer-outline", "Wait", "wait", "seconds"),
     k(BLOCKS, "timer-sand", "Wait for Trigger", "await", ""),
@@ -123,6 +125,8 @@ pub struct World {
     pub twelve: bool,
     /// The triggers of the automation, by number.
     pub triggers: Vec<(String, String)>,
+    /// Whether what one of them waits for lasts, and can be over.
+    pub lasts: bool,
     /// What it remembers, and what it changes.
     pub remembers: Vec<String>,
     pub changes: Vec<String>,
@@ -171,6 +175,7 @@ pub enum Key {
     To,
     Preset,
     By,
+    Ends,
 }
 
 /// Chosen in the list of programs: one that does not run now.
@@ -198,6 +203,7 @@ const MUTE: &Few = &[("off", "Mute"), ("on", "Unmute"), ("over", "Toggle")];
 const MEDIA: &Few = &[("play_pause", "Play or Pause"), ("next", "Next"), ("previous", "Previous")];
 const MONITORS: &Few = &[("off", "Turn Off"), ("on", "Turn On")];
 const POWER: &Few = &[("shut_down", "Shut Down"), ("sleep", "Sleep"), ("restart", "Restart"), ("hibernate", "Hibernate"), ("sign_out", "Sign Out")];
+const ENDS: &Few = &[("", "Go On"), ("stop", "Stop")];
 const UNITS: &Few = &[("seconds", "Seconds"), ("minutes", "Minutes"), ("hours", "Hours")];
 const REPEAT: &Few = &[("times", "a number of times"), ("while", "while"), ("until", "until")];
 
@@ -412,6 +418,7 @@ impl Part {
             "wait" => p.number = Some(30.0),
             "repeat" => p.number = Some(3.0),
             "choose" => p.options = vec![Default::default()],
+            "same" => p.options = vec![Default::default(); 2],
             "nvidia" | "windows" => p.levels = Some(Levels::default()),
             "trigger" => p.by = w.triggers.first().and_then(|t| t.0.parse().ok()).unwrap_or(0),
             _ => {}
@@ -447,9 +454,10 @@ impl Part {
             "trigger" if self.by == 0 => Some("Choose a trigger"),
             "remember" if self.what.is_empty() => Some("Choose what to remember"),
             "await" if self.when.is_empty() => Some("Add at least one trigger"),
-            "any" | "not" | "if" if self.ifs.is_empty() => Some("Add at least one condition"),
+            "any" | "not" | "if" | "only" if self.ifs.is_empty() => Some("Add at least one condition"),
             "repeat" if self.is != "times" && self.ifs.is_empty() => Some("Add at least one condition"),
             "choose" if self.options.iter().any(|o| o.ifs.is_empty()) => Some("Add at least one condition to each option"),
+            "same" if self.options.iter().any(|o| o.then.is_empty()) => Some("Add at least one action to each branch"),
             _ => None,
         }
     }
@@ -556,7 +564,13 @@ impl Part {
             (Section::Do, "power") => vec![is("Action", POWER), whole("Warn Minutes Before", 1.0, 60.0, "")],
             (Section::Do, "repeat") if self.is == "times" => vec![is("Repeat", REPEAT), whole("Times", 1.0, 100.0, "")],
             (Section::Do, "repeat") => vec![is("Repeat", REPEAT)],
-            (Section::Do, "wait") => vec![f("Time", What::Number { value: self.number, least: 1.0, most: 999.0, whole: false, unit: String::new() }), is("Unit", UNITS)],
+            (Section::Do, "wait") => {
+                let mut out = vec![f("Time", What::Number { value: self.number, least: 1.0, most: 999.0, whole: false, unit: String::new() }), is("Unit", UNITS)];
+                if w.lasts || self.ends {
+                    out.push(f("When the Trigger Is Over", few(Key::Ends, ENDS, if self.ends { "stop" } else { "" })));
+                }
+                out
+            }
             (Section::Do, "await") => vec![whole("At Most Minutes", 1.0, 600.0, "")],
             _ => vec![],
         }
@@ -586,6 +600,7 @@ impl Part {
                 self.levels = self.preset.is_none().then(|| self.levels.unwrap_or_default());
             }
             Key::By => self.by = what.parse().unwrap_or(0),
+            Key::Ends => self.ends = what == "stop",
             Key::Id if what == self.id || what == ANOTHER => {}
             Key::Id => {
                 self.name = if what.is_empty() { String::new() } else { label };
@@ -794,6 +809,14 @@ impl Part {
                 1 => "Choose: 1 option".into(),
                 n => format!("Choose between {n} options"),
             },
+            (Section::Do, "same") => format!("Do {} things at the same time", self.options.len()),
+            (Section::Do, "only") => {
+                if self.ifs.is_empty() {
+                    kind_name()
+                } else {
+                    format!("Go on only if {}", list_word(Section::Ifs, &self.ifs, w))
+                }
+            }
             (Section::Do, "repeat") if self.is == "times" => {
                 if self.number == Some(1.0) {
                     "Repeat once".into()
@@ -804,7 +827,8 @@ impl Part {
             (Section::Do, "repeat") => format!("Repeat {} {}", self.is, if self.ifs.is_empty() { "...".into() } else { list_word(Section::Ifs, &self.ifs, w) }),
             (Section::Do, "wait") => {
                 let unit = word(UNITS, &self.is).to_lowercase();
-                format!("Wait {} {}", at(0), if self.number == Some(1.0) { unit.trim_end_matches('s') } else { &unit })
+                let ifs = if self.ifs.is_empty() { String::new() } else { format!(" if {}", list_word(Section::Ifs, &self.ifs, w)) };
+                format!("Wait {} {}{ifs}", at(0), if self.number == Some(1.0) { unit.trim_end_matches('s') } else { &unit })
             }
             (Section::Do, "await") => format!("Wait for {}", if self.when.is_empty() { "a trigger".into() } else { list_word(Section::When, &self.when, w) }),
             (Section::Do, "stop") => "Stop this automation".into(),
@@ -898,6 +922,7 @@ impl World {
     /// For the parts of this automation: its triggers, and what it remembers and changes.
     pub fn of(mut self, r: &Rule) -> World {
         self.triggers = r.when.iter().map(|p| (p.no.to_string(), p.title(Section::When, &self))).collect();
+        self.lasts = r.when.iter().any(|p| !p.off && p.lasts());
         let (mut remembers, mut changes): (Vec<Thing>, Vec<String>) = (vec![], vec![]);
         r.each(&mut |p| {
             for t in p.what.iter().filter(|t| !remembers.iter().any(|o| o.key == t.key)).cloned().collect::<Vec<_>>() {

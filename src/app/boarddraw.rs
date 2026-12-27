@@ -229,6 +229,17 @@ impl Canvas<'_> {
             _ => (INK, 1.6),
         };
         self.plate((x, y + 3.0, w, BOX), 9.0, mix(c.board, 0x000000, 0.35), None);
+        // (what a wait asks stands beside it, in the same box)
+        let w = match &m.own {
+            Some(own) => {
+                self.plate((x, y, w, BOX), 9.0, own.color, Some(edge));
+                let mid = x + w - patch::OWN / 2.0;
+                self.icon(&own.icon, (mid - 9.0, at.1), 19.0, INK);
+                self.lamp((mid + 11.0, at.1), lamp == Some(true));
+                w - patch::OWN
+            }
+            None => w,
+        };
         self.plate((x, y, w, BOX), 9.0, m.color, Some(edge));
         if m.is == Is::Condition && m.parts.len() == 1 {
             self.icon(&m.icon, (at.0 - 9.0, at.1), 19.0, INK);

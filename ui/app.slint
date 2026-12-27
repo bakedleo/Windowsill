@@ -454,6 +454,8 @@ export component SettingsWindow inherits Window {
     callback a-bay-try();
     callback a-bay-open();
     callback a-bay-turn(bool);
+    callback a-bay-ends(bool);
+    callback a-bay-only(bool);
     callback a-unplug();
     callback a-bay-delete();
     callback a-wide();
@@ -1358,6 +1360,8 @@ export component SettingsWindow inherits Window {
                 bay-try => { root.a-bay-try(); }
                 bay-open => { root.a-bay-open(); }
                 bay-turn(on) => { root.a-bay-turn(on); }
+                bay-ends(on) => { root.a-bay-ends(on); }
+                bay-only(on) => { root.a-bay-only(on); }
                 unplug => { root.a-unplug(); }
                 bay-delete => { root.a-bay-delete(); }
             }

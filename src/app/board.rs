@@ -14,10 +14,10 @@ use slint::{Color, ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 use std::time::Instant;
 use windowsill::core::appearance::mix;
 use windowsill::core::auto::{Group, Join, Part, Place, Rule, Section, Slot, MOST_RULES};
-use windowsill::core::choose::World;
-use windowsill::core::patch::{self, places, Board, Is, Lay, Mark, Point, Run, Spot, Wire, COLORS, EACH, TOP};
+use windowsill::core::choose::{Field, Key, What, World};
+use windowsill::core::patch::{self, places, spots, Board, Goal, Is, Lay, Mark, Point, Run, Spot, Wire, COLORS, EACH, TOP};
 use windowsill::core::picture::Way;
-use windowsill::core::rope::Net;
+use windowsill::core::rope::{Net, BEFORE};
 use windowsill::core::settings::Settings;
 
 /// So many of the last runs are shown.
@@ -73,8 +73,8 @@ enum Grab {
     End(u32, bool, usize),
     /// A box from a cable.
     Box(u32, u32),
-    /// One from the shelf.
-    Shelf,
+    /// One from the shelf: which.
+    Shelf(usize),
     /// The middle of a cable.
     Swing(u32),
 }
@@ -87,8 +87,8 @@ enum To {
     Plug(bool, u32),
     /// To what starts (or is done by) this automation too.
     Join(u32),
-    /// Onto its cable, this far along it.
-    Box(u32, f32),
+    /// Onto its cable, or into a box there.
+    Box(u32, Goal),
 }
 
 /// What is being added.
@@ -112,9 +112,17 @@ struct Spark {
     waits: f32,
     /// It comes no further than this.
     stop: Option<f32>,
-    /// It has split up: the ends it has gone to, and how far it is there.
+    /// It has split up, and goes to each of these.
     split: bool,
-    sent: Vec<(usize, f32)>,
+    sent: Vec<Sent>,
+}
+
+/// A part of a spark, on its way to one of the actions: how far it is, past how many boxes, and for how long at the next.
+struct Sent {
+    end: usize,
+    at: f32,
+    past: usize,
+    waits: f32,
 }
 
 /// A card as it is drawn.
@@ -127,12 +135,15 @@ struct Face {
     gap: bool,
 }
 
+/// A box, and what its lamp shows.
+type Lamped = (Mark, Option<bool>);
+
 /// A cable as it is drawn: its boxes with what their lamps show, those on the way to each action, and what is in it.
 #[derive(Debug, Clone, PartialEq)]
 struct Line {
     color: u32,
-    boxes: Vec<(Mark, Option<bool>)>,
-    ends: Vec<Option<Mark>>,
+    boxes: Vec<Lamped>,
+    ends: Vec<Vec<Lamped>>,
     tips: Vec<String>,
 }
 
@@ -194,7 +205,6 @@ pub struct Bay {
     masks: Masks,
     drawn: Drawn,
     back: Vec<u8>,
-    shelf: Vec<Option<bool>>,
     /// How the empty board was last drawn.
     ground: (f32, bool),
 }
@@ -221,6 +231,10 @@ pub enum BayAct {
     On(bool),
     /// How its triggers belong together.
     Join(usize),
+    /// The wait ends once the trigger is over.
+    Ends(bool),
+    /// The wait gets a condition of its own, or loses it.
+    Only(bool),
     /// The cable goes, what starts it and what it does stay on the board.
     Unplug,
     Delete,
@@ -242,29 +256,30 @@ fn section(left: bool) -> Section {
     }
 }
 
-fn top(left: bool) -> Place {
-    Place { of: 0, slot: if left { Slot::When } else { Slot::Then } }
-}
+const WHENS: Place = Place { of: 0, slot: Slot::When };
 
 fn far(a: Point, b: Point) -> f32 {
     (a.0 - b.0).hypot(a.1 - b.1)
 }
 
-/// The boxes on the shelf: where each belongs, and what it is.
-fn shelf(i: usize) -> Option<(Section, Part)> {
-    let p = |kind: &str, is: &str| Part { kind: kind.into(), is: is.into(), ..Default::default() };
-    match i {
-        0 => Some((Section::Do, Part { number: Some(5.0), ..p("wait", "minutes") })),
-        1 => Some((Section::Ifs, p("pc", "used"))),
-        2 => Some((Section::Ifs, Part { from: "18:00".into(), to: "23:30".into(), ..p("time", "") })),
-        3 => Some((Section::Ifs, Part { days: vec![0, 1, 2, 3, 4], ..p("days", "") })),
-        _ => None,
+/// The boxes on the shelf.
+const SHELF: [&str; 3] = ["Wait", "If...", "And / Or"];
+const WAIT: usize = 0;
+/// (these open the window with all there is)
+const IF: usize = 1;
+
+fn new_wait() -> Part {
+    Part { kind: "wait".into(), is: "minutes".into(), number: Some(5.0), ..Default::default() }
+}
+
+/// Where a part of a cable belongs.
+fn section_on_cable(p: &Part) -> Section {
+    if matches!(p.kind.as_str(), "wait" | "await") {
+        Section::Do
+    } else {
+        Section::Ifs
     }
 }
-const SHELF: [&str; 6] = ["Wait 5 Min", "If PC in Use", "If Evening", "If Weekday", "If...", "And / Or"];
-/// (these open the window with all there is)
-const IF: usize = 4;
-const AND_OR: usize = 5;
 
 impl Bay {
     fn node_of(&self, left: bool, card: u32) -> Option<usize> {
@@ -317,9 +332,8 @@ impl Bay {
     fn boxes(&self, wire: usize) -> Vec<(&Mark, Point)> {
         let (Some(w), Some(l)) = (self.board.wires.get(wire), self.skin.lines.get(wire)) else { return vec![] };
         let Some(net) = self.net(w.rule) else { return vec![] };
-        let on = places(l.boxes.len());
-        let main = l.boxes.iter().enumerate().map(|(i, m)| (&m.0, net.on(0, on[i.min(on.len() - 1)])));
-        let ends = l.ends.iter().enumerate().filter_map(|(i, m)| Some((m.as_ref()?, net.on(net.rope_of(false, i), 0.5))));
+        let main = l.boxes.iter().zip(spots(l.boxes.len(), w.thens.len() > 1)).map(|(m, at)| (&m.0, net.on(0, at)));
+        let ends = l.ends.iter().enumerate().flat_map(|(i, all)| all.iter().zip(places(all.len())).map(move |(m, at)| (&m.0, net.on(net.rope_of(false, i), *at))));
         main.chain(ends).collect()
     }
 
@@ -356,12 +370,15 @@ impl Bay {
         let ropes = order.into_iter().filter_map(|i| Some((i, self.net(self.board.wires[i].rule)?.near(p)?)));
         let near = ropes.filter(|r| r.1 .0 <= NEAR).min_by(|a, b| a.1 .0.total_cmp(&b.1 .0));
         if let Some((i, (_, rope, t))) = near {
-            let (whens, thens) = (self.board.wires[i].whens.len(), self.board.wires[i].thens.len());
+            let w = &self.board.wires[i];
+            let (whens, thens) = (w.whens.len(), w.thens.len());
             let end = match rope {
-                0 if whens == 1 && t < 0.24 => Some((true, 0)),
+                0 if whens == 1 && t < if thens == 1 { 0.24 } else { 0.5 } => Some((true, 0)),
                 0 if thens == 1 && t > 0.76 => Some((false, 0)),
                 0 => None,
                 n if whens > 1 && n <= whens => Some((true, n - 1)),
+                _ if whens == 1 && w.marks.is_empty() && t < 0.24 => Some((true, 0)),
+                _ if t < 0.6 => None,
                 n => Some((false, n - 1 - if whens > 1 { whens } else { 0 })),
             };
             return Some(On::Rope(i, end));
@@ -378,8 +395,25 @@ impl Bay {
         let (i, (_, rope, t)) = all.filter_map(|(i, w)| Some((i, self.net(w.rule)?.near(p)?))).filter(|r| r.1 .0 <= REACH).min_by(|a, b| a.1 .0.total_cmp(&b.1 .0))?;
         let (w, net) = (&self.board.wires[i], self.net(self.board.wires[i].rule)?);
         let end = (0..w.thens.len()).find(|e| w.thens.len() > 1 && net.rope_of(false, *e) == rope);
+        // (near what starts it, it counts for all of them)
+        if end.is_some() && w.marks.is_empty() && t < BEFORE {
+            let all: Vec<Point> = (0..w.thens.len()).map(|e| net.on(net.rope_of(false, e), BEFORE)).collect();
+            let n = all.len() as f32;
+            return Some((i, None, 0.0, (all.iter().map(|p| p.0).sum::<f32>() / n, all.iter().map(|p| p.1).sum::<f32>() / n)));
+        }
         let t = if rope == 0 || end.is_some() { t } else { 0.0 };
         Some((i, end, t, net.on(if end.is_some() { rope } else { 0 }, t)))
+    }
+
+    /// Where a box would go that is let go here: the cable, the place on it, and where that is on the board. A condition
+    /// can go into the box of a wait.
+    fn aim(&self, p: Point, section: Section) -> Option<(usize, Goal, Point)> {
+        if let Some(On::Box(w, no, _)) = self.at(p).filter(|_| section == Section::Ifs) {
+            if let Some((_, at)) = self.boxes(w).into_iter().find(|(m, _)| m.is == Is::Wait && m.parts == [no] && m.icon != "timer-sand") {
+                return Some((w, Goal::Wait(no), at));
+            }
+        }
+        self.near(p, None).map(|(w, end, t, at)| (w, Goal::Cable(end, t), at))
     }
 
     /// The cards a cable can go to from here.
@@ -408,8 +442,8 @@ impl Bay {
             let (a, b) = ends(&self.lay, w);
             let same = self.board.wires[..i].iter().filter(|o| ends(&self.lay, o) == (a.clone(), b.clone())).count();
             let kept = old.iter().position(|n| n.0 == w.rule).map(|at| old.remove(at).1);
-            let net = kept.and_then(|mut n| n.plug(&a, &b).then_some(n)).unwrap_or_else(|| {
-                let mut n = Net::new(&a, &b, same as f32 * 26.0);
+            let net = kept.and_then(|mut n| n.plug(&a, &b, !w.marks.is_empty()).then_some(n)).unwrap_or_else(|| {
+                let mut n = Net::new(&a, &b, same as f32 * 26.0, !w.marks.is_empty());
                 if first {
                     n.settle();
                 }
@@ -475,13 +509,22 @@ impl Bay {
             x.way += dt * 2.4;
             return true;
         }
-        if !x.split {
-            let boxes = &self.skin.lines[wire].boxes;
-            let on = places(boxes.len());
-            let next = boxes.get(x.past).map_or(1.0, |_| on[x.past.min(on.len() - 1)]);
+        // whether it goes on past a box, or falls down there. None: not yet
+        let goes = |m: &Mark, waits: f32| match run {
+            None => Some(true),
+            Some(r) if m.parts.iter().any(|no| r.fell.contains(no)) => Some(false),
+            Some(r) if m.parts.iter().all(|no| r.past.contains(no)) => Some(true),
+            _ => (over && (m.is != Is::Wait || waits > 1.3)).then_some(true),
+        };
+        let many = w.thens.len() > 1;
+        let line = &self.skin.lines[wire];
+        if !x.split && (!many || !line.boxes.is_empty()) {
+            let boxes = &line.boxes;
+            let next = spots(boxes.len(), many).get(x.past).copied().filter(|_| x.past < boxes.len()).unwrap_or(1.0);
             let end = x.stop.unwrap_or(1.0).min(next);
             if x.at < end {
-                x.at = (x.at + dt * SPEED).min(end);
+                // (up to where it parts it is not far)
+                x.at = (x.at + dt * if many { SPEED / BEFORE } else { SPEED }).min(end);
                 return true;
             }
             if x.stop.is_some_and(|s| s <= x.at) {
@@ -494,39 +537,51 @@ impl Bay {
             }
             if let Some((m, _)) = boxes.get(x.past) {
                 x.waits += dt;
-                let no = m.parts.last().copied().unwrap_or(0);
-                // (the next thing is done once the wait is over)
-                let done = run.is_none_or(|r| r.did.contains(&no) && r.did.last() != Some(&no));
-                if m.is != Is::Wait || over && x.waits > 1.3 || !over && done {
-                    (x.past, x.waits) = (x.past + 1, 0.0);
+                match goes(m, x.waits) {
+                    Some(true) => (x.past, x.waits) = (x.past + 1, 0.0),
+                    Some(false) => {
+                        let at = net.on(0, x.at);
+                        self.dots.push(((at.0, at.1 + 18.0), -90.0));
+                        return false;
+                    }
+                    None => {}
                 }
                 return true;
             }
+        }
+        if !x.split {
             x.split = true;
+            x.sent = (0..w.thens.len()).map(|end| Sent { end, at: if many { 0.0 } else { 1.0 }, past: 0, waits: 0.0 }).collect();
         }
         let mut reached = vec![];
-        if w.thens.len() == 1 {
+        let mut fallen = vec![];
+        x.sent.retain_mut(|x| {
+            let (e, rope) = (&w.thens[x.end], net.rope_of(false, x.end));
+            // (those of a cable to a single action stand before it already)
+            let boxes = if many { &line.ends[x.end][..] } else { &[] };
+            let next = if x.past < boxes.len() { places(boxes.len())[x.past] } else { 1.0 };
+            if x.at < next {
+                x.at = (x.at + dt * SPEED).min(next);
+                return true;
+            }
+            if let Some((m, _)) = boxes.get(x.past) {
+                x.waits += dt;
+                match goes(m, x.waits) {
+                    Some(true) => (x.past, x.waits) = (x.past + 1, 0.0),
+                    Some(false) => fallen.push(net.on(rope, x.at)),
+                    None => {}
+                }
+                return goes(m, x.waits) != Some(false);
+            }
             // (it waits there until it is done)
-            if over || w.thens[0].parts.iter().any(did) {
-                if w.thens[0].parts.iter().any(did) {
-                    reached.push(w.thens[0].node);
-                }
-                x.sent.push((0, 1.0));
+            if e.parts.iter().any(did) {
+                reached.push(e.node);
+                return false;
             }
-        } else {
-            for (i, e) in w.thens.iter().enumerate() {
-                if e.parts.iter().any(did) && !x.sent.iter().any(|a| a.0 == i) {
-                    x.sent.push((i, 0.0));
-                }
-            }
-            for (i, t) in x.sent.iter_mut().filter(|a| a.1 < 1.0) {
-                *t += dt * 2.0;
-                if *t >= 1.0 {
-                    reached.push(w.thens[*i].node);
-                }
-            }
-        }
-        let goes_on = x.sent.iter().any(|a| a.1 < 1.0) || !over && (w.thens.len() > 1 || x.sent.is_empty()) && rules.iter().any(|r| r.id == x.rule);
+            !over
+        });
+        self.dots.extend(fallen.into_iter().map(|at| ((at.0, at.1 + 18.0), -90.0)));
+        let goes_on = !x.sent.is_empty() && rules.iter().any(|r| r.id == x.rule);
         for n in reached {
             if let Some(card) = self.board.thens.get(n).map(|n| n.card) {
                 self.light(card);
@@ -600,19 +655,21 @@ impl App {
             let of = world.clone().of(&r);
             let color = if w.on { COLORS[w.whens.first().map_or(0, |e| e.node) % COLORS.len()] } else { dull };
             let own = |m: &Mark, app: &App| Mark { icon: app.bay_icon(&m.icon, &m.device), color: if w.on { m.color } else { mix(m.color, dull, 0.6) }, ..m.clone() };
-            let mut boxes = vec![];
-            for m in &w.marks {
-                let lamp = r.part(m.parts.first().copied().unwrap_or(0)).filter(|_| m.is == Is::Condition).map(|p| std::slice::from_ref(p).to_vec());
-                let lamp = lamp.map(|p| self.with_now(false, |f, _, now| f.met(&p, 0, now)) == Some(true));
-                boxes.push((own(m, self), lamp));
-            }
-            let ends: Vec<Option<Mark>> = w.thens.iter().map(|e| e.mark.as_ref().map(|m| own(m, self))).collect();
+            let own = |m: &Mark, app: &App| Mark { own: m.own.as_ref().map(|o| Box::new(own(o, app))), ..own(m, app) };
+            let mut lamped = |m: &Mark| {
+                let ifs = m.own.as_deref().or((m.is == Is::Condition).then_some(m));
+                let ifs: Option<Vec<Part>> = ifs.map(|m| m.parts.iter().filter_map(|no| r.part(*no)).cloned().collect());
+                let lamp = ifs.map(|p| self.with_now(false, |f, _, now| f.met(&p, 0, now)) == Some(true));
+                (own(m, self), lamp)
+            };
+            let boxes: Vec<Lamped> = w.marks.iter().map(&mut lamped).collect();
+            let ends: Vec<Vec<Lamped>> = w.thens.iter().map(|e| e.marks.iter().map(&mut lamped).collect()).collect();
             let tip = |m: &Mark| {
                 let sec = if m.is == Is::Condition { Section::Ifs } else { Section::Do };
                 let all: Vec<String> = m.parts.iter().filter_map(|no| r.part(*no)).map(|p| p.title(sec, &of)).collect();
                 format!("{}{}", if sec == Section::Ifs { "If " } else { "" }, all.join(", "))
             };
-            let tips = w.marks.iter().chain(w.thens.iter().filter_map(|e| e.mark.as_ref())).map(tip).collect();
+            let tips = w.marks.iter().chain(w.thens.iter().flat_map(|e| &e.marks)).map(tip).collect();
             lines.push(Line { color, boxes, ends, tips });
         }
         Skin { faces, lines }
@@ -689,6 +746,7 @@ impl App {
             seek: if b.seek { self.bay_seek() } else { -1.0 },
             drags: matches!(b.grab, Some(Grab::New(..) | Grab::End(..) | Grab::Box(..))),
             join: -1,
+            ends: -1,
             open: b.open,
             x: at.0,
             y: at.1,
@@ -720,14 +778,32 @@ impl App {
                     let sec = r.place(no).map_or(Section::Ifs, |p| p.0.slot.section());
                     let t = p.title(sec, &of);
                     (v.kind, v.title) = (3, s(&t));
-                    v.text = s(&match (sec, p.kind.as_str()) {
-                        (Section::Ifs, _) => format!("The cable goes on only if this is so: {t}."),
-                        (_, "wait" | "await") => "What comes after it waits for so long.".into(),
+                    // (on the way to a single one, it counts only for that)
+                    let of_one = b.board.wire(r.id).filter(|w| w.thens.len() > 1).and_then(|w| w.thens.iter().find(|e| e.marks.iter().any(|m| m.parts.contains(&no))));
+                    let of_one = of_one.map(|e| b.board.thens[e.node].title.as_str());
+                    v.text = s(&match (sec, p.kind.as_str(), of_one) {
+                        (Section::Ifs, _, None) => "The cable goes on only if this is so.".into(),
+                        (Section::Ifs, _, Some(one)) => format!("Only \"{one}\" is left out if this is not so."),
+                        (_, "wait" | "await", None) => "All that comes after it waits.".into(),
+                        (_, "wait" | "await", Some(one)) => format!("Only \"{one}\" waits."),
                         _ => "Edit shows what is in it.".into(),
                     });
-                    v.block = !p.slots().is_empty();
+                    v.block = !p.slots().is_empty() && p.kind != "wait";
+                    if p.kind == "wait" {
+                        v.title = s(&Part { ifs: vec![], ..p.clone() }.title(sec, &of));
+                        v.waits = true;
+                        v.only = s(&p.ifs.iter().map(|p| p.title(Section::Ifs, &of)).collect::<Vec<_>>().join(", "));
+                        let lasting: Vec<String> = r.when.iter().filter(|p| !p.off && p.lasts()).map(|p| p.title(Section::When, &of)).collect();
+                        if !lasting.is_empty() || p.ends {
+                            v.ends = p.ends as i32;
+                            v.ends_text = s(&match (&lasting[..], r.joined()) {
+                                ([one], Join::Any | Join::All) => format!("Stop If \"{one}\" Is No Longer True"),
+                                _ => "Stop If the Trigger Is No Longer True".into(),
+                            });
+                        }
+                    }
                     v.part = self.bay_line(p, sec, &of, false);
-                    tone = if sec == Section::Ifs { patch::condition(p, &of).color } else { patch::step(p).color };
+                    tone = if sec == Section::Ifs { patch::condition(p, &of).color } else { patch::step(p, &of).color };
                 }
             }
             (Sel::Card(left, id), _) => {
@@ -785,7 +861,10 @@ impl App {
 
     /// A part with its fields. `short`: without the device.
     fn bay_line(&self, p: &Part, sec: Section, world: &World, short: bool) -> AutoLine {
-        let fields: Vec<AutoField> = p.fields(sec, world).into_iter().enumerate().skip(short as usize).map(|(i, f)| self.auto_field(p, i, f, world)).collect();
+        // (whether a wait ends with its trigger has a switch of its own here)
+        let ends = |f: &Field| matches!(f.what, What::Choice { key: Key::Ends, .. });
+        let fields: Vec<AutoField> =
+            p.fields(sec, world).into_iter().enumerate().skip(short as usize).filter(|f| !ends(&f.1)).map(|(i, f)| self.auto_field(p, i, f, world)).collect();
         let l = p.levels.unwrap_or_default();
         AutoLine {
             no: self.auto.bay.serial,
@@ -804,27 +883,23 @@ impl App {
     }
 
     fn shelf_mark(&self, i: usize, world: &World) -> Mark {
-        match shelf(i) {
-            Some((Section::Ifs, p)) => patch::condition(&p, world),
-            Some((_, p)) => patch::step(&p),
-            None if i == IF => Mark { is: Is::Block, parts: vec![0], icon: "filter-outline".into(), label: "If...".into(), color: 0x5fd08a, ..Default::default() },
-            None => Mark { is: Is::Block, parts: vec![0], icon: "gate-or".into(), label: "And / Or".into(), color: 0xff8a5c, ..Default::default() },
+        match i {
+            WAIT => patch::step(&new_wait(), world),
+            IF => Mark { is: Is::Block, parts: vec![0], icon: "filter-outline".into(), label: "If...".into(), color: 0x5fd08a, ..Default::default() },
+            _ => Mark { is: Is::Block, parts: vec![0], icon: "gate-or".into(), label: "And / Or".into(), color: 0xff8a5c, ..Default::default() },
         }
     }
 
     fn fill_shelf(&mut self, w: &SettingsWindow, world: &World) {
-        let lamps: Vec<Option<bool>> =
-            (0..SHELF.len()).map(|i| shelf(i).filter(|x| x.0 == Section::Ifs).map(|x| self.with_now(false, |f, _, now| f.met(&[x.1], 0, now)) == Some(true))).collect();
-        if self.auto.bay.shelf == lamps && slint::Model::row_count(&w.get_a_shelf()) > 0 {
+        if slint::Model::row_count(&w.get_a_shelf()) > 0 {
             return;
         }
         let mut all = vec![];
         for (i, label) in SHELF.iter().enumerate() {
             let m = self.shelf_mark(i, world);
-            all.push(BoardShelf { icon: self.icon_image(&m.icon), label: s(label), color: color(m.color), lamp: lamps[i].map_or(0, |on| 1 + on as i32) });
+            all.push(BoardShelf { icon: self.icon_image(&m.icon), label: s(label), color: color(m.color) });
         }
         w.set_a_shelf(model(all));
-        self.auto.bay.shelf = lamps;
     }
 
     fn box_image(&mut self, m: &Mark, lamp: Option<bool>, zoom: f32, dark: bool) -> Image {
@@ -952,7 +1027,7 @@ impl App {
         for i in &order {
             let w = &b.board.wires[*i];
             let line = &b.skin.lines[*i];
-            let lamps = line.boxes.iter().map(|x| x.1).chain(std::iter::repeat(None));
+            let lamps = line.boxes.iter().chain(line.ends.iter().flatten()).map(|x| x.1);
             for (n, ((m, at), lamp)) in b.boxes(*i).into_iter().zip(lamps).enumerate() {
                 let no = m.parts.first().copied().unwrap_or(0);
                 if matches!(b.grab, Some(Grab::Box(r, held)) if (r, held) == (w.rule, no)) {
@@ -968,8 +1043,13 @@ impl App {
             }
         }
         let goal = match &b.grab {
-            Some(Grab::Shelf | Grab::Box(..)) => b.near(b.mouse, None),
-            Some(Grab::New(..)) if goal.is_none() => b.near(b.mouse, None),
+            Some(Grab::Shelf(IF)) => b.aim(b.mouse, Section::Ifs).map(|g| g.2),
+            Some(Grab::Box(rule, no)) => {
+                let part = self.settings.rules.iter().find(|r| r.id == *rule).and_then(|r| r.part(*no));
+                b.aim(b.mouse, part.map_or(Section::Do, section_on_cable)).map(|g| g.2)
+            }
+            Some(Grab::Shelf(_)) => b.near(b.mouse, None).map(|g| g.3),
+            Some(Grab::New(..)) if goal.is_none() => b.near(b.mouse, None).map(|g| g.3),
             _ => None,
         };
         let mut sparks = vec![];
@@ -977,18 +1057,26 @@ impl App {
         for x in &b.sparks {
             let Some((i, w)) = b.board.wires.iter().enumerate().find(|w| w.1.rule == x.rule) else { continue };
             let Some(n) = b.net(x.rule) else { continue };
+            let live = self.auto.runs.iter().any(|r| r.no == x.run && r.runs);
+            // how much of the wait is over that it has come to
+            let ring = |m: Option<&Lamped>, waits: f32| {
+                let m = m.filter(|m| waits > 0.0 && m.0.is == Is::Wait)?;
+                let part = self.settings.rules.iter().find(|r| r.id == x.rule).and_then(|r| r.part(*m.0.parts.last()?));
+                Some(waits / part.filter(|p| live && p.kind == "wait").map_or(1.3, |p| p.ms() as f32 / 1000.0))
+            };
+            let line = &b.skin.lines[i];
             if w.whens.len() > 1 && x.way < 1.0 {
                 sparks.push(n.on(n.rope_of(true, x.from), x.way));
-            } else if !x.split || x.sent.is_empty() {
-                sparks.push(n.on(0, x.at));
-                if let Some((m, _)) = b.skin.lines[i].boxes.get(x.past).filter(|m| x.waits > 0.0 && m.0.is == Is::Wait) {
-                    let part = self.settings.rules.iter().find(|r| r.id == x.rule).and_then(|r| r.part(*m.parts.last()?));
-                    let live = self.auto.runs.iter().any(|r| r.no == x.run && r.runs);
-                    let all = part.filter(|p| live && p.kind == "wait").map_or(1.3, |p| p.ms() as f32 / 1000.0);
-                    rings.push((n.on(0, x.at), x.waits / all));
-                }
+            } else if !x.split {
+                let at = n.on(0, x.at);
+                sparks.push(at);
+                rings.extend(ring(line.boxes.get(x.past), x.waits).map(|r| (at, r)));
             }
-            sparks.extend(x.sent.iter().filter(|a| a.1 < 1.0).map(|a| n.on(n.rope_of(false, a.0), a.1)));
+            for a in &x.sent {
+                let at = n.on(n.rope_of(false, a.end), a.at);
+                sparks.push(at);
+                rings.extend(ring(line.ends[a.end].get(a.past), a.waits).map(|r| (at, r)));
+            }
         }
         let mut to = Canvas { px: out.make_mut_bytes(), w: size.0, h: size.1, zoom, masks: &mut b.masks };
         to.ropes(&ropes, &c);
@@ -999,7 +1087,7 @@ impl App {
         rings.iter().for_each(|(at, done)| to.ring(*at, *done, &c));
         b.dots.iter().for_each(|d| to.dot(d.0));
         if let Some(g) = goal {
-            to.goal(g.3, &c);
+            to.goal(g, &c);
         }
         if let Some((t, at)) = tip {
             to.tip(&t, at, &c);
@@ -1073,10 +1161,9 @@ impl App {
             }
             BayAct::Shelf(i, 0, x, y) => {
                 self.auto.bay.mouse = (x, y);
-                self.auto.bay.grab = Some(Grab::Shelf);
+                self.auto.bay.grab = Some(Grab::Shelf(i));
                 let m = self.shelf_mark(i, &self.bay_world());
-                let lamp = self.auto.bay.shelf.get(i).copied().flatten();
-                let image = self.box_image(&m, lamp, win.window().scale_factor(), theme::palette().dark);
+                let image = self.box_image(&m, None, win.window().scale_factor(), theme::palette().dark);
                 win.set_a_ghost(image);
                 win.set_a_ghost_on(true);
                 return false;
@@ -1091,7 +1178,7 @@ impl App {
                 win.set_a_ghost_on(false);
                 self.auto.bay.grab = None;
                 match self.auto.bay.chosen().and_then(|r| self.auto.bay.board.wires.iter().position(|w| w.rule == r)) {
-                    Some(wire) => self.bay_put(i, wire, None, 0.99),
+                    Some(wire) => self.bay_put(i, wire, Goal::Cable(None, 0.99)),
                     None => self.auto.bay.say("Click a cable first, or drag the box onto one."),
                 }
             }
@@ -1099,8 +1186,8 @@ impl App {
                 self.auto.bay.mouse = (x, y);
                 win.set_a_ghost_on(false);
                 self.auto.bay.grab = None;
-                match self.auto.bay.near((x, y), None) {
-                    Some((wire, end, t, _)) => self.bay_put(i, wire, end, t),
+                match self.auto.bay.aim((x, y), if i == IF { Section::Ifs } else { Section::Do }) {
+                    Some((wire, goal, _)) => self.bay_put(i, wire, goal),
                     None => self.auto.bay.say("Drag the box onto a cable."),
                 }
             }
@@ -1159,6 +1246,29 @@ impl App {
                     self.bay_join(id, Join::ALL.get(j).copied());
                 }
             }
+            BayAct::Ends(on) => {
+                if let Sel::Box(rule, no) = self.auto.bay.sel {
+                    self.bay_change(None, None, true, |s, _| {
+                        if let Some(p) = s.rules.iter_mut().find(|r| r.id == rule).and_then(|r| r.part_mut(no)) {
+                            p.ends = on;
+                        }
+                    });
+                }
+            }
+            BayAct::Only(true) => {
+                if let Sel::Box(rule, no) = self.auto.bay.sel {
+                    self.auto.bay.adds = Some(Adds { section: Section::Ifs, to: To::Box(rule, Goal::Wait(no)), search: String::new() });
+                }
+            }
+            BayAct::Only(false) => {
+                if let Sel::Box(rule, no) = self.auto.bay.sel {
+                    self.bay_change(Some("The condition of the wait was taken off.".into()), None, true, |s, _| {
+                        if let Some(p) = s.rules.iter_mut().find(|r| r.id == rule).and_then(|r| r.part_mut(no)) {
+                            p.ifs.clear();
+                        }
+                    });
+                }
+            }
             BayAct::Unplug => {
                 if let Some(r) = self.auto.bay.chosen().and_then(|id| self.settings.rule(id)).cloned() {
                     self.bay_change(Some(format!("\"{}\" was unplugged.", r.title())), None, true, |s, _| s.rules.retain(|o| o.id != r.id));
@@ -1201,14 +1311,14 @@ impl App {
                 }
                 return self.bay_wake(win);
             }
-            Some(Grab::Box(..) | Grab::Shelf) => return,
+            Some(Grab::Box(..) | Grab::Shelf(_)) => return,
         };
         // it begins to be dragged
         let end = |w: usize, left: bool, i: usize, b: &Bay| if left { &b.board.wires[w].whens } else { &b.board.wires[w].thens }.iter().position(|e| e.node == i);
         let new = |left: bool, i: usize, b: &Bay| {
             let s = b.lay.socket(left, i);
             let (whens, thens) = if left { ([s], [at]) } else { ([at], [s]) };
-            Grab::New(left, b.board.nodes(left)[i].card, Net::new(&whens, &thens, 0.0))
+            Grab::New(left, b.board.nodes(left)[i].card, Net::new(&whens, &thens, 0.0, false))
         };
         let mut ghost = None;
         b.grab = match from.1 {
@@ -1222,8 +1332,7 @@ impl App {
             Some(On::Rope(w, Some((left, e)))) => Some(Grab::End(b.board.wires[w].rule, left, e)),
             Some(On::Rope(w, None) | On::Join(w)) => Some(Grab::Swing(b.board.wires[w].rule)),
             Some(On::Box(w, no, true)) => {
-                ghost = b.skin.lines[w].boxes.iter().find(|m| m.0.parts == [no]).cloned();
-                ghost = ghost.or_else(|| b.skin.lines[w].ends.iter().flatten().find(|m| m.parts == [no]).map(|m| (m.clone(), None)));
+                ghost = b.skin.lines[w].boxes.iter().chain(b.skin.lines[w].ends.iter().flatten()).find(|m| m.0.parts == [no]).cloned();
                 Some(Grab::Box(b.board.wires[w].rule, no))
             }
             Some(On::Box(w, ..)) => Some(Grab::Swing(b.board.wires[w].rule)),
@@ -1263,7 +1372,7 @@ impl App {
         let goal = |b: &Bay, side: bool| b.lay.goal(at, side, b.board.nodes(side).len());
         match grab {
             Grab::Pressed(_, on) => self.bay_tap(on),
-            Grab::Swing(_) | Grab::Shelf => self.bay_let_go(),
+            Grab::Swing(_) | Grab::Shelf(_) => self.bay_let_go(),
             Grab::New(left, id, net) => {
                 let b = &mut self.auto.bay;
                 let Some(from) = b.node_of(left, id) else { return };
@@ -1271,7 +1380,7 @@ impl App {
                     let (w, t) = if left { (from, to) } else { (to, from) };
                     let (when, then) = (b.board.whens[w].part.clone(), b.board.thens[t].part.clone());
                     // (there is this very cable already)
-                    let same = |o: &&Wire| o.marks.is_empty() && matches!((&o.whens[..], &o.thens[..]), ([a], [b]) if a.node == w && b.node == t && b.mark.is_none());
+                    let same = |o: &&Wire| o.marks.is_empty() && matches!((&o.whens[..], &o.thens[..]), ([a], [b]) if a.node == w && b.node == t);
                     if let Some(rule) = b.board.wires.iter().find(same).map(|w| w.rule) {
                         return b.choose(Sel::Wire(rule));
                     }
@@ -1309,33 +1418,33 @@ impl App {
                     match new.filter(|_| !there) {
                         Some(new) => {
                             for no in &was.parts[1..] {
-                                r.remove(*no);
+                                patch::take(r, *no);
                             }
                             if let Some(p) = r.part_mut(was.parts[0]) {
                                 *p = Part { no: p.no, off: false, ..new };
                             }
                         }
                         None if last => drop(s.rules.remove(i)),
-                        None => was.parts.iter().for_each(|no| drop(r.remove(*no))),
+                        None => was.parts.iter().for_each(|no| drop(patch::take(r, *no))),
                     }
                 });
                 self.bay_let_go();
             }
             Grab::Box(rule, no) => {
-                let to = self.auto.bay.near(at, None).map(|(w, end, t, _)| (self.auto.bay.board.wires[w].rule, end, t));
-                let title = self.settings.rule(rule).and_then(|r| r.part(no)).cloned();
-                let Some(part) = title else { return };
-                let sec = if part.kind == "wait" || part.kind == "await" { Section::Do } else { Section::Ifs };
+                let Some(part) = self.settings.rule(rule).and_then(|r| r.part(no)).cloned() else { return };
+                let sec = section_on_cable(&part);
+                let to = self.auto.bay.aim(at, sec).map(|(w, goal, _)| (self.auto.bay.board.wires[w].rule, goal));
                 let title = part.title(sec, &self.bay_world());
                 let said = to.is_none().then(|| format!("\"{title}\" was taken off."));
                 let new = self.bay_change(said, None, true, |s, world| {
                     let r = s.rules.iter_mut().find(|r| r.id == rule)?;
-                    let part = r.remove(no)?;
-                    let (to, end, t) = to?;
-                    patch::insert(s.rules.iter_mut().find(|r| r.id == to)?, sec, part, end, t, world)
+                    let part = patch::take(r, no)?;
+                    let (to, goal) = to?;
+                    patch::insert(s.rules.iter_mut().find(|r| r.id == to)?, sec, part, goal, world)
                 });
                 self.auto.bay.choose(match (to, new) {
-                    (Some((to, ..)), Some(no)) => Sel::Box(to, no),
+                    (Some((to, Goal::Wait(wait))), Some(_)) => Sel::Box(to, wait),
+                    (Some((to, _)), Some(no)) => Sel::Box(to, no),
                     _ => Sel::Wire(rule),
                 });
             }
@@ -1409,7 +1518,7 @@ impl App {
             match r.gap() {
                 Some((_, gap)) => why = Some(format!("{gap}.")),
                 None if !r.on && !off => why = why.or(Some(format!("\"{}\" is off.", r.title()))),
-                None => self.auto_triggered(*id, *by),
+                None => self.auto_triggered(*id, *by, true),
             }
         }
         if let Some(why) = why {
@@ -1428,7 +1537,7 @@ impl App {
         let Some((i, w)) = b.board.wires.iter().enumerate().find(|w| w.1.rule == r.rule) else { return };
         let from = w.whens.iter().position(|e| e.parts.contains(&r.by)).unwrap_or(0);
         let boxes = &b.skin.lines[i].boxes;
-        let on = places(boxes.len());
+        let on = spots(boxes.len(), w.thens.len() > 1);
         let at = |no: u32| boxes.iter().position(|m| m.0.parts.contains(&no)).map(|i| on[i.min(on.len() - 1)]);
         let stop = r.stop.map(|no| at(no).unwrap_or(0.3));
         if let Some(card) = w.whens.get(from).and_then(|e| b.board.whens.get(e.node)).map(|n| n.card) {
@@ -1486,7 +1595,8 @@ impl App {
         for o in was {
             let now = self.settings.rule(o.id);
             let there = now.is_some();
-            if now != Some(o) {
+            // (one that only has another name goes on)
+            if now.map(Rule::bare) != Some(o.bare()) {
                 self.auto_leave(o.id);
                 self.auto.results.remove(&o.id);
                 if !there {
@@ -1522,10 +1632,23 @@ impl App {
     fn bay_join_part(&mut self, rule: u32, left: bool, part: Part) {
         let b = &self.auto.bay;
         let has = b.board.wire(rule).is_some_and(|w| if left { &w.whens } else { &w.thens }.iter().any(|e| b.board.nodes(left)[e.node].card == part.card));
+        let mut fits = true;
         if !has {
-            self.bay_change(None, None, true, |s, _| s.rules.iter_mut().find(|r| r.id == rule)?.add(top(left), usize::MAX, Part { no: 0, ..part }));
+            fits = self
+                .bay_change(None, None, true, |s, _| {
+                    let r = s.rules.iter_mut().find(|r| r.id == rule)?;
+                    if left {
+                        r.add(WHENS, usize::MAX, Part { no: 0, ..part })
+                    } else {
+                        patch::join(r, part)
+                    }
+                })
+                .is_some();
         }
         self.auto.bay.choose(Sel::Wire(rule));
+        if !fits {
+            self.auto.bay.say("There is no room for more in this automation.");
+        }
     }
 
     /// How the triggers of an automation belong together. None: the next way.
@@ -1554,21 +1677,24 @@ impl App {
     }
 
     /// The box `i` from the shelf goes onto this cable.
-    fn bay_put(&mut self, i: usize, wire: usize, end: Option<usize>, t: f32) {
+    fn bay_put(&mut self, i: usize, wire: usize, goal: Goal) {
         let Some(rule) = self.auto.bay.board.wires.get(wire).map(|w| w.rule) else { return };
         self.auto.bay.choose(Sel::Wire(rule));
-        match shelf(i) {
-            Some((section, p)) => self.bay_box(rule, section, p, end, t),
-            None if i == AND_OR => self.auto.bay.adds = Some(Adds { section: Section::When, to: To::Join(rule), search: String::new() }),
-            None => self.auto.bay.adds = Some(Adds { section: Section::Ifs, to: To::Box(rule, t), search: String::new() }),
+        match i {
+            WAIT => {
+                let ends = self.settings.rule(rule).is_some_and(|r| r.when.iter().any(|p| !p.off && p.lasts()));
+                self.bay_box(rule, Section::Do, Part { ends, ..new_wait() }, goal);
+            }
+            IF => self.auto.bay.adds = Some(Adds { section: Section::Ifs, to: To::Box(rule, goal), search: String::new() }),
+            _ => self.auto.bay.adds = Some(Adds { section: Section::When, to: To::Join(rule), search: String::new() }),
         }
     }
 
-    fn bay_box(&mut self, rule: u32, section: Section, p: Part, end: Option<usize>, t: f32) {
-        let no = self.bay_change(None, None, true, |s, world| patch::insert(s.rules.iter_mut().find(|r| r.id == rule)?, section, p, end, t, world));
-        match no {
-            Some(no) => self.auto.bay.open(Sel::Box(rule, no)),
-            None => self.auto.bay.say("There is no room for more in this automation."),
+    fn bay_box(&mut self, rule: u32, section: Section, p: Part, goal: Goal) {
+        let no = self.bay_change(None, None, true, |s, world| patch::insert(s.rules.iter_mut().find(|r| r.id == rule)?, section, p, goal, world));
+        match (no, goal) {
+            (Some(_), Goal::Wait(no)) | (Some(no), _) => self.auto.bay.open(Sel::Box(rule, no)),
+            _ => self.auto.bay.say("There is no room for more in this automation."),
         }
     }
 
@@ -1590,7 +1716,7 @@ impl App {
                 }
             }
             To::Join(rule) => self.bay_join_part(rule, left, p),
-            To::Box(rule, t) => return self.bay_box(rule, a.section, p, None, t),
+            To::Box(rule, goal) => return self.bay_box(rule, a.section, p, goal),
         }
         // it can be filled in at once
         self.auto.bay.open(Sel::Card(left, card));
@@ -1608,7 +1734,7 @@ impl App {
                 let world = self.bay_world();
                 let Some(r) = self.settings.rule(id) else { return };
                 let title = r.place(no).zip(r.part(no)).map(|(at, p)| p.title(at.0.slot.section(), &world)).unwrap_or_default();
-                self.bay_change(Some(format!("\"{title}\" was taken off.")), None, true, |s, _| s.rules.iter_mut().find(|r| r.id == id).and_then(|r| r.remove(no)));
+                self.bay_change(Some(format!("\"{title}\" was taken off.")), None, true, |s, _| s.rules.iter_mut().find(|r| r.id == id).and_then(|r| patch::take(r, no)));
                 self.auto.bay.choose(Sel::Wire(id));
             }
             Sel::Card(left, card) => {
@@ -1621,7 +1747,7 @@ impl App {
                     s.loose.list_mut(left).retain(|p| p.card != card);
                     for r in &mut s.rules {
                         if let Some((_, parts)) = all.iter().find(|a| a.0 == r.id) {
-                            parts.iter().for_each(|no| drop(r.remove(*no)));
+                            parts.iter().for_each(|no| drop(patch::take(r, *no)));
                         }
                     }
                 });
@@ -1717,6 +1843,7 @@ impl App {
                 let title = match (a.section, a.to) {
                     (Section::When, To::Join(_)) => "Join Another When",
                     (Section::When, _) => "Add When",
+                    (Section::Ifs, To::Box(_, Goal::Wait(_))) => "Wait Only If",
                     (Section::Ifs, _) => "Add Condition",
                     (Section::Do, _) => "Add Then",
                 };
@@ -1739,13 +1866,42 @@ impl App {
             None => (format!("{} started", r.title()), title(Section::When, by)),
         };
         let no = self.auto.runs.iter().map(|r| r.no).max().unwrap_or(0) + 1;
-        let run = Run { at: chrono::Utc::now().timestamp(), rule: r.id, by, did: vec![], stop, what, why, runs: stop.is_none(), no };
+        let run = Run {
+            at: chrono::Utc::now().timestamp(),
+            rule: r.id,
+            by,
+            did: vec![],
+            stop,
+            what,
+            why,
+            runs: stop.is_none(),
+            no,
+            past: r.ifs.iter().map(|p| p.no).collect(),
+            ..Default::default()
+        };
         if self.bay_is_seen() {
             self.bay_spark(&run);
         }
         patch::note(&mut self.auto.runs, run);
         self.save_runs();
         no
+    }
+
+    /// It has come past these boxes.
+    pub(super) fn run_past(&mut self, no: u64, past: impl Iterator<Item = u32>) {
+        if let Some(r) = self.auto.runs.iter_mut().find(|r| r.no == no && no != 0) {
+            r.past.extend(past);
+        }
+    }
+
+    /// Why it, or one of its branches, goes no further, and at which box that is.
+    pub(super) fn run_note(&mut self, no: u64, why: &str, at: Option<u32>) {
+        if let Some(r) = self.auto.runs.iter_mut().find(|r| r.no == no && no != 0) {
+            r.fell.extend(at);
+            if !r.note.contains(why) {
+                r.note = if r.note.is_empty() { why.into() } else { format!("{}. {why}", r.note) };
+            }
+        }
     }
 
     /// What it has done until now, and whether it is over. `failed`: what did not work.
@@ -1763,7 +1919,10 @@ impl App {
             let (what, title) = (patch::what(&did, &w), rule.title().to_string());
             let r = &mut self.auto.runs[i];
             r.what = if what.is_empty() { format!("{title} {}", if over { "did nothing" } else { "started" }) } else { what.clone() };
+            let note = r.note.clone();
             r.why = match (what.is_empty(), failed.is_empty()) {
+                (true, true) if over && !note.is_empty() => note,
+                (false, true) if !note.is_empty() => format!("By {title}. {note}"),
                 (_, false) => format!("By {title}. Not all of it worked: {failed}"),
                 (true, _) if over => "Nothing in it was to be done".into(),
                 (true, _) => r.why.clone(),

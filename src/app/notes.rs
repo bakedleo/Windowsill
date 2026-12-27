@@ -74,7 +74,7 @@ pub enum Then {
     /// The light at the door, on or off.
     Lamp,
     /// What an automation asks before it does something risky.
-    Auto(u32, bool),
+    Auto(u64, bool),
     /// A camera, in a window of its own.
     Camera(String),
 }

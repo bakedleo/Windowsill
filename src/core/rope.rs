@@ -13,6 +13,8 @@ const ROUNDS: usize = 14;
 const STILL: f32 = 0.025;
 /// How fast an end gets to its new place.
 const GLIDE: f32 = 0.3;
+/// So much of the way there is before it parts, for the boxes there.
+pub const BEFORE: f32 = 0.2;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Dot {
@@ -22,8 +24,9 @@ struct Dot {
     pin: Option<Point>,
 }
 
-/// All ropes of one automation. The first leads from what starts it to what it does; several triggers, or several
-/// actions, have one more each, which meet at its end.
+/// All ropes of one automation. The first leads from what starts it to what it does. Several triggers have one more each,
+/// which meet at its beginning. Several actions have a whole one each from there on: it ends there too, or a little
+/// further on if there are boxes that count for all of them.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Net {
     dots: Vec<Dot>,
@@ -31,6 +34,8 @@ pub struct Net {
     sticks: Vec<(usize, usize, f32)>,
     ropes: Vec<Vec<usize>>,
     ends: (usize, usize),
+    /// There are boxes before it parts.
+    boxes: bool,
     /// Longer than the others: for one of several between the same two places.
     slack: f32,
     calm: u32,
@@ -53,21 +58,29 @@ fn mean(all: &[Point]) -> Point {
     (all.iter().map(|p| p.0).sum::<f32>() / n, all.iter().map(|p| p.1).sum::<f32>() / n)
 }
 
-/// Where the first rope begins and ends when several meet there.
-fn homes(whens: &[Point], thens: &[Point]) -> (Point, Point) {
+/// Where the first rope begins and ends.
+fn homes(whens: &[Point], thens: &[Point], boxes: bool) -> (Point, Point) {
     let (a, b) = (mean(whens), mean(thens));
-    let one = |all: &[Point], near: Point, t: f32| if all.len() == 1 { all[0] } else { (near.0 + (b.0 - a.0) * t, near.1 + (b.1 - a.1) * t) };
-    (one(whens, a, 0.24), one(thens, b, -0.24))
+    let from = if whens.len() == 1 { a } else { between(a, b, 0.24) };
+    let to = match (thens.len(), boxes) {
+        (1, _) => b,
+        (_, false) => from,
+        _ => {
+            let at = between(from, b, BEFORE);
+            (at.0, at.1 + 20.0)
+        }
+    };
+    (from, to)
 }
 
 impl Net {
     /// Straight between its ends; it falls into place from there.
-    pub fn new(whens: &[Point], thens: &[Point], slack: f32) -> Net {
-        let mut n = Net { ends: (whens.len(), thens.len()), slack, ..Default::default() };
+    pub fn new(whens: &[Point], thens: &[Point], slack: f32, boxes: bool) -> Net {
+        let mut n = Net { ends: (whens.len(), thens.len()), boxes, slack, ..Default::default() };
         if whens.is_empty() || thens.is_empty() {
             return n;
         }
-        let (a, b) = homes(whens, thens);
+        let (a, b) = homes(whens, thens, boxes);
         let trunk = n.rope(a, b, LONG, None, None);
         let (first, last) = (trunk[0], trunk[LONG - 1]);
         n.ropes.push(trunk);
@@ -79,7 +92,7 @@ impl Net {
         }
         if thens.len() > 1 {
             for t in thens {
-                let r = n.rope(b, *t, SHORT, Some(last), None);
+                let r = n.rope(b, *t, LONG, Some(last), None);
                 n.ropes.push(r);
             }
         }
@@ -139,17 +152,28 @@ impl Net {
             return;
         }
         let (whens, thens) = at.split_at(self.ends.0);
-        let (a, b) = homes(whens, thens);
+        let (a, b) = homes(whens, thens, self.boxes);
+        // (where it parts it does not hang)
+        if self.ends.1 > 1 && !self.loose {
+            let (first, last) = (self.ropes[0][0], self.ropes[0][LONG - 1]);
+            for (i, to) in [(first, a), (last, b)] {
+                self.dots[i].pin = Some(to);
+            }
+        }
         let mut lengths = vec![];
         for (n, r) in self.ropes.iter().enumerate() {
-            let several = self.ends != (1, 1);
             let (from, to) = match n {
                 0 => (a, b),
                 n if self.ends.0 > 1 && n <= self.ends.0 => (whens[n - 1], a),
                 n => (b, thens[n - (self.ropes.len() - self.ends.1)]),
             };
-            let long = if several { far(from, to) * 1.02 + 3.0 } else { far(from, to) * 1.045 + 14.0 };
-            let each = (long + if n == 0 { self.slack } else { 0.0 }) / (r.len() - 1) as f32;
+            let long = match far(from, to) {
+                z if z < 1.0 => 0.0,
+                z if n == 0 && self.ends.1 > 1 => z * 1.004,
+                z if n > 0 && n <= self.ends.0 && self.ends.0 > 1 => z * 1.02 + 3.0,
+                z => z * 1.045 + 14.0,
+            };
+            let each = (long + if long > 0.0 { self.slack } else { 0.0 }) / (r.len() - 1) as f32;
             lengths.extend(std::iter::repeat_n(each, r.len() - 1));
         }
         for (s, l) in self.sticks.iter_mut().zip(lengths) {
@@ -158,7 +182,7 @@ impl Net {
     }
 
     /// Its ends are here now. False: it has another number of them.
-    pub fn plug(&mut self, whens: &[Point], thens: &[Point]) -> bool {
+    pub fn plug(&mut self, whens: &[Point], thens: &[Point], boxes: bool) -> bool {
         if self.ends != (whens.len(), thens.len()) {
             return false;
         }
@@ -167,6 +191,10 @@ impl Net {
                 self.dots[i].pin = Some(*at);
                 self.calm = 0;
             }
+        }
+        if std::mem::replace(&mut self.boxes, boxes) != boxes {
+            self.fit();
+            self.calm = 0;
         }
         true
     }
@@ -316,7 +344,7 @@ mod tests {
 
     #[test]
     fn hangs_between_two_places() {
-        let mut n = Net::new(&[(100.0, 50.0)], &[(500.0, 200.0)], 0.0);
+        let mut n = Net::new(&[(100.0, 50.0)], &[(500.0, 200.0)], 0.0, false);
         n.settle();
         assert!(!n.moves());
         let r = n.points(0);
@@ -332,7 +360,7 @@ mod tests {
     fn several_meet() {
         let whens = [(100.0, 50.0), (100.0, 130.0)];
         let thens = [(500.0, 50.0), (500.0, 130.0), (500.0, 210.0)];
-        let mut n = Net::new(&whens, &thens, 0.0);
+        let mut n = Net::new(&whens, &thens, 0.0, true);
         n.settle();
         assert_eq!(n.ropes().count(), 6);
         for (i, w) in whens.iter().enumerate() {
@@ -344,16 +372,22 @@ mod tests {
         assert_eq!(n.on(1, 1.0), n.on(0, 0.0));
         assert_eq!(n.on(4, 0.0), n.on(0, 1.0));
         let (a, b) = (n.on(0, 0.0), n.on(0, 1.0));
-        assert!(a.0 > 130.0 && b.0 < 470.0 && b.0 - a.0 > 80.0, "{a:?} {b:?}");
+        assert!(a.0 > 130.0 && (40.0..90.0).contains(&(b.0 - a.0)), "{a:?} {b:?}");
+        // without boxes each has a whole cable of its own
+        assert!(n.plug(&whens, &thens, false));
+        n.settle();
+        assert!(far(n.on(0, 0.0), n.on(0, 1.0)) < 0.5);
+        let sag = n.on(3, 0.5).1 - between(n.on(3, 0.0), thens[0], 0.5).1;
+        assert!(sag > 15.0, "{sag}");
     }
 
     #[test]
     fn swings_and_falls() {
-        let mut n = Net::new(&[(100.0, 50.0)], &[(500.0, 50.0)], 0.0);
+        let mut n = Net::new(&[(100.0, 50.0)], &[(500.0, 50.0)], 0.0, false);
         n.settle();
         // an end glides to its new place
-        assert!(n.plug(&[(100.0, 50.0)], &[(500.0, 200.0)]) && n.moves());
-        assert!(!n.plug(&[(100.0, 50.0), (100.0, 90.0)], &[(500.0, 200.0)]));
+        assert!(n.plug(&[(100.0, 50.0)], &[(500.0, 200.0)], false) && n.moves());
+        assert!(!n.plug(&[(100.0, 50.0), (100.0, 90.0)], &[(500.0, 200.0)], false));
         n.step();
         assert!((90.0..110.0).contains(&n.points(0)[14].1));
         n.settle();
@@ -368,6 +402,6 @@ mod tests {
         n.drop();
         (0..120).for_each(|_| n.step());
         assert!(n.high() > 900.0);
-        assert!(Net::new(&[], &[(1.0, 1.0)], 0.0).ropes().next().is_none());
+        assert!(Net::new(&[], &[(1.0, 1.0)], 0.0, false).ropes().next().is_none());
     }
 }

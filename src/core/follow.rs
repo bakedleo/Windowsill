@@ -307,6 +307,16 @@ impl Follow {
         self.lasts(p, now, self.is(p, now, None))
     }
 
+    /// Whether what started this automation is over. What is not known, or was only a moment, is not.
+    pub fn is_over(&self, key: Key, join: Join, by: u32, now: &Now) -> bool {
+        let Some(f) = self.all.get(&key) else { return false };
+        let mut so = f.when.iter().zip(&f.triggers).filter(|(p, _)| !p.off && (join != Join::Any || p.no == by)).map(|(p, t)| self.lasts(p, now, t.is));
+        match join {
+            Join::None => so.any(|is| is == Some(true)),
+            _ => so.any(|is| is == Some(false)),
+        }
+    }
+
     /// Whether all of these conditions are met. What is not known is not. `by`: the trigger that started it.
     pub fn met(&self, ifs: &[Part], by: u32, now: &Now) -> bool {
         self.stops(ifs, by, now).is_none()
@@ -452,6 +462,26 @@ mod tests {
     }
 
     const NONE: [u32; 0] = [];
+
+    #[test]
+    fn what_started_it_is_over() {
+        let mut pc = Pc::new();
+        let when = two(p("locked", "", "on"), p("time", "", ""));
+        let over = |pc: &mut Pc, join, by| {
+            pc.look_with(|f, now| {
+                f.look(&[((1, 0), join, &when)], now);
+                f.is_over((1, 0), join, by, now)
+            })
+        };
+        pc.locked = true;
+        assert!(!over(&mut pc, Join::Any, 1) && !over(&mut pc, Join::All, 1) && over(&mut pc, Join::None, 1));
+        pc.locked = false;
+        assert!(over(&mut pc, Join::Any, 1) && over(&mut pc, Join::All, 2));
+        // a time of day is only a moment
+        assert!(!over(&mut pc, Join::Any, 2));
+        // one that is not known has not ended
+        assert!(!pc.look_with(|f, now| f.is_over((9, 0), Join::Any, 1, now)));
+    }
 
     #[test]
     fn joined_triggers() {

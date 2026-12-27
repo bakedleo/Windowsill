@@ -4,14 +4,14 @@ import { AutoLine, Bar, FieldBox, Levels, Pills, Typing } from "fields.slint";
 
 // The Patch Bay (src/app/board.rs, which draws the board and knows what is where on it). Places are in pixels of the board.
 export struct BoardRun { time: string, what: string, why: string, stopped: bool, chosen: bool, now: bool }
-// lamp: whether it is so now: 1 no, 2 yes (0: it has none)
-export struct BoardShelf { icon: image, label: string, color: color, lamp: int }
+export struct BoardShelf { icon: image, label: string, color: color }
 // height: how far down the cards go. seek: what should be in view (-1: nothing). drags: the mouse holds something that may go out of view.
 // What follows is what is chosen. kind: 1 a cable, 2 a card, 3 a box on a cable. join: how its triggers belong together (-1: there is only one). block: there is more in the box.
+// waits: it is a wait. ends: whether that ends with its trigger (-1: that is only a moment). only: the condition it has
 // open: its settings are shown, beside the place with x, y and wide. side: that is 1 a trigger, 2 an action, 0 something in the middle.
 export struct BoardView {
     runs: [BoardRun], height: float, seek: float, drags: bool,
-    kind: int, title: string, name: string, text: string, said: string, bad: bool, on: bool, trying: bool, join: int, block: bool, color: color, part: AutoLine,
+    kind: int, title: string, name: string, text: string, said: string, bad: bool, on: bool, trying: bool, join: int, block: bool, waits: bool, ends: int, ends-text: string, only: string, color: color, part: AutoLine,
     open: bool, x: float, y: float, wide: float, side: int,
 }
 
@@ -96,10 +96,6 @@ component ShelfChip inherits Rectangle {
         spacing: 4px;
         if !root.tight: VerticalLayout { alignment: center; Image { width: 15px; height: 15px; source: root.box.icon; colorize: #10181c; } }
         Text { text: root.box.label; font-size: 12px; font-weight: 600; color: #10181c; vertical-alignment: center; }
-        if root.box.lamp > 0: VerticalLayout {
-            alignment: center;
-            Rectangle { width: 10px; height: 10px; border-radius: 5px; background: #10181c; Rectangle { width: 7px; height: 7px; border-radius: 3.5px; background: root.box.lamp == 2 ? #4dff9a : #ff4a4a; } }
-        }
     }
     sta := TouchArea {
         mouse-cursor: root.holds ? grabbing : grab;
@@ -138,6 +134,8 @@ component Settings inherits Rectangle {
     callback open();
     callback turn(bool);
     callback join(int);
+    callback ends(bool);
+    callback only(bool);
     callback unplug();
     callback delete();
     callback close();
@@ -199,6 +197,21 @@ component Settings inherits Rectangle {
                     }
                 }
             }
+            if root.v.waits && root.v.ends >= 0: HorizontalLayout {
+                spacing: 10px;
+                VerticalLayout { alignment: center; Switch { property <bool> now: root.v.ends == 1; changed now => { self.checked = self.now; } checked: root.v.ends == 1; accessible-label: root.v.ends-text; toggled => { root.ends(self.checked); } } }
+                Text { horizontal-stretch: 1; min-width: 0px; text: root.v.ends-text; color: Look.text; wrap: word-wrap; vertical-alignment: center; }
+            }
+            if root.v.waits && root.v.only != "": VerticalLayout {
+                spacing: 4px;
+                Text { text: "Wait Only If"; font-size: 12px; color: Look.text-dim; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { horizontal-stretch: 1; min-width: 0px; text: root.v.only; color: Look.text; wrap: word-wrap; vertical-alignment: center; }
+                    VerticalLayout { alignment: center; Tool { icon: "\u{E711}"; size: 11px; label: "Remove Condition"; clicked => { root.only(false); } } }
+                }
+            }
+            if root.v.waits && root.v.only == "": HorizontalLayout { alignment: start; Button { text: "Wait Only If..."; clicked => { root.only(true); } } }
             if root.v.part.levels: Levels { stacked: true; line: root.v.part; level(w, v) => { root.level(w, v); } normal => { root.normal(); } }
             HorizontalLayout {
                 alignment: start;
@@ -241,6 +254,8 @@ export component BoardPage inherits Rectangle {
     callback open();
     callback turn(bool);
     callback join(int);
+    callback ends(bool);
+    callback only(bool);
     callback unplug();
     callback delete();
     callback close();
@@ -395,6 +410,8 @@ export component BoardPage inherits Rectangle {
             open => { root.open(); }
             turn(on) => { root.turn(on); }
             join(j) => { root.join(j); }
+            ends(on) => { root.ends(on); }
+            only(on) => { root.only(on); }
             unplug => { root.unplug(); }
             delete => { root.delete(); }
             close => { root.close(); }
