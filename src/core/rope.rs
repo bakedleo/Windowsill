@@ -64,6 +64,12 @@ fn mean(all: &[Point]) -> Point {
     (all.iter().map(|p| p.0).sum::<f32>() / n, all.iter().map(|p| p.1).sum::<f32>() / n)
 }
 
+/// Where the triggers (or the actions) of a cable between these places meet.
+pub fn meet(whens: &[Point], thens: &[Point], knot: Knot) -> Point {
+    let at = between(mean(whens), mean(thens), knot.0);
+    (at.0, at.1 + knot.1)
+}
+
 impl Net {
     /// Straight between its ends; it falls into place from there.
     pub fn new(whens: &[Point], thens: &[Point], slack: f32, knots: [Knot; 2], tall: f32) -> Net {
@@ -352,6 +358,37 @@ impl Net {
         best
     }
 
+    /// Where the place so far along a rope is once it hangs still, about.
+    pub fn rest(&self, rope: usize, t: f32) -> Point {
+        let Some(r) = self.ropes.get(rope) else { return (0.0, 0.0) };
+        let end = |i: usize| self.dots[i].pin.unwrap_or(self.dots[i].at);
+        let (a, b) = (end(r[0]), end(r[r.len() - 1]));
+        let before: usize = self.ropes[..rope].iter().map(|r| r.len() - 1).sum();
+        let long: f32 = self.sticks[before..before + r.len() - 1].iter().map(|s| s.2).sum();
+        let d = far(a, b).max(1.0);
+        let sag = (0.375 * d * (long - d).max(0.0)).sqrt() / ((b.0 - a.0).abs() / d).max(0.4);
+        let at = |t: f32| {
+            let at = between(a, b, t);
+            (at.0, at.1 + 4.0 * sag * t * (1.0 - t))
+        };
+        // (so far along the rope is not so far along the way)
+        let all: Vec<Point> = (0..=24).map(|i| at(i as f32 / 24.0)).collect();
+        let mut left = t.clamp(0.0, 1.0) * all.windows(2).map(|w| far(w[0], w[1])).sum::<f32>();
+        for w in all.windows(2) {
+            let z = far(w[0], w[1]);
+            if left <= z {
+                return between(w[0], w[1], left / z.max(0.001));
+            }
+            left -= z;
+        }
+        b
+    }
+
+    /// How far down it comes once it hangs still.
+    pub fn lowest(&self) -> f32 {
+        (0..self.ropes.len()).flat_map(|r| (0..=20).map(move |i| (r, i as f32 / 20.0))).map(|(r, t)| self.rest(r, t).1).fold(0.0, f32::max)
+    }
+
     /// How far down it is.
     pub fn low(&self) -> f32 {
         self.dots.iter().map(|d| d.at.1).fold(0.0, f32::max)
@@ -379,6 +416,17 @@ mod tests {
         assert!((20.0..110.0).contains(&sag), "{sag}");
         assert_eq!(n.near(n.on(0, 0.3)).map(|x| (x.0 < 0.01, x.1, (x.2 - 0.3).abs() < 0.02)), Some((true, 0, true)));
         assert!((n.low(), n.high()) > (200.0, 0.0));
+        // that is known before it does
+        for (a, b) in [((100.0, 50.0), (500.0, 200.0)), ((100.0, 50.0), (700.0, 50.0)), ((100.0, 500.0), (400.0, 50.0))] {
+            let mut n = Net::new(&[a], &[b], 26.0, USUAL, 900.0);
+            let was = [0.2, 0.5, 0.8].map(|t| n.rest(0, t));
+            let low = n.lowest();
+            n.settle();
+            for (t, was) in [0.2, 0.5, 0.8].into_iter().zip(was) {
+                assert!(far(was, n.on(0, t)) < 45.0, "{was:?} {:?}", n.on(0, t));
+            }
+            assert!((-14.0..35.0).contains(&(low - n.low())), "{low} {}", n.low());
+        }
     }
 
     #[test]

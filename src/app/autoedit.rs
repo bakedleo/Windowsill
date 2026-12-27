@@ -14,7 +14,6 @@ use windows::core::w;
 use windowsill::core::auto::{Again, Group, Join, Part, Place, Rule, Section, Slot, MOST_OPTIONS, MOST_RULES};
 use windowsill::core::choose::{devices, icon, kinds, Field, Key, What, World, ANOTHER, BLOCKS};
 use windowsill::core::keep::{self, Kept};
-use windowsill::core::patch::Loose;
 use windowsill::core::picture::Way;
 
 /// "Undo" is offered for so long.
@@ -90,8 +89,8 @@ struct Gone {
 pub(super) enum Before {
     Draft(Box<Rule>),
     Rule(usize, Box<Rule>),
-    /// All automations, and what else was on the Patch Bay.
-    Board(Vec<Rule>, Loose),
+    /// The last thing that was done on the Patch Bay, which keeps that itself.
+    Board,
     /// The groups, and which automation was in which.
     Groups(Vec<Group>, Vec<(u32, String)>),
 }
@@ -224,6 +223,8 @@ impl AutoAct {
             "bayopen" => AutoAct::Bay(BayAct::Open),
             "unplug" => AutoAct::Bay(BayAct::Unplug),
             "delete" => AutoAct::Bay(BayAct::Delete),
+            "undoboard" => AutoAct::Bay(BayAct::Undo),
+            "redoboard" => AutoAct::Bay(BayAct::Redo),
             "drop" => AutoAct::Drop,
             "name" => AutoAct::Name(t(1)),
             "group" => AutoAct::Group(u(1)),
@@ -267,6 +268,7 @@ pub fn wire(w: &SettingsWindow) {
             0 => BayAct::Down(x, y),
             1 => BayAct::Move(x, y),
             2 => BayAct::Up(x, y),
+            4 => BayAct::Menu(x, y),
             _ => BayAct::Leave,
         }))
     });
@@ -282,6 +284,14 @@ pub fn wire(w: &SettingsWindow) {
     w.on_a_bay_only(move |on| e(AutoAct::Bay(BayAct::Only(on))));
     w.on_a_unplug(move || e(AutoAct::Bay(BayAct::Unplug)));
     w.on_a_bay_delete(move || e(AutoAct::Bay(BayAct::Delete)));
+    w.on_a_bay_key(move |what| {
+        e(AutoAct::Bay(match what {
+            0 => BayAct::Undo,
+            1 => BayAct::Redo,
+            2..=4 => BayAct::Zoom(3 - what),
+            _ => BayAct::Pick(what - 10),
+        }))
+    });
     w.on_a_bay_close(move || e(AutoAct::Bay(BayAct::Close)));
     w.on_a_bay_name(move |no, t| e(AutoAct::Bay(BayAct::Named(no, t.into()))));
     w.on_a_back(move || e(AutoAct::Back));
@@ -800,11 +810,7 @@ impl App {
                     *d = *r;
                 }
             }
-            Some(Before::Board(rules, loose)) => {
-                let was = std::mem::replace(&mut self.settings.rules, rules);
-                self.settings.loose = loose;
-                self.bay_changed(&was);
-            }
+            Some(Before::Board) => self.bay_undo(false),
             Some(Before::Rule(i, r)) => {
                 self.settings.rules.insert(i.min(self.settings.rules.len()), *r);
                 self.save();
@@ -1246,8 +1252,8 @@ pub(super) fn clock(at: i64) -> String {
     t.strip_prefix("Today, ").map_or_else(|| t.replace(", ", "\n"), str::to_string)
 }
 
-/// "Dec 25 at 7:32 PM"
-fn last(at: Option<&i64>) -> String {
+/// "Dec 25, 7:32 PM"
+pub(super) fn last(at: Option<&i64>) -> String {
     let when = at.and_then(|t| chrono::DateTime::from_timestamp(*t, 0)).map(|t| {
         let (t, now) = (t.with_timezone(&chrono::Local), chrono::Local::now());
         let clock = if sys::twelve_hours() { "%-I:%M %p" } else { "%H:%M" };

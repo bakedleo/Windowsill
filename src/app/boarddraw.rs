@@ -11,6 +11,8 @@ use windowsill::core::patch::{self, Is, Mark, Point, CARD};
 const INK: u32 = 0x10181c;
 const YES: u32 = 0x4dff9a;
 const NO: u32 = 0xff4a4a;
+/// On a box in which something is missing.
+const WRONG: u32 = 0xa3120c;
 /// How high a box on a cable is.
 pub const BOX: f32 = 32.0;
 /// The button on a card that tries it out: from its upper corner, and half its size.
@@ -77,8 +79,22 @@ pub struct Card<'a> {
     /// The mouse is on its button.
     pub play: bool,
     pub down: bool,
-    /// Something is not chosen in it yet.
+    /// Something is not chosen in it yet, or is not there any more.
     pub gap: bool,
+    /// All its automations are off.
+    pub off: bool,
+}
+
+/// A box on a cable.
+#[derive(Clone)]
+pub struct Tag {
+    pub mark: Mark,
+    pub at: Point,
+    /// Whether its condition is so now.
+    pub lamp: Option<bool>,
+    pub chosen: bool,
+    /// Of a wait that goes on: how long it still takes, and how much of it is over.
+    pub count: Option<(String, f32)>,
 }
 
 impl Canvas<'_> {
@@ -135,8 +151,9 @@ impl Canvas<'_> {
         }
     }
 
-    pub fn back(&mut self, c: &Colors) {
-        let (w, z) = (self.w as usize * 4, self.zoom);
+    /// `z`: pixels for each unit of its lines, which stay as they are when the board is made smaller.
+    pub fn back(&mut self, c: &Colors, z: f32) {
+        let w = self.w as usize * 4;
         let bytes = |c: u32| [(c >> 16) as u8, (c >> 8) as u8, c as u8, 255];
         for (y, row) in self.px.chunks_exact_mut(w).enumerate() {
             let on = (y as f32 / z) as i32 % 4 == 0;
@@ -160,7 +177,7 @@ impl Canvas<'_> {
     /// The light around a card that is so now. It lies below all cards.
     pub fn glow(&mut self, k: &Card) {
         let z = self.zoom;
-        if k.full > 0.0 {
+        if k.full > 0.0 && !k.off {
             self.g().light((k.at.0 + k.width / 2.0) * z, (k.at.1 + CARD / 2.0) * z, k.width * 0.66 * z, turned(k.stripe), 0.5 * k.full);
         }
     }
@@ -169,12 +186,15 @@ impl Canvas<'_> {
         let z = self.zoom;
         let (x, y) = (k.at.0, k.at.1 + if k.down { 2.0 } else { 0.0 });
         let lit = k.full > 0.5;
-        let fill = mix(c.card, k.stripe, k.full);
+        let back = |color: u32| if k.off && !k.chosen { mix(color, c.board, 0.62) } else { color };
+        let c = &Colors { card: back(c.card), edge: back(c.edge), icon: back(c.icon), text: if k.chosen { c.text } else { back(c.text) }, ..*c };
+        let stripe = back(k.stripe);
+        let fill = mix(c.card, stripe, k.full);
         let edge = if k.goal || k.chosen { (c.text, 2.2) } else { (c.edge, 1.2) };
         self.plate((x, y, k.width, CARD), 11.0, fill, Some(edge));
         if !lit {
             let (px, r) = (if k.left { x } else { x + k.width - 5.5 }, 2.5);
-            self.plate((px + if k.left { 0.5 } else { 0.0 }, y + 15.0, 5.0, CARD - 30.0), r, k.stripe, None);
+            self.plate((px + if k.left { 0.5 } else { 0.0 }, y + 15.0, 5.0, CARD - 30.0), r, stripe, None);
         }
         let ink = if lit { INK } else { c.icon };
         let f = text::font(12.0, 600, z);
@@ -188,7 +208,7 @@ impl Canvas<'_> {
         }
         // the button that tries it out
         let at = play((x, y), k.width, k.left);
-        let ground = if k.play { k.stripe } else { mix(fill, if lit { INK } else { c.text }, 0.11) };
+        let ground = if k.play { stripe } else { mix(fill, if lit { INK } else { c.text }, 0.11) };
         let g = self.g();
         g.circle(at.0 * z, at.1 * z, PLAY_R * z, turned(ground));
         drop(g);
@@ -219,11 +239,11 @@ impl Canvas<'_> {
         g.circle((at.0 - 2.8) * z, (at.1 - 3.4) * z, 3.0 * z, turned(mix(color, 0xffffff, 0.6)));
     }
 
-    /// A box around this place. `lamp`: whether its condition is so now.
-    pub fn mark(&mut self, m: &Mark, at: Point, lamp: Option<bool>, chosen: bool, c: &Colors) {
+    pub fn tag(&mut self, t: &Tag, c: &Colors) {
+        let (m, at, lamp) = (&t.mark, t.at, t.lamp);
         let w = patch::wide(m);
         let (x, y) = (at.0 - w / 2.0, at.1 - BOX / 2.0);
-        let edge = match chosen {
+        let edge = match t.chosen {
             true if c.dark => (0xffffff, 2.4),
             true => (INK, 3.0),
             _ => (INK, 1.6),
@@ -242,19 +262,53 @@ impl Canvas<'_> {
         };
         self.plate((x, y, w, BOX), 9.0, m.color, Some(edge));
         if m.is == Is::Condition && m.parts.len() == 1 {
-            self.icon(&m.icon, (at.0 - 9.0, at.1), 19.0, INK);
-            self.lamp((at.0 + 13.0, at.1), lamp == Some(true));
-        } else {
             self.icon(&m.icon, (x + 17.0, at.1), 18.0, INK);
-            self.words(&m.label, (x + 29.0 + (w - 38.0) / 2.0, at.1), 12.0, 600, INK);
+            self.words(&m.label, (x + 29.0 + (w - 56.0) / 2.0, at.1), 12.0, 600, INK);
+            match m.gap {
+                true => self.icon("alert-circle", (x + w - 15.0, at.1), 17.0, WRONG),
+                _ => self.lamp((x + w - 15.0, at.1), lamp == Some(true)),
+            }
+            return;
+        }
+        let (icon, ink) = if m.gap { ("alert-circle", WRONG) } else { (m.icon.as_str(), INK) };
+        self.icon(icon, (x + 17.0, at.1), 18.0, ink);
+        let label = t.count.as_ref().map_or(m.label.as_str(), |n| n.0.as_str());
+        let up = if t.count.is_some() { 2.0 } else { 0.0 };
+        self.words(label, (x + 29.0 + (w - 38.0) / 2.0, at.1 - up), 12.0, 600, INK);
+        if let Some((_, done)) = t.count {
+            // what is left of it gets shorter
+            let (x, y, w) = (x + 8.0, at.1 + 9.0, w - 16.0);
+            self.plate((x, y, w, 3.5), 1.7, mix(m.color, INK, 0.3), None);
+            self.plate((x, y, (w * (1.0 - done.clamp(0.0, 1.0))).max(3.5), 3.5), 1.7, INK, None);
         }
     }
 
     fn lamp(&mut self, at: Point, on: bool) {
         let z = self.zoom;
         let g = self.g();
-        g.circle(at.0 * z, at.1 * z, 6.0 * z, turned(INK));
-        g.circle(at.0 * z, at.1 * z, 4.3 * z, turned(if on { YES } else { NO }));
+        if on {
+            g.circle(at.0 * z, at.1 * z, 8.0 * z, turned(INK));
+            drop(g);
+            return self.icon("check", at, 13.0, YES);
+        }
+        g.circle(at.0 * z, at.1 * z, 7.0 * z, turned(mix(patch::IF_COLOR, INK, 0.55)));
+        g.circle(at.0 * z, at.1 * z, 5.0 * z, turned(patch::IF_COLOR));
+    }
+
+    /// Everything that is there steps back.
+    pub fn veil(&mut self, much: f32, c: &Colors) {
+        let a = (much.clamp(0.0, 1.0) * 255.0) as u32;
+        let to = [c.board >> 16 & 0xff, c.board >> 8 & 0xff, c.board & 0xff, 255].map(|t| t * a);
+        for p in self.px.chunks_exact_mut(4) {
+            for (p, t) in p.iter_mut().zip(to) {
+                *p = ((t + *p as u32 * (255 - a)) / 255) as u8;
+            }
+        }
+    }
+
+    /// A few words on the board itself.
+    pub fn note(&mut self, t: &str, at: Point, c: &Colors) {
+        self.words(t, at, 12.0, 600, mix(c.text, c.board, 0.35));
     }
 
     /// Where triggers meet: how they belong together.
@@ -271,8 +325,10 @@ impl Canvas<'_> {
         let w = text::measure(t, f) as f32 / self.zoom + 18.0;
         let wide = self.w as f32 / self.zoom;
         let x = at.0.clamp(w / 2.0 + 4.0, (wide - w / 2.0 - 4.0).max(w / 2.0 + 4.0));
-        self.plate((x - w / 2.0, at.1 + 22.0, w, 24.0), 6.0, c.text, None);
-        self.words(t, (x, at.1 + 34.0), 12.0, 400, c.board);
+        // (above it, where the board ends)
+        let y = if (at.1 + 50.0) * self.zoom > self.h as f32 { at.1 - 46.0 } else { at.1 + 22.0 };
+        self.plate((x - w / 2.0, y, w, 24.0), 6.0, c.text, None);
+        self.words(t, (x, y + 12.0), 12.0, 400, c.board);
     }
 
     /// Where a box would go.
@@ -286,19 +342,6 @@ impl Canvas<'_> {
         let g = self.g();
         g.light(at.0 * z, at.1 * z, 36.0 * z, turned(0xfff3c0), 0.95);
         g.circle(at.0 * z, at.1 * z, 7.0 * z, turned(0xffffff));
-    }
-
-    /// How much of a wait is over.
-    pub fn ring(&mut self, at: Point, done: f32, c: &Colors) {
-        let z = self.zoom;
-        let n = (done.clamp(0.0, 1.0) * 40.0).ceil().max(1.0) as i32;
-        let all: Vec<Point> = (0..=n)
-            .map(|i| {
-                let a = std::f32::consts::TAU * done.clamp(0.0, 1.0) * i as f32 / n as f32 - std::f32::consts::FRAC_PI_2;
-                ((at.0 + a.cos() * 29.0) * z, (at.1 + a.sin() * 29.0) * z)
-            })
-            .collect();
-        self.g().rope(&all, turned(c.text), 5.0 * z);
     }
 
     pub fn dot(&mut self, at: Point) {
@@ -328,6 +371,7 @@ pub fn alone(m: &Mark, lamp: Option<bool>, zoom: f32, dark: bool, masks: &mut Ma
     let (pw, ph) = ((w * zoom).ceil() as i32, (h * zoom).ceil() as i32);
     let mut px = vec![0; (pw * ph * 4) as usize];
     let c = colors(dark);
-    Canvas { px: &mut px, w: pw, h: ph, zoom, masks }.mark(m, (w / 2.0, h / 2.0 - 1.5), lamp, false, &c);
+    let t = Tag { mark: m.clone(), at: (w / 2.0, h / 2.0 - 1.5), lamp, chosen: false, count: None };
+    Canvas { px: &mut px, w: pw, h: ph, zoom, masks }.tag(&t, &c);
     (pw, ph, px)
 }

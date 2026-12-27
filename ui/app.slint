@@ -440,6 +440,7 @@ export component SettingsWindow inherits Window {
     in property <image> a-board-ground;
     in-out property <float> a-board-tall;
     callback a-bay-close();
+    callback a-bay-key(int);
     callback a-bay-name(int, string);
     in property <bool> a-bay-moves;
     in property <int> a-bay-cursor;
@@ -1346,6 +1347,7 @@ export component SettingsWindow inherits Window {
                 board-ground: root.a-board-ground;
                 changed board-tall => { root.a-board-tall = self.board-tall / 1px; root.a-wide(); }
                 bay-close => { root.a-bay-close(); }
+                bay-key(what) => { root.a-bay-key(what); }
                 bay-name(no, t) => { root.a-bay-name(no, t); }
                 bay-moves: root.a-bay-moves;
                 bay-cursor: root.a-bay-cursor;

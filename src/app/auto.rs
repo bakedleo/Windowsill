@@ -29,6 +29,8 @@ const LATE_MS: u64 = 10_000;
 const SOUND_MS: u64 = 1200;
 /// So long "Unlock the front door?" waits for a click.
 const YES_MS: u64 = 5 * 60_000;
+/// Nothing was looked at for so long: the PC slept.
+const SLEPT_MS: u64 = 20_000;
 /// One that starts more often than this within a minute is turned off.
 const MOST_STARTS: usize = 20;
 /// So many wait for their turn at most.
@@ -107,6 +109,8 @@ pub struct Autos {
     pub bay: Bay,
     token: i64,
     started: bool,
+    /// When it was looked at the last time.
+    looked: u64,
     /// It was looked at whether the user has just signed in.
     signed: bool,
     pub editor: Editor,
@@ -133,6 +137,18 @@ fn last_file() -> std::path::PathBuf {
 
 fn runs_file() -> std::path::PathBuf {
     sys::data_dir().join("automations-runs.json")
+}
+
+/// How long a wait for a trigger is at most.
+fn await_ms(p: &Part) -> u64 {
+    p.number.unwrap_or(10.0).clamp(1.0, 600.0) as u64 * 60_000
+}
+
+impl Autos {
+    /// Whether one of them waits for a while now.
+    pub fn jobs_wait(&self) -> bool {
+        self.jobs.iter().any(|j| j.id != TRY && matches!(j.waits, Waits::Until(_) | Waits::Trigger(_)))
+    }
 }
 
 enum Did {
@@ -178,6 +194,10 @@ impl App {
 
     pub(super) fn auto_tick(&mut self, now: u64) {
         self.end_preview();
+        let looked = std::mem::replace(&mut self.auto.looked, now);
+        if looked > 0 && now > looked + SLEPT_MS {
+            self.auto_slept(looked, now);
+        }
         if !self.auto.started && self.facts.is_some() {
             self.auto.started = true;
             self.resume_autos();
@@ -235,6 +255,34 @@ impl App {
 
     fn auto_met(&mut self, ifs: &[Part], by: u32) -> bool {
         self.with_now(false, |f, _, now| f.met(ifs, by, now)) == Some(true)
+    }
+
+    /// The PC slept from then until now. What was to come after a wait that ended meanwhile is not done hours later.
+    fn auto_slept(&mut self, from: u64, now: u64) {
+        let late = |j: &Job| {
+            matches!(j.waits, Waits::Until(t) | Waits::Trigger(t) if (from..=now).contains(&t)) && j.step.as_ref().is_some_and(|p| matches!(p.kind.as_str(), "wait" | "await"))
+        };
+        let (gone, rest): (Vec<Job>, Vec<Job>) = std::mem::take(&mut self.auto.jobs).into_iter().partition(late);
+        self.auto.jobs = rest;
+        for j in gone {
+            log::info!("automation {}: a wait ended while the PC slept, so it goes no further", j.id);
+            self.run_note(j.run, "The PC slept during a wait, so what comes after it was not done", j.step.as_ref().map(|p| p.no));
+            self.auto_job_over(j);
+        }
+    }
+
+    /// The waits that go on now: the automation, the part, how long it still takes and how long it is, in milliseconds.
+    pub(super) fn auto_waits(&self) -> Vec<(u32, u32, u64, u64)> {
+        let now = sys::mono_ms();
+        let of = |j: &Job| {
+            let p = j.step.as_ref()?;
+            match j.waits {
+                Waits::Until(t) if p.kind == "wait" => Some((j.id, p.no, t.saturating_sub(now), p.ms())),
+                Waits::Trigger(t) => Some((j.id, p.no, t.saturating_sub(now), await_ms(p))),
+                _ => None,
+            }
+        };
+        self.auto.jobs.iter().filter_map(of).collect()
     }
 
     /// Whether what started this one is over.
@@ -411,7 +459,8 @@ impl App {
         }
         self.auto.last = std::fs::read_to_string(last_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         // (in front of them may be what has just run)
-        let runs: Vec<Run> = std::fs::read_to_string(runs_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let mut runs: Vec<Run> = std::fs::read_to_string(runs_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        windowsill::core::patch::cut_short(&mut runs);
         self.auto.runs.extend(runs.into_iter().filter(|r| self.settings.rule(r.rule).is_some()));
         let n = self.auto.runs.len() as u64;
         self.auto.runs.iter_mut().zip((1..=n).rev()).for_each(|(r, no)| r.no = no);
@@ -805,7 +854,7 @@ impl App {
                 Did::Done
             }
             "wait" => Did::Wait(Waits::Until(now + p.ms())),
-            "await" => Did::Wait(Waits::Trigger(now + p.number.unwrap_or(10.0).clamp(1.0, 600.0) as u64 * 60_000)),
+            "await" => Did::Wait(Waits::Trigger(now + await_ms(p))),
             _ => Did::Failed("This version does not know an action".into()),
         }
     }
@@ -867,8 +916,11 @@ impl App {
 
     // ---------------------------------------------------------------- test hooks
 
-    /// "locked", "unlocked", "idle:12", "full", "clear", "runs:Game", "front:Game", "closed:Game".
+    /// "slept" (for a minute), "locked", "unlocked", "idle:12", "full", "clear", "runs:Game", "front:Game", "closed:Game".
     pub(super) fn pretend(&mut self, what: &str) {
+        if what == "slept" {
+            return self.auto_slept(sys::mono_ms(), sys::mono_ms() + 60_000);
+        }
         let p = self.auto.pretend.get_or_insert_with(Pretend::default);
         let (what, name) = what.split_once(':').unwrap_or((what, ""));
         match what {

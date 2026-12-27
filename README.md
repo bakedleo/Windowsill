@@ -122,17 +122,22 @@ click of yours, and no action starts a program.
 *Patch Bay* at the top right shows the same automations as cables, from what starts them to what they do. *Add When* and
 *Add Then* put a card on the board; pull a cable from the socket of one to another to make an automation, or let go
 in the empty to choose what goes there. Pull a plug out to move or unplug it. The boxes at the top go onto a cable: a
-wait, or a condition, whose lamp shows whether it is true now. A cable to several actions has a splitter: a box
+wait, or a condition, with a check mark while it is true. While a wait goes on, its box counts down. A cable to several actions has a splitter: a box
 before it counts for all of them, and one behind it only for the action it is on the way to. Drag the splitter
 to where you want it, and also the *OR*, *AND* or *NOR* where triggers meet. The actions of a cable go at the same time, so a wait on one
 does not hold up the others. A condition let go on a wait belongs to that: it waits only if this is true. A wait can stop
-once its trigger is over. The play button on a card tries it out, and a spark shows how far the cable was followed.
+once its trigger is over, and one that ends while the PC sleeps goes no further. The play button on a card tries it out, and a spark shows how far the cable was followed.
 
 An automation that starts more than 20 times in a minute, because two of them start each other, is turned off, and
 Windowsill says so.
 
 Click a card, a cable or a box on one, and its settings open beside it. A card can have a name of your own there. Each one
-you add is a card by itself, so there can be two of the same kind, such as two pictures for the same monitor.
+you add is a card by itself, and can be dragged up or down to where you want it, so there can be two of the same kind, such as two pictures for the same monitor.
+
+A second cable from the same When joins the first one with a splitter. Point at a card, and all that does not belong to it
+fades; point at a cable to see when it last ran. A red "!" means that something is missing, such as a device that is no
+longer shared. The right mouse button offers *Try It*, *Turn Off*, *Duplicate* and *Delete*. Ctrl+Z takes back any change and
+Ctrl+Y does it again. Ctrl and the wheel make the board smaller, and Ctrl+0 brings it back.
 
 Two cables that end at the same automation are joined by *OR*, *AND* or *NOR*: click it to change it. *AND* starts when all
 of them are true at once, and *NOR* when none of them is any more. A trigger that is only a moment, such as a time, can be

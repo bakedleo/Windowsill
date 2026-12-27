@@ -340,7 +340,7 @@ export component AutoPage inherits Rectangle {
     // a box the mouse holds
     in property <image> ghost;
     in property <bool> ghost-on;
-    // the mouse on the board: 0 down, 1 moves, 2 up, 3 gone
+    // the mouse on the board: 0 down, 1 moves, 2 up, 3 gone, 4 the right button
     callback mouse(int, float, float);
     callback on-shelf(int, int, float, float);
     callback frame();
@@ -355,6 +355,7 @@ export component AutoPage inherits Rectangle {
     callback unplug();
     callback bay-delete();
     callback bay-close();
+    callback bay-key(int);
     callback bay-name(int, string);
     property <bool> dragging;
     property <length> drag-y;
@@ -562,6 +563,7 @@ export component AutoPage inherits Rectangle {
                 unplug => { root.unplug(); }
                 delete => { root.bay-delete(); }
                 close => { root.bay-close(); }
+                key(what) => { root.bay-key(what); }
                 named(t) => { root.bay-name(root.bay.part.no, t); }
                 choose(f, to) => { root.choose(root.bay.part.no, f, to); }
                 typed(f, t, left) => { root.typed(root.bay.part.no, f, t, left); }

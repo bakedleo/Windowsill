@@ -685,6 +685,106 @@ impl Part {
         }
     }
 
+    /// The same in few words, for a card.
+    pub fn brief(&self, section: Section, w: &World) -> String {
+        if !self.called.trim().is_empty() {
+            return self.title(section, w);
+        }
+        let on = match self.fields(section, w).first().map(|f| &f.what) {
+            Some(What::Choice { all, now, .. }) if !self.id.is_empty() => format!(" on {}", all[*now].1),
+            _ => String::new(),
+        };
+        let t = match (section, self.kind.as_str()) {
+            (Section::Do, "volume") => {
+                let way = match self.is.as_str() {
+                    "up" => " Up",
+                    "down" => " Down",
+                    _ => "",
+                };
+                format!("Volume{way} {}%", self.number.map_or("...".into(), number))
+            }
+            (Section::Do, "nvidia" | "windows") => {
+                let way = self.way().unwrap_or(Way::Windows).name();
+                match self.preset {
+                    None if self.picture() != STANDARD => format!("{way}{on}: {}", self.picture()),
+                    None => format!("{way} Picture{on}: {STANDARD}"),
+                    Some(id) => {
+                        let name = w.presets.iter().find(|p| p.id == id).map_or(if id == 0 { STANDARD } else { "Deleted Preset" }, |p| p.name.as_str());
+                        format!("{way} Picture{on}: {name}")
+                    }
+                }
+            }
+            (Section::When, "idle") => self.says(section, w).replacen("The PC is not used", "Not used", 1).replacen("The PC is used", "Used", 1),
+            _ => self.says(section, w),
+        };
+        // (that it is not there, the card shows)
+        if !t.contains(" (not here)") {
+            return t;
+        }
+        let t = t.replace(" (not here)", "");
+        match t.split_once(": ").filter(|_| section == Section::Do && self.kind == "device") {
+            Some((name, does)) => format!("{name}: {}", does.split(['_', ' ']).map(capital).collect::<Vec<_>>().join(" ")),
+            None => t,
+        }
+    }
+
+    /// A condition in as few words as a box on a cable has room for.
+    pub fn briefest(&self, w: &World) -> String {
+        let clocks = || match &self.fields(Section::Ifs, w)[..] {
+            [Field { what: What::Time { value: a, .. }, .. }, Field { what: What::Time { value: b, .. }, .. }, ..] => Some((a.replace(":00 ", " "), b.replace(":00 ", " "))),
+            _ => None,
+        };
+        match self.kind.as_str() {
+            _ if !self.called.trim().is_empty() => self.title(Section::Ifs, w),
+            "time" => match clocks() {
+                Some((a, b)) => {
+                    // ("6 to 11 PM")
+                    let a = match (a.split_once(' '), b.split_once(' ')) {
+                        (Some((a, x)), Some((_, y))) if x == y => a.to_string(),
+                        _ => a,
+                    };
+                    format!("{a} to {b}")
+                }
+                None => self.title(Section::Ifs, w),
+            },
+            "days" => match &self.days[..] {
+                [0, 1, 2, 3, 4] => "Weekdays".into(),
+                [5, 6] => "Weekends".into(),
+                all if all.len() == 6 => format!("All but {}", (0..7).find(|d| !all.contains(d)).map_or("", |d| DAYS[d as usize])),
+                _ => self.title(Section::Ifs, w),
+            },
+            "pc" => match self.is.as_str() {
+                "locked" => "Locked".into(),
+                "not_locked" => "Unlocked".into(),
+                "used" => "In Use".into(),
+                "full" => "Full-Screen".into(),
+                "not_full" => "Not Full-Screen".into(),
+                _ => self.title(Section::Ifs, w),
+            },
+            _ => self.brief(Section::Ifs, w),
+        }
+    }
+
+    /// What it is about is not there any more. None: it is, or that is not known.
+    fn lost(&self, w: &World) -> Option<String> {
+        let name = if self.name.is_empty() { "This device" } else { &self.name };
+        match self.kind.as_str() {
+            "device" | "camera" if !self.id.is_empty() && !w.devices.is_empty() && w.device(&self.id).is_none() => Some(format!("{name} is no longer shared with this PC")),
+            "button" if !self.id.is_empty() && !w.buttons.iter().any(|b| b.0 == self.id) => Some("This button was deleted".into()),
+            "nvidia" | "windows" if self.preset.is_some_and(|id| id != 0 && !w.presets.iter().any(|p| p.id == id)) => Some("This preset was deleted".into()),
+            _ => None,
+        }
+    }
+
+    /// Why it cannot be done as it is: something is missing in it, or in what is in it. None: it can.
+    pub fn trouble(&self, section: Section, w: &World) -> Option<String> {
+        if self.off {
+            return None;
+        }
+        let inside = |s: Slot| self.list(s)?.iter().find_map(|p| p.trouble(s.section(), w));
+        self.gap(section).map(str::to_string).or_else(|| self.lost(w)).or_else(|| self.slots().into_iter().find_map(inside))
+    }
+
     /// What it is, also if it was given a name.
     pub fn says(&self, section: Section, w: &World) -> String {
         let fields = self.fields(section, w);
@@ -887,6 +987,11 @@ impl Part {
     }
 }
 
+fn capital(t: &str) -> String {
+    let mut c = t.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
 fn fits(v: f64, n: &Number) -> bool {
     (n.min..=n.max).contains(&v) && (!n.whole || v.fract() == 0.0)
 }
@@ -967,6 +1072,34 @@ fn gap_in(p: &Part, section: Section) -> Option<(u32, &'static str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn in_few_words() {
+        let w = World { twelve: true, ..world() };
+        let p = |kind: &str, is: &str| Part { kind: kind.into(), is: is.into(), ..Default::default() };
+        let time = |a: &str, b: &str| Part { from: a.into(), to: b.into(), ..p("time", "") };
+        let days = |d: &[u8]| Part { days: d.to_vec(), ..p("days", "") };
+        let all = [time("18:00", "23:00"), time("22:30", "06:00"), days(&[0, 1, 2, 3, 4]), days(&[5, 6]), days(&[0, 1, 2, 3, 4, 5]), days(&[0, 2]), p("pc", "used")];
+        let all: Vec<String> = all.iter().map(|p| p.briefest(&w)).collect();
+        assert_eq!(all, ["6 to 11 PM", "10:30 PM to 6 AM", "Weekdays", "Weekends", "All but Sun", "Mon, Wed", "In Use"]);
+        assert_eq!(time("18:00", "23:00").briefest(&World::default()), "18:00 to 23:00");
+        let volume = Part { number: Some(60.0), ..p("volume", "to") };
+        assert_eq!((volume.brief(Section::Do, &w), Part { is: "up".into(), ..volume }.brief(Section::Do, &w)), ("Volume 60%".into(), "Volume Up 60%".into()));
+        let games = Part { preset: Some(7), ..p("nvidia", "") };
+        assert_eq!(games.brief(Section::Do, &w), "NVIDIA Picture: Games");
+        assert_eq!(
+            Part { id: "a_1".into(), levels: Some(Levels { contrast: 65, ..Default::default() }), preset: None, ..games.clone() }.brief(Section::Do, &w),
+            "NVIDIA on Left: contrast 65"
+        );
+        // what is not there any more
+        let gone = Part { id: "light.old".into(), name: "Old Lamp".into(), ..p("device", "on") };
+        assert_eq!(gone.brief(Section::Do, &w), "Old Lamp: On");
+        assert_eq!(gone.trouble(Section::Do, &w), Some("Old Lamp is no longer shared with this PC".into()));
+        assert_eq!((gone.trouble(Section::Do, &World::default()), games.trouble(Section::Do, &w)), (None, None));
+        assert!(Part { preset: Some(9), ..games }.trouble(Section::Do, &w).is_some());
+        assert!(Part { ifs: vec![gone], ..p("wait", "minutes") }.trouble(Section::Do, &w).is_some());
+    }
+
     use crate::core::auto::Place;
     use crate::core::demo::Demo;
     use crate::core::protocol::Mode;

@@ -58,6 +58,9 @@ pub struct Settings {
     pub patch_bay: bool,
     /// What lies on the Patch Bay without a cable.
     pub loose: Loose,
+    /// The order of its cards on both sides, once somebody has moved one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cards: Option<[Vec<u32>; 2]>,
     pub door: Door,
     /// How loud a camera is, 0 to 100. Missing: 100.
     pub volumes: BTreeMap<String, u32>,

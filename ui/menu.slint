@@ -8,6 +8,8 @@ export component More inherits Rectangle {
     in property <string> label: "More";
     // the list opens above the button
     in property <bool> up;
+    // the list opens right here, at the mouse
+    in property <bool> here;
     callback chosen(int);
     public function open() { root.marked = -1; list.show(); }
     property <int> marked: -1;
@@ -28,8 +30,8 @@ export component More inherits Rectangle {
     if root.width == 34px: Icon { text: "\u{E712}"; color: Look.text-dim; }
 
     list := PopupWindow {
-        x: root.up ? 0px : root.width - self.width;
-        y: root.up ? -self.height - 4px : root.height + 2px;
+        x: root.up || root.here ? 0px : root.width - self.width;
+        y: root.here ? 0px : (root.up ? -self.height - 4px : root.height + 2px);
         width: clamp(sizer.preferred-width + 66px, 180px, 460px);
         height: min(rows.preferred-height, 380px) + 2px;
         close-policy: close-on-click-outside;

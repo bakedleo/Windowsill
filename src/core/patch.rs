@@ -7,7 +7,9 @@ pub use crate::core::rope::Point;
 use serde::{Deserialize, Serialize};
 
 /// Cables take the color of what starts them.
-pub const COLORS: [u32; 5] = [0xffbd4a, 0xff6f91, 0x54d1b8, 0x8fa0ff, 0xff8a5c];
+pub const COLORS: [u32; 8] = [0xffbd4a, 0xff6f91, 0x54d1b8, 0x8fa0ff, 0xff8a5c, 0x62c8ff, 0xd5de5b, 0xcf8dff];
+/// Of everything that is a condition.
+pub const IF_COLOR: u32 = 0x5fd38d;
 
 /// Of the board: the middle of the first card, from one to the next, and how high they are.
 pub const TOP: f32 = 41.0;
@@ -86,6 +88,18 @@ pub fn next_card(rules: &mut [Rule], loose: &mut Loose) -> u32 {
     most + 1
 }
 
+/// The cards of this automation become others than those of the one it is a copy of.
+pub fn own_cards(r: &mut Rule, first: u32) {
+    let mut new: Vec<u32> = vec![];
+    cards(std::slice::from_mut(r), &mut Loose::default(), &mut |_, p| {
+        let i = new.iter().position(|c| *c == p.card).unwrap_or_else(|| {
+            new.push(p.card);
+            new.len() - 1
+        });
+        p.card = first + i as u32;
+    });
+}
+
 /// Gives this card a name.
 pub fn call(rules: &mut [Rule], loose: &mut Loose, card: u32, name: &str) {
     cards(rules, loose, &mut |_, p| {
@@ -157,6 +171,8 @@ pub struct Mark {
     pub device: String,
     pub label: String,
     pub color: u32,
+    /// Something is missing in it.
+    pub gap: bool,
     /// Of a wait: it waits only if this is so.
     pub own: Option<Box<Mark>>,
 }
@@ -196,6 +212,8 @@ pub struct Lay {
     pub width: f32,
     /// How wide the cards are.
     pub card: f32,
+    /// A card the mouse holds: its side, which one, and how far down its middle is.
+    pub held: Option<(bool, usize, f32)>,
 }
 
 /// Something on the board.
@@ -208,17 +226,30 @@ pub enum Spot {
 
 impl Lay {
     pub fn new(width: f32) -> Lay {
-        Lay { width, card: (width * 0.19).clamp(108.0, 156.0) }
+        Lay { width, card: (width * 0.19).clamp(108.0, 156.0), held: None }
     }
 
-    /// The upper left corner of a card.
+    /// How far down the middle of a card is.
+    pub fn middle(&self, left: bool, i: usize) -> f32 {
+        self.held.filter(|h| (h.0, h.1) == (left, i)).map_or(TOP + i as f32 * EACH, |h| h.2)
+    }
+
+    /// The upper left corner of a card with its middle so far down, and its socket.
+    pub fn corner_at(&self, left: bool, y: f32) -> Point {
+        (if left { EDGE } else { self.width - EDGE - self.card }, y - CARD / 2.0)
+    }
+
+    pub fn socket_at(&self, left: bool, y: f32) -> Point {
+        let x = EDGE + self.card + BESIDE;
+        (if left { x } else { self.width - x }, y)
+    }
+
     pub fn corner(&self, left: bool, i: usize) -> Point {
-        (if left { EDGE } else { self.width - EDGE - self.card }, TOP + i as f32 * EACH - CARD / 2.0)
+        self.corner_at(left, self.middle(left, i))
     }
 
     pub fn socket(&self, left: bool, i: usize) -> Point {
-        let x = EDGE + self.card + BESIDE;
-        (if left { x } else { self.width - x }, TOP + i as f32 * EACH)
+        self.socket_at(left, self.middle(left, i))
     }
 
     /// The card or the socket here, among so many.
@@ -230,7 +261,9 @@ impl Lay {
         }
         let i = i as usize;
         let (s, c) = (self.socket(left, i), self.corner(left, i));
-        if (s.0 - at.0).hypot(s.1 - at.1) <= 19.0 {
+        // (from the card to a little past it, so that it is easy to take)
+        let beside = if left { at.0 - c.0 - self.card } else { c.0 - at.0 };
+        if (s.0 - at.0).hypot(s.1 - at.1) <= 22.0 || (0.0..=BESIDE).contains(&beside) && (s.1 - at.1).abs() <= 22.0 {
             return Some(Spot::Socket(left, i));
         }
         let on = (c.0..=c.0 + self.card).contains(&at.0) && (c.1..=c.1 + CARD).contains(&at.1);
@@ -265,7 +298,7 @@ pub const OWN: f32 = 50.0;
 /// How wide a box is.
 pub fn wide(m: &Mark) -> f32 {
     match (m.is, m.parts.len()) {
-        (Is::Condition, 1) => 56.0,
+        (Is::Condition, 1) => m.label.chars().count() as f32 * 6.8 + 56.0,
         _ => m.label.chars().count() as f32 * 6.8 + 38.0 + if m.own.is_some() { OWN } else { 0.0 },
     }
 }
@@ -290,7 +323,15 @@ fn short(t: &str) -> String {
 
 /// How it reads in the middle of a sentence. (Names stay as they are.)
 fn inside(p: &Part, section: Section, w: &World) -> String {
-    let t = p.title(section, w);
+    if unfinished(p, section) {
+        let t = match section {
+            Section::When => "something you have not chosen yet happens",
+            Section::Ifs => "something you have not chosen yet is true",
+            Section::Do => "do something you have not chosen yet",
+        };
+        return t.into();
+    }
+    let t = p.title(section, w).replace(" (not here)", "");
     if !p.called.is_empty() {
         return t;
     }
@@ -303,6 +344,11 @@ fn inside(p: &Part, section: Section, w: &World) -> String {
         "outdev" | "indev" if !p.id.is_empty() => t,
         _ => small(&t),
     }
+}
+
+/// It is not chosen yet what it is about.
+fn unfinished(p: &Part, section: Section) -> bool {
+    p.called.is_empty() && p.gap(section).is_some() && (p.id.is_empty() && !matches!(p.kind.as_str(), "note" | "say") || p.kind == "device") && p.slots().is_empty()
 }
 
 fn device(p: &Part) -> String {
@@ -324,8 +370,16 @@ fn deed(p: &Part, title: &str) -> String {
 }
 
 pub fn condition(p: &Part, w: &World) -> Mark {
-    let color = if matches!(p.kind.as_str(), "time" | "days") { 0x8fa0ff } else { 0x5fd08a };
-    Mark { color, is: Is::Condition, parts: vec![p.no], icon: icon(Section::Ifs, p).into(), device: device(p), label: short(&p.title(Section::Ifs, w)), own: None }
+    Mark {
+        color: IF_COLOR,
+        is: Is::Condition,
+        parts: vec![p.no],
+        icon: icon(Section::Ifs, p).into(),
+        device: device(p),
+        label: short(&p.briefest(w)),
+        gap: p.trouble(Section::Ifs, w).is_some(),
+        own: None,
+    }
 }
 
 /// A wait or a block, on the way to what comes after it or is in it.
@@ -348,7 +402,7 @@ pub fn step(p: &Part, w: &World) -> Mark {
     let color = if is == Is::Wait { 0xffbd4a } else { 0xff8fb4 };
     let ifs = if p.kind == "wait" { p.ifs.iter().filter(|p| !p.off).map(|p| condition(p, w)).collect() } else { vec![] };
     let own = together(ifs, "Conditions").map(Box::new);
-    Mark { is, parts: vec![p.no], icon: icon(Section::Do, p).into(), device: String::new(), label, color, own }
+    Mark { is, parts: vec![p.no], icon: icon(Section::Do, p).into(), device: String::new(), label, color, gap: p.trouble(Section::Do, w).is_some(), own }
 }
 
 /// All of them as one.
@@ -359,8 +413,17 @@ fn together(mut all: Vec<Mark>, word: &str) -> Option<Mark> {
         n => {
             let ifs = all.iter().all(|m| m.is == Is::Condition);
             let (is, icon) = if ifs { (Is::Condition, "filter-outline") } else { (Is::Block, "dots-horizontal") };
-            let color = if ifs { 0x5fd08a } else { 0xff8fb4 };
-            Some(Mark { is, color, parts: all.into_iter().flat_map(|m| m.parts).collect(), icon: icon.into(), device: String::new(), label: format!("{n} {word}"), own: None })
+            let color = if ifs { IF_COLOR } else { 0xff8fb4 };
+            Some(Mark {
+                is,
+                color,
+                gap: all.iter().any(|m| m.gap),
+                parts: all.into_iter().flat_map(|m| m.parts).collect(),
+                icon: icon.into(),
+                device: String::new(),
+                label: format!("{n} {word}"),
+                own: None,
+            })
         }
     }
 }
@@ -387,7 +450,7 @@ fn done<'a>(list: &'a [Part], way: &[Mark], w: &World, out: &mut Vec<(&'a Part, 
 
 fn node(all: &mut Vec<Node>, section: Section, p: &Part, w: &World) -> usize {
     all.iter().position(|n| n.card == p.card).unwrap_or_else(|| {
-        all.push(Node { card: p.card, title: p.title(section, w), icon: icon(section, p), device: device(p), part: Part { no: 0, ..p.clone() }, loose: 0 });
+        all.push(Node { card: p.card, title: p.brief(section, w), icon: icon(section, p), device: device(p), part: Part { no: 0, ..p.clone() }, loose: 0 });
         all.len() - 1
     })
 }
@@ -466,6 +529,17 @@ impl Board {
         }
     }
 
+    /// The colors of the triggers. A card keeps its own wherever it is put.
+    pub fn tints(&self) -> Vec<u32> {
+        self.whens.iter().map(|n| COLORS[self.whens.iter().filter(|o| o.card < n.card).count() % COLORS.len()]).collect()
+    }
+
+    /// The automation another cable from this trigger belongs to: one that only this starts. `chosen` comes first.
+    pub fn one_of(&self, when: usize, chosen: Option<u32>) -> Option<u32> {
+        let all = || self.wires.iter().filter(|w| w.on && matches!(&w.whens[..], [e] if e.node == when)).map(|w| w.rule);
+        all().find(|r| Some(*r) == chosen).or_else(|| all().last())
+    }
+
     pub fn cards(&self) -> [Vec<u32>; 2] {
         [true, false].map(|left| self.nodes(left).iter().map(|n| n.card).collect())
     }
@@ -510,7 +584,8 @@ pub struct Run {
     /// How it reads. (What was so then may be called or be something else now.)
     pub what: String,
     pub why: String,
-    #[serde(skip)]
+    /// It is not over yet.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub runs: bool,
     /// The boxes it has come past, and those where it went no further.
     #[serde(skip)]
@@ -522,6 +597,14 @@ pub struct Run {
     pub note: String,
     #[serde(skip)]
     pub no: u64,
+}
+
+/// Those that were not over when the app ended went no further.
+pub fn cut_short(all: &mut [Run]) {
+    for r in all.iter_mut().filter(|r| r.runs) {
+        r.runs = false;
+        r.why = "Windowsill or the PC was restarted while it ran, so the rest was not done".into();
+    }
 }
 
 /// So many are remembered.
@@ -654,9 +737,12 @@ pub fn name(r: &Rule, world: &World) -> String {
     let w = world.clone().of(r);
     let mut all = vec![];
     done(&r.then, &[], &w, &mut all);
-    let when = r.when.iter().find(|p| !p.off).map(|p| p.title(Section::When, &w));
-    let then = all.first().map(|a| deed(a.0, &a.0.title(Section::Do, &w)));
+    let when = r.when.iter().find(|p| !p.off && !unfinished(p, Section::When)).map(|p| p.title(Section::When, &w));
+    let then = all.iter().find(|a| !unfinished(a.0, Section::Do)).map(|a| deed(a.0, &a.0.title(Section::Do, &w)));
     let both: Vec<String> = when.into_iter().chain(then).collect();
+    if both.is_empty() {
+        return "New Automation".into();
+    }
     let name = capital(&both.join(", "));
     if name.chars().count() <= 60 {
         return name;
@@ -689,7 +775,7 @@ mod tests {
         let b = Board::of(&rules(), &Loose::default(), &World::default());
         // the same trigger and the same action are there once
         assert_eq!((b.whens.len(), b.thens.len()), (2, 3));
-        assert_eq!(b.wires[0].marks.iter().map(|m| (m.is, m.label.as_str())).collect::<Vec<_>>(), [(Is::Condition, "PC is in use"), (Is::Wait, "10 Min")]);
+        assert_eq!(b.wires[0].marks.iter().map(|m| (m.is, m.label.as_str())).collect::<Vec<_>>(), [(Is::Condition, "In Use"), (Is::Wait, "10 Min")]);
         assert!(b.wires[0].thens[0].marks.is_empty());
         assert_eq!(b.wires[1].thens[0].marks[0].label, "3 Ways");
         assert!(b.wires[1].thens[2].marks.is_empty());
@@ -779,7 +865,7 @@ mod tests {
         assert!(insert(&mut r, Section::Ifs, p(9, "pc", "used"), Goal::Wait(no), &w).is_some());
         let b = Board::of(&[r.clone()], &Loose::default(), &w);
         assert_eq!(b.wires[0].marks.last().map(|m| (m.is, m.parts.len())), Some((Is::Block, 4)));
-        assert_eq!(step(&r.then[0], &w).own.map(|m| m.label), Some("PC is in use".into()));
+        assert_eq!(step(&r.then[0], &w).own.map(|m| m.label), Some("In Use".into()));
         take(&mut r, last.unwrap());
         assert_eq!(r.then.len(), 4);
     }
@@ -803,7 +889,7 @@ mod tests {
         insert(&mut r, Section::Do, wait(7.0), Goal::Cable(Some(0), 0.9), &w);
         insert(&mut r, Section::Do, wait(1.0), Goal::Cable(None, 0.0), &w);
         let new = join(&mut r, card(4, "mute")).unwrap();
-        assert_eq!(marks(&r), ("1 Min".into(), vec!["PC is in use, 5 Min, 7 Min".to_string(), String::new(), String::new()]));
+        assert_eq!(marks(&r), ("1 Min".into(), vec!["In Use, 5 Min, 7 Min".to_string(), String::new(), String::new()]));
         assert!(sentence(&r, &w).contains("wait 1 minute and then if the PC is in use, after 5 minutes, after 7 minutes, "), "{}", sentence(&r, &w));
         // a branch in which nothing is done any more goes, and one alone is none
         take(&mut r, 2);
@@ -840,6 +926,43 @@ mod tests {
     }
 
     #[test]
+    fn unfinished_ones_say_so() {
+        let w = World::default();
+        let r = Rule { when: vec![p(1, "program", "running")], then: vec![p(2, "device", "")], ..Default::default() };
+        assert_eq!(sentence(&r, &w), "When something you have not chosen yet happens, do something you have not chosen yet.");
+        assert_eq!(name(&r, &w), "New Automation");
+        assert_eq!(name(&Rule { then: vec![p(2, "lock", "")], ..r }, &w), "Lock the PC");
+        // a condition without a day chosen, and one in a wait
+        let days = p(3, "days", "");
+        assert!(condition(&days, &w).gap && step(&Part { ifs: vec![days], ..p(4, "wait", "") }, &w).gap);
+        assert!(!condition(&p(3, "pc", "used"), &w).gap);
+    }
+
+    #[test]
+    fn another_cable_from_the_same_trigger() {
+        let mut all = rules();
+        all.push(Rule { id: 3, on: true, when: vec![p(1, "signin", "")], then: vec![p(2, "mute", "on")], ..Default::default() });
+        number_cards(&mut all, &mut Loose::default());
+        let b = Board::of(&all, &Loose::default(), &World::default());
+        let at = |kind: &str| b.whens.iter().position(|n| n.part.kind == kind).unwrap();
+        // (one with another trigger beside it is left alone)
+        assert_eq!((b.one_of(at("locked"), None), b.one_of(at("signin"), Some(2))), (Some(1), Some(3)));
+        // the colors stay with the cards
+        let was: Vec<(u32, u32)> = b.whens.iter().map(|n| n.card).zip(b.tints()).collect();
+        let mut o = b.clone();
+        let mut cards = o.cards();
+        cards[0].reverse();
+        o.stay(&cards);
+        let now: Vec<(u32, u32)> = o.whens.iter().map(|n| n.card).zip(o.tints()).collect();
+        assert!(was.iter().all(|c| now.contains(c)) && was != now);
+        // a copy has cards of its own
+        let mut copy = all[1].clone();
+        own_cards(&mut copy, next_card(&mut all.clone(), &mut Loose::default()));
+        let b = Board::of(&[all[1].clone(), copy], &Loose::default(), &World::default());
+        assert_eq!((b.whens.len(), b.thens.len()), (4, 6));
+    }
+
+    #[test]
     fn in_words() {
         let r = rules();
         assert_eq!(sentence(&r[0], &World::default()), "When the PC is locked, if the PC is in use, wait 10 minutes and then turn off the monitors.");
@@ -852,6 +975,11 @@ mod tests {
             note(&mut all, r);
         }
         assert_eq!(all.iter().map(|r| r.at).collect::<Vec<_>>(), [4, 3, 2]);
+        // what still ran when the app ended is known the next time
+        all[0].runs = true;
+        let mut again: Vec<Run> = serde_json::from_str(&serde_json::to_string(&all).unwrap()).unwrap();
+        cut_short(&mut again);
+        assert_eq!(again.iter().map(|r| (r.runs, r.why.is_empty())).collect::<Vec<_>>(), [(false, false), (false, true), (false, true)]);
         let w = World::default();
         let (lock, mute) = (p(1, "lock", ""), p(2, "mute", "over"));
         assert_eq!(what(&[&lock, &mute], &w), "Lock the PC, toggle mute");

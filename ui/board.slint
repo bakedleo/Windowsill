@@ -1,5 +1,6 @@
 import { Button, Switch, ScrollView } from "std-widgets.slint";
 import { Look, Icon, Hint, PageTitle, SectionTitle, Tool } from "look.slint";
+import { More, MenuItem } from "menu.slint";
 import { AutoLine, Bar, FieldBox, Levels, Pills, Typing } from "fields.slint";
 
 // The Patch Bay (src/app/board.rs, which draws the board and knows what is where on it). Places are in pixels of the board.
@@ -8,10 +9,12 @@ export struct BoardShelf { icon: image, label: string, color: color }
 // height: how far down the cards go. seek: what should be in view (-1: nothing). drags: the mouse holds something that may go out of view.
 // What follows is what is chosen. kind: 1 a cable, 2 a card, 3 a box on a cable. join: how its triggers belong together (-1: there is only one). block: there is more in the box.
 // waits: it is a wait. ends: whether that ends with its trigger (-1: that is only a moment). only: the condition it has
+// hint: what stands in an empty name. menu: what can be done with what was clicked with the right button; it opens when menu-no changes
 // open: its settings are shown, beside the place with x, y and wide. side: that is 1 a trigger, 2 an action, 0 something in the middle.
 export struct BoardView {
     runs: [BoardRun], height: float, seek: float, drags: bool,
-    kind: int, title: string, name: string, text: string, said: string, bad: bool, on: bool, trying: bool, join: int, block: bool, waits: bool, ends: int, ends-text: string, only: string, color: color, part: AutoLine,
+    menu: [MenuItem], menu-no: int,
+    kind: int, title: string, name: string, hint: string, text: string, said: string, bad: bool, on: bool, trying: bool, join: int, block: bool, waits: bool, ends: int, ends-text: string, only: string, color: color, part: AutoLine,
     open: bool, x: float, y: float, wide: float, side: int,
 }
 
@@ -173,10 +176,10 @@ component Settings inherits Rectangle {
             }
             if root.v.text != "": Text { text: root.v.text; color: root.v.kind == 1 ? Look.text : Look.text-dim; wrap: word-wrap; }
             if root.v.said != "": Text { text: root.v.said; color: root.v.bad ? Look.bad : Look.text; font-weight: 600; wrap: word-wrap; }
-            if root.v.kind == 2: VerticalLayout {
+            if root.v.kind == 1 || root.v.kind == 2: VerticalLayout {
                 spacing: 4px;
                 Text { text: "Name"; font-size: 12px; color: Look.text-dim; }
-                Typing { value: root.v.name; taken: root.taken; placeholder-text: "Optional"; accessible-label: "Name"; typed(t, left) => { root.named(t); } }
+                Typing { value: root.v.name; taken: root.taken; placeholder-text: root.v.hint; accessible-label: "Name"; typed(t, left) => { root.named(t); } }
             }
             if root.v.join >= 0 || root.v.part.fields.length > 0: FlexboxLayout {
                 spacing-horizontal: 14px;
@@ -243,7 +246,7 @@ export component BoardPage inherits Rectangle {
     out property <length> board-width: view.width;
     out property <length> board-tall: view.height;
     callback views(bool);
-    // 0 down, 1 moves, 2 up, 3 gone
+    // 0 down, 1 moves, 2 up, 3 gone, 4 the right button
     callback mouse(int, float, float);
     callback on-shelf(int, int, float, float);
     callback frame();
@@ -259,6 +262,8 @@ export component BoardPage inherits Rectangle {
     callback unplug();
     callback delete();
     callback close();
+    // 0 undo, 1 redo, 2 larger, 3 as large as it was, 4 smaller, from 10 on: what was chosen in the menu
+    callback key(int);
     callback named(string);
     callback choose(int, int);
     callback typed(int, string, bool);
@@ -277,7 +282,16 @@ export component BoardPage inherits Rectangle {
 
     FocusScope {
         focus-on-click: false;
-        key-pressed(e) => { if (e.text == Key.Escape && root.v.open) { root.close(); return accept; } return reject; }
+        key-pressed(e) => {
+            if (e.text == Key.Escape && root.v.open) { root.close(); return accept; }
+            if (!e.modifiers.control) { return reject; }
+            if (e.text == "y" || e.text == "Z" || (e.text == "z" && e.modifiers.shift)) { root.key(1); return accept; }
+            if (e.text == "z") { root.key(0); return accept; }
+            if (e.text == "+" || e.text == "=") { root.key(2); return accept; }
+            if (e.text == "0") { root.key(3); return accept; }
+            if (e.text == "-") { root.key(4); return accept; }
+            return reject;
+        }
 
         head := Rectangle {
             y: 0;
@@ -338,7 +352,13 @@ export component BoardPage inherits Rectangle {
                         if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { keys.focus(); self.tell(0); }
                         if (e.kind == PointerEventKind.move) { self.tell(1); }
                         if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) { self.tell(2); }
+                        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { keys.focus(); self.tell(4); }
                         if (e.kind == PointerEventKind.cancel) { root.mouse(3, 0, 0); }
+                    }
+                    scroll-event(e) => {
+                        if (!e.modifiers.control || e.delta-y == 0) { return reject; }
+                        root.key(e.delta-y > 0 ? 2 : 4);
+                        return accept;
                     }
                     changed has-hover => { if (!self.has-hover && !self.pressed) { root.mouse(3, 0, 0); } }
                 }
@@ -423,6 +443,22 @@ export component BoardPage inherits Rectangle {
             normal => { root.normal(); }
         }
     }
+    menu := More {
+        x: root.hold-x - root.absolute-position.x;
+        y: root.hold-y - root.absolute-position.y;
+        width: 0px;
+        height: 0px;
+        here: true;
+        label: "Menu";
+        items: root.v.menu;
+        chosen(id) => { root.key(10 + id); keys.focus(); }
+    }
+    property <int> menu-no: root.v.menu-no;
+    changed menu-no => { menu.open(); }
+    // (the keys are for the board again)
+    property <bool> open-now: root.v.open;
+    changed open-now => { if (!root.open-now) { keys.focus(); } }
+    init => { keys.focus(); }
     if root.ghost-on: Image {
         source: root.ghost;
         width: self.source.width * 1phx;
