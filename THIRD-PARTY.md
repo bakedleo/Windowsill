@@ -2,6 +2,9 @@
 
 The app is MIT licensed, see [LICENSE](LICENSE). It contains work of others under licences of their own.
 
+The windows are made with [Slint](https://slint.dev), under its Royalty-free License 2.0. In a release, this file also has
+the notices of all Rust libraries inside the programs. `node tools/notices.mjs` prints them.
+
 ## Apache License 2.0
 
 The text is in [assets/mdi-license.txt](assets/mdi-license.txt).

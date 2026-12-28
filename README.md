@@ -411,6 +411,6 @@ An app with `WINDOWSILL_HOME` and the same pipe in `WINDOWSILL_SERVICE_PIPE` tal
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). Icons: [Material Design Icons](https://pictogrammers.com/library/mdi/) by
+MIT, see [LICENSE](LICENSE). Made with [Slint](https://slint.dev) (Royalty-free License 2.0). Icons: [Material Design Icons](https://pictogrammers.com/library/mdi/) by
 Pictogrammers, Apache License 2.0 ([text](assets/mdi-license.txt)). "Okay Nabu" is a model of microWakeWord by Kevin
 Ahrendt, Apache License 2.0. All of it is listed in [THIRD-PARTY.md](THIRD-PARTY.md).

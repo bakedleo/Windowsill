@@ -37,8 +37,19 @@ if (-not $DryRun) {
 
 cargo test --lib --quiet
 if ($LASTEXITCODE) { throw "tests failed" }
+# (the programs name the source files they were made from: without the folders of this PC)
+$flags = "--remap-path-prefix=$HOME=~", "--remap-path-prefix=$repo=windowsill", "-Clink-arg=/PDBALTPATH:%_PDB%"
+$env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]0x1f
 cargo build --release
-if ($LASTEXITCODE) { throw "build failed" }
+$built = $LASTEXITCODE
+$env:CARGO_ENCODED_RUSTFLAGS = $null
+if ($built) { throw "build failed" }
+foreach ($f in "target\release\windowsill.exe", "target\release\WindowsillService.exe") {
+    $text = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes((Join-Path $repo $f)))
+    foreach ($p in $HOME, $HOME.Replace("\", "/")) {
+        if ($text.Contains($p, [StringComparison]::OrdinalIgnoreCase)) { throw "$f names a folder of this user" }
+    }
+}
 
 $dist = Join-Path $repo "dist"
 $stage = Join-Path $dist "stage"
@@ -54,6 +65,9 @@ Set-CodeSignature $service
 & (Join-Path $PSScriptRoot "release-key.ps1") -Sign $service -Version $version
 if (-not (Test-Path "$service.minisig")) { throw "signing the service failed" }
 Copy-Item README.md, LICENSE, THIRD-PARTY.md, assets\mdi-license.txt $stage
+# The notices of the libraries inside the programs
+node (Join-Path $PSScriptRoot "notices.mjs") (Join-Path $stage "THIRD-PARTY.md")
+if ($LASTEXITCODE) { throw "the notices of the libraries are not complete" }
 # What teaches the installed uninstaller about this version goes into the zip too, for in-app updates
 $iscc = Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"
 if (-not (Test-Path $iscc)) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }

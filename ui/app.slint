@@ -1,4 +1,4 @@
-import { Button, CheckBox, LineEdit, Switch, ScrollView, Palette } from "std-widgets.slint";
+import { AboutSlint, Button, CheckBox, LineEdit, Switch, ScrollView, Palette } from "std-widgets.slint";
 import { Pick } from "pick.slint";
 import { Look, Icon, Hint, PageTitle, SectionTitle, ShortcutBox } from "look.slint";
 import { PopupPage, CardRow, DesignRow, DesignTile, IconTile, PartRow } from "popup.slint";
@@ -1480,7 +1480,13 @@ export component SettingsWindow inherits Window {
                         control-width: 120px;
                         Button { text: "Open Folder"; clicked => { root.open-log-folder(); } }
                     }
-                    Hint { text: "Icons: Material Design Icons by Pictogrammers (Apache License 2.0). \"Okay Nabu\": microWakeWord by Kevin Ahrendt (Apache License 2.0)."; }
+                    Hint { text: "Icons: Material Design Icons by Pictogrammers (Apache License 2.0). \"Okay Nabu\": microWakeWord by Kevin Ahrendt (Apache License 2.0). The notices of everything else are in THIRD-PARTY.md, in Windowsill's folder."; }
+                    Rectangle { height: 6px; }
+                    // (its licence asks for this, here or on the page of the downloads)
+                    HorizontalLayout {
+                        alignment: start;
+                        AboutSlint { width: 184px; }
+                    }
                 }
             }
         }
