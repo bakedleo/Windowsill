@@ -12,7 +12,7 @@ import shutil
 import sys
 import tempfile
 
-from home import CLIENT, HERE, REPO, Home, add_test_player
+from home import CLIENT, HERE, REPO, Home
 
 # Its web page lets anybody in who comes through Docker's own gateway: there is nothing in it
 OPEN = """
@@ -73,7 +73,7 @@ async def main(folder: Path) -> None:
     home = Home(folder)
     config = (HERE / "configuration.yaml").read_text()
     shutil.copytree(REPO / "custom_components", folder / "custom_components")
-    add_test_player(folder / "custom_components")
+    shutil.copytree(HERE / "test_player", folder / "custom_components" / "test_player")
     (folder / "configuration.yaml").write_text(
         config.replace("server_host: 127.0.0.1", "server_host: 0.0.0.0") + OPEN
     )

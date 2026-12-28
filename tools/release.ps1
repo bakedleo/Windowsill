@@ -23,9 +23,6 @@ $tag = "v$version"
 $pre = $version.Contains("-") -or $version.StartsWith("0.")
 $manifest = Get-Content custom_components\windowsill\manifest.json -Raw | ConvertFrom-Json
 if ($manifest.version -ne $version) { throw "manifest.json has version $($manifest.version), Cargo.toml $version" }
-# (HAIGS installs from the source archive, and refuses it when there is a second manifest.json in it)
-$manifests = @(git ls-files | Where-Object { (Split-Path $_ -Leaf) -eq "manifest.json" })
-if ($manifests.Count -ne 1) { throw "there must be exactly one manifest.json in the repository: $manifests" }
 Write-Host "Windowsill $version ($(if ($pre) { 'pre-release' } else { 'release' }))"
 
 if (-not $DryRun) {

@@ -16,16 +16,6 @@ URL = "http://127.0.0.1:18123"
 CLIENT = URL + "/"
 
 
-def add_test_player(parts: Path) -> None:
-    """Install the made-up music player.
-
-    Its manifest has another name in the repository: HAIGS installs from the source archive, and refuses it
-    when it finds a second manifest.json there.
-    """
-    shutil.copytree(HERE / "test_player", parts / "test_player")
-    (parts / "test_player" / "manifest.txt").rename(parts / "test_player" / "manifest.json")
-
-
 class Home:
     """The throwaway Home Assistant and its owner's access to it."""
 
@@ -42,7 +32,7 @@ class Home:
         parts = self.folder / "custom_components"
         if not parts.exists():
             shutil.copytree(REPO / "custom_components", parts)
-            add_test_player(parts)
+            shutil.copytree(HERE / "test_player", parts / "test_player")
             shutil.copy(HERE / "configuration.yaml", self.folder)
         with self.log.open("ab") as out:
             self._process = await asyncio.create_subprocess_exec(

@@ -13,7 +13,7 @@ use windowsill::core::home::{amount, cover_word, number, reading, short_name, sp
 use windowsill::core::protocol::{Action, Device};
 use windowsill::core::tiles;
 
-/// The colours of the mock-ups: name, colour, and the colour temperature for lights without colours.
+/// The colours to choose from, and the colour temperature for lights without colours.
 const SWATCHES: [(u32, Option<u32>); 5] = [(0xffb454, Some(2700)), (0xfff4e0, Some(4000)), (0x4f8cff, None), (0x2fc4b2, None), (0xff6fa8, None)];
 const COOL: (u32, Option<u32>) = (0xdcebff, Some(6000));
 

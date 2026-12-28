@@ -1,6 +1,6 @@
 //! The popup stack shared with other apps: what a stacked window tells the others, and the order
-//! of the windows. The rules are in docs/popup-stack.md of Porchlight, which shares
-//! this code (MIT).
+//! of the windows. The rules are in docs/popup-stack.md of Porchlight
+//! (https://github.com/bakedleo/Porchlight), which shares this code (MIT).
 
 use super::place::Rect;
 

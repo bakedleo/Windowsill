@@ -36,7 +36,7 @@ if (cmd === "keygen") {
     const global = sign(null, Buffer.concat([sig, Buffer.from(comment)]), privateKey);
     const idHex = Buffer.from(id).reverse().toString("hex").toUpperCase();
     writeFileSync(file + ".minisig",
-        `untrusted comment: signature from Porchlight release key ${idHex}\n` +
+        `untrusted comment: signature from Windowsill release key ${idHex}\n` +
         `${Buffer.concat([Buffer.from("ED"), id, sig]).toString("base64")}\n` +
         `trusted comment: ${comment}\n${global.toString("base64")}\n`);
     console.log(`signed ${file} for ${version}`);

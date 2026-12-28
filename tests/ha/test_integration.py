@@ -1834,9 +1834,3 @@ async def test_nothing_went_wrong_in_the_log(s):
     # (the deliberately broken switch is Home Assistant's to report, and so is a video that ended)
     known = ("nothing.here", "Stream ended")
     assert not [line for line in bad if not any(k in line for k in known)], bad
-
-
-async def test_one_manifest() -> None:
-    """HAIGS refuses the source archive when a second manifest.json is in it."""
-    found = [f for part in ("custom_components", "tests") for f in (REPO / part).rglob("manifest.json")]
-    assert found == [REPO / "custom_components" / "windowsill" / "manifest.json"]

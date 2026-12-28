@@ -2,7 +2,8 @@
 name = "windowsill"
 version = "1.0.2"
 edition = "2021"
-description = "Rooms from Home Assistant in the Windows notification area"
+description = "Your home's devices beside the Windows clock, and your PC in Home Assistant"
+repository = "https://github.com/bakedleo/Windowsill"
 license = "MIT"
 build = "build.rs"
 
