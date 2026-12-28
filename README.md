@@ -153,12 +153,14 @@ of the same home. The connection is not in it, nor what Home Assistant may see a
 
 ## Set up
 
-1. **Home Assistant** (2026.12 or later): add `https://git.szehner.com/claude/windowsill` to your
-   store for custom integrations and install Windowsill from there, or unpack `windowsill-ha.zip` from a
-   [release](https://git.szehner.com/claude/windowsill/releases) into `config/custom_components/windowsill`.
+1. **Home Assistant** (2026.12 or later), with [HACS](https://hacs.xyz): open HACS, choose *Custom repositories* in the
+   menu at the top right, add `https://github.com/bakedleo/Windowsill` with the type *Integration*, and download
+   Windowsill. Without HACS: unpack `windowsill-ha.zip` from a
+   [release](https://github.com/bakedleo/Windowsill/releases) into `config/custom_components/windowsill`.
    Restart Home Assistant, then add *Windowsill* under *Settings > Devices & services*.
 2. **The PC** (Windows 10 1809 or later, 64-bit): run `windowsill-setup-x64.exe` from the same release.
-   It installs for your Windows account and needs no administrator.
+   It installs for your Windows account and needs no administrator. Windows may warn that it does not know the publisher:
+   choose *More info*, then *Run anyway*.
 3. On the Windowsill page in Home Assistant, choose **Add PC**. Enter the code it shows in the app.
 4. Choose **Share a room**: an area, the devices to share from it, and which PCs get it.
 
@@ -392,6 +394,12 @@ Each PC that may use the assistant also has a sensor *Timers* with the time when
   With `https://` and a certificate of your own making, the app remembers the certificate it saw
   when it was paired and accepts no other.
 - The app talks to your Home Assistant and, for updates, to git.szehner.com. Updates are signed.
+
+## Problems and ideas
+
+Tell us on [GitHub](https://github.com/bakedleo/Windowsill/issues). Windowsill is made on
+[git.szehner.com](https://git.szehner.com/claude/windowsill), and GitHub has a copy of it: what is merged there would be
+overwritten by the next change. Releases are in both places.
 
 ## Build
 

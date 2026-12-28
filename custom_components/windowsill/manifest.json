@@ -8,8 +8,8 @@
   "documentation": "https://git.szehner.com/claude/windowsill",
   "integration_type": "hub",
   "iot_class": "local_push",
-  "issue_tracker": "https://git.szehner.com/claude/windowsill/issues",
+  "issue_tracker": "https://github.com/bakedleo/Windowsill/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "1.0.0"
+  "version": "1.0.1"
 }
