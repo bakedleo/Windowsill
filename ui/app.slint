@@ -1281,7 +1281,7 @@ export component SettingsWindow inherits Window {
                         control-width: 220px; fill: true;
                         Pick { model: ["Stable Releases", "Pre-Releases Too"]; current-index <=> root.update-channel; selected => { root.save-updates(); } }
                     }
-                    Hint { text: "Updates come from git.szehner.com. Every download is checked against its SHA-256 and the Windowsill release signature before it is installed."; }
+                    Hint { text: "Updates come from GitHub. Every download is checked against its SHA-256 and the Windowsill release signature before it is installed."; }
                 }
             }
 
@@ -1468,7 +1468,7 @@ export component SettingsWindow inherits Window {
                                 alignment: center;
                                 spacing: 2px;
                                 Text { text: "Windowsill " + root.version; color: Look.text; font-size: 16px; font-weight: 600; }
-                                Text { text: "Your home's devices beside the clock. Talks only to your Home Assistant and, for updates, to git.szehner.com. No cloud, no telemetry."; wrap: word-wrap; color: Look.text-dim; }
+                                Text { text: "Your home's devices beside the clock. Talks only to your Home Assistant and, for updates, to GitHub. No cloud, no telemetry."; wrap: word-wrap; color: Look.text-dim; }
                             }
                         }
                     }

@@ -138,10 +138,11 @@ foreach ($f in @($zip, "$zip.sha256", "$zip.minisig", $setup, "$setup.sha256", "
 $token = $null
 Write-Host "published: https://git.szehner.com/claude/windowsill/releases/tag/$tag"
 
-# The copy on GitHub. Whatever goes wrong there, the release above stands
+# The copy on GitHub, where the app looks for updates (up to 1.0.1 it looked at the release above).
+# Whatever goes wrong there, the release above stands
 if (-not $version.StartsWith("0.")) {
     try { & (Join-Path $PSScriptRoot "github.ps1") -Tag $tag }
-    catch { Write-Warning "not on GitHub: $($_.Exception.Message). Later: tools/github.ps1 -Tag $tag" }
+    catch { Write-Warning "not on GitHub: $($_.Exception.Message). The app is not offered this version until you run: tools/github.ps1 -Tag $tag" }
 }
 
 # What tests and trials have built since the last release only takes up space: it grows by gigabytes a day

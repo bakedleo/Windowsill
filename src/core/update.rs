@@ -6,7 +6,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 pub const ZIP_NAME: &str = "windowsill-windows-x64.zip";
-pub const RELEASES_API: &str = "https://git.szehner.com/api/v1/repos/claude/windowsill/releases";
+pub const RELEASES_API: &str = "https://api.github.com/repos/bakedleo/Windowsill/releases";
 
 /// Minisign public key of the Windowsill release key (base64 line of the .pub file).
 pub const RELEASE_PUBLIC_KEY: &str = include_str!("../../assets/release.pub.b64");
@@ -26,8 +26,9 @@ pub struct Release {
     pub prerelease: bool,
     #[serde(default)]
     pub draft: bool,
+    /// (null for a release without notes)
     #[serde(default)]
-    pub body: String,
+    pub body: Option<String>,
     #[serde(default)]
     pub assets: Vec<Asset>,
 }
@@ -111,7 +112,18 @@ mod tests {
             assets.push(Asset { name: format!("{ZIP_NAME}.sha256"), size: 1, browser_download_url: "u".into() });
             assets.push(Asset { name: format!("{ZIP_NAME}.minisig"), size: 1, browser_download_url: "u".into() });
         }
-        Release { tag_name: tag.into(), prerelease: pre, draft: false, body: String::new(), assets }
+        Release { tag_name: tag.into(), prerelease: pre, draft: false, body: None, assets }
+    }
+
+    #[test]
+    fn what_github_answers_is_read() {
+        let asset = |name: &str| format!(r#"{{"id":1,"name":"{name}","label":null,"state":"uploaded","size":3,"digest":"sha256:00","browser_download_url":"https://github.com/o/r/releases/download/v1.2.0/{name}"}}"#);
+        let assets = [ZIP_NAME.to_string(), format!("{ZIP_NAME}.sha256"), format!("{ZIP_NAME}.minisig")].map(|n| asset(&n)).join(",");
+        let text = format!(r#"[{{"id":7,"tag_name":"v1.2.0","name":null,"draft":false,"prerelease":false,"immutable":false,"author":{{"login":"o"}},"body":null,"assets":[{assets}]}}]"#);
+        let all: Vec<Release> = serde_json::from_str(&text).unwrap();
+        let r = pick_update(&parse_version("1.1.0").unwrap(), &all, false, &[]).unwrap();
+        assert_eq!((r.tag_name.as_str(), r.body.as_deref()), ("v1.2.0", None));
+        assert!(r.asset(ZIP_NAME).unwrap().browser_download_url.ends_with(ZIP_NAME));
     }
 
     #[test]

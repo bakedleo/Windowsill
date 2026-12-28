@@ -393,7 +393,7 @@ Each PC that may use the assistant also has a sensor *Timers* with the time when
 - Over `http://` the connection is not encrypted, as with every other use of Home Assistant that way.
   With `https://` and a certificate of your own making, the app remembers the certificate it saw
   when it was paired and accepts no other.
-- The app talks to your Home Assistant and, for updates, to git.szehner.com. Updates are signed.
+- The app talks to your Home Assistant and, for updates, to GitHub. Updates are signed.
 
 ## Problems and ideas
 
