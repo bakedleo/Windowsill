@@ -138,6 +138,12 @@ foreach ($f in @($zip, "$zip.sha256", "$zip.minisig", $setup, "$setup.sha256", "
 $token = $null
 Write-Host "published: https://git.szehner.com/claude/windowsill/releases/tag/$tag"
 
+# The copy on GitHub. Whatever goes wrong there, the release above stands
+if (-not $version.StartsWith("0.")) {
+    try { & (Join-Path $PSScriptRoot "github.ps1") -Tag $tag }
+    catch { Write-Warning "not on GitHub: $($_.Exception.Message). Later: tools/github.ps1 -Tag $tag" }
+}
+
 # What tests and trials have built since the last release only takes up space: it grows by gigabytes a day
 $debug = Join-Path (Get-Location) "target\debug"
 if (Test-Path $debug) {

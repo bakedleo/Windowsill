@@ -407,7 +407,7 @@ starts one to try the app with.
 An app with `WINDOWSILL_HOME` and the same pipe in `WINDOWSILL_SERVICE_PIPE` talks to it. Raise `VERSION` in
 [src/core/service.rs](src/core/service.rs) when the service changes, and only then: everybody has to approve the new one.
 
-`tools/release.ps1` makes a release.
+`tools/release.ps1` makes a release, and `tools/github.ps1` puts it on GitHub too.
 
 ## Licence
 
