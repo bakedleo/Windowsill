@@ -77,7 +77,6 @@ component Add inherits Rectangle {
 // Something for a cable: to drag there, or to click for the chosen one.
 component ShelfChip inherits Rectangle {
     in property <BoardShelf> box;
-    in property <bool> tight;
     // where in the window the mouse is. 0: it takes the box, 1: it moves, 2: it lets go, 3: it was only a click
     callback mouse(int, length, length);
     property <bool> holds;
@@ -97,7 +96,7 @@ component ShelfChip inherits Rectangle {
         padding-left: 7px;
         padding-right: 7px;
         spacing: 4px;
-        if !root.tight: VerticalLayout { alignment: center; Image { width: 15px; height: 15px; source: root.box.icon; colorize: #10181c; } }
+        VerticalLayout { alignment: center; Image { width: 15px; height: 15px; source: root.box.icon; colorize: #10181c; } }
         Text { text: root.box.label; font-size: 12px; font-weight: 600; color: #10181c; vertical-alignment: center; }
     }
     sta := TouchArea {
@@ -121,12 +120,10 @@ component ShelfChip inherits Rectangle {
 
 component Shelf inherits HorizontalLayout {
     in property <[BoardShelf]> boxes;
-    // there is no room for the icons
-    in property <bool> tight;
     callback mouse(int, int, length, length);
     alignment: center;
     spacing: 4px;
-    for b[i] in root.boxes: ShelfChip { box: b; tight: root.tight; mouse(what, x, y) => { root.mouse(i, what, x, y); } }
+    for b[i] in root.boxes: ShelfChip { box: b; mouse(what, x, y) => { root.mouse(i, what, x, y); } }
 }
 
 // The settings of what was clicked.
@@ -275,7 +272,6 @@ export component BoardPage inherits Rectangle {
     property <length> hold-y;
     // a box was just taken from the top, where it scrolls
     property <bool> on-shelf-now;
-    property <bool> narrow: root.width < 805px;
     clip: true;
 
     Timer { interval: 15ms; running: root.moves; triggered => { root.frame(); } }
@@ -296,7 +292,7 @@ export component BoardPage inherits Rectangle {
         head := Rectangle {
             y: 0;
             // (the lines of the board go on below it)
-            height: root.narrow ? 144px : 108px;
+            height: 108px;
             clip: true;
             Image { x: 0; y: 0; width: parent.width; height: self.source.height * 1phx; image-fit: fill; source: root.ground; }
             VerticalLayout {
@@ -318,11 +314,10 @@ export component BoardPage inherits Rectangle {
                 padding-right: 20px;
                 Add { label: "Add When"; clicked => { root.add(true); } }
                 Rectangle { horizontal-stretch: 1; }
-                if !root.narrow: Shelf { boxes: root.shelf; mouse(i, what, x, y) => { root.shelf-mouse(i, what, x, y); } }
+                Shelf { boxes: root.shelf; mouse(i, what, x, y) => { root.shelf-mouse(i, what, x, y); } }
                 Rectangle { horizontal-stretch: 1; }
                 Add { label: "Add Then"; clicked => { root.add(false); } }
             }
-            if root.narrow: Shelf { y: 108px; height: 28px; tight: root.width < 620px; boxes: root.shelf; mouse(i, what, x, y) => { root.shelf-mouse(i, what, x, y); } }
         }
         view := ScrollView {
             y: head.height;

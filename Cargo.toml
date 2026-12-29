@@ -1,6 +1,6 @@
 [package]
 name = "windowsill"
-version = "1.0.2"
+version = "1.1.0"
 edition = "2021"
 description = "Your home's devices beside the Windows clock, and your PC in Home Assistant"
 repository = "https://github.com/bakedleo/Windowsill"
