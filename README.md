@@ -22,6 +22,11 @@ the ones you use on a popup beside the clock, and arrange them as you like, on a
 
 ## Install
 
+<a href="https://slint.dev"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/MadeWithSlint-logo-dark.svg">
+  <img src="docs/MadeWithSlint-logo-light.svg" alt="Made with Slint" height="60">
+</picture></a>
+
 1. **Home Assistant** (2026.12 or later), with [HACS](https://hacs.xyz): open HACS, choose *Custom repositories* in the
    menu at the top right, add `https://github.com/bakedleo/Windowsill` with the type *Integration*, and download
    Windowsill. Without HACS: unpack `windowsill-ha.zip` from a
@@ -76,7 +81,7 @@ the gaps, and *Add Page* makes a page of a whole room.
 A keyboard shortcut of your choice can open the popup. A text box for the assistant can be at its top or bottom: type
 into it as soon as the popup is open, and Enter opens the chat with the answer.
 
-*Settings > This PC > Copy My Setup* saves the popup, buttons and the rest to a file, as a backup or for another PC
+*Settings > This PC > Settings File* saves the popup, buttons and the rest to a file, as a backup or for another PC
 of the same home. The connection is not in it, nor what Home Assistant may see and do on the PC.
 
 ### Styles

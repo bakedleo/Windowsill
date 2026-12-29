@@ -36,6 +36,7 @@ use windowsill::core::limit::Side;
 use windowsill::core::notice::{self, History, Notice, Used};
 use windowsill::core::pc::{self as pc_core, Facts, Own, PcAction, Plan, Wish};
 use windowsill::core::picture::named;
+use windowsill::core::problem::Problem;
 use windowsill::core::protocol::{self, Action, Device, FromHome, Room};
 use windowsill::core::settings::Settings;
 use windowsill::core::shortcut::Shortcut;
@@ -748,7 +749,7 @@ impl App {
         }
         match &self.online {
             Online::Yes => (Light::Ok, format!("Connected to {}", if self.settings.connection.home.is_empty() { "Home Assistant" } else { &self.settings.connection.home })),
-            Online::Connecting => (Light::Busy, "Connecting to Home Assistant".into()),
+            Online::Connecting => (Light::Busy, "Connecting…".into()),
             Online::No(why) => (Light::Bad, why.clone()),
         }
     }
@@ -1065,8 +1066,8 @@ impl App {
         let (light, status) = self.status();
         let dot = match light {
             Light::Ok => Some(tray::DOT_OK),
-            Light::Busy => Some(0xe0a030),
-            Light::Bad => Some(0xe05040),
+            Light::Busy => Some(0xf59e0b),
+            Light::Bad => Some(0xef4444),
         };
         tray::show(Spec { icon: theme::icon().id, dot, tip: format!("Windowsill\n{status}") });
         self.look_at_cameras();
@@ -1642,7 +1643,7 @@ impl App {
                     self.update.ready = None; // an older one was downloaded earlier
                 }
                 if !self.update.asked && self.update.available.as_ref() != Some(&version) {
-                    self.report("Windowsill update", &format!("Version {version} is available. Open Settings > Updates to install it."), "updates");
+                    self.report("Windowsill Update", &format!("Version {version} is available. Open Settings > Updates to install it."), "updates");
                 }
                 self.update.available = Some(version);
                 if self.update.install_when_ready {
@@ -1657,8 +1658,7 @@ impl App {
                 self.update.ready = Some(version);
             }
             UpdateMsg::Failed(e) => {
-                log::warn!("update check: {e}");
-                self.update.status = format!("Update check failed: {e}");
+                self.update.status = e.text("Windowsill");
                 self.update.install_when_ready = false;
             }
         }
@@ -1681,7 +1681,7 @@ impl App {
         // hand the tray over to the new process
         panel::hide();
         tray::remove();
-        self.update.status = match updater::install(version, &[]) {
+        let (title, why) = match updater::install(version, &[]) {
             Ok(true) => {
                 log::info!("new version started; exiting");
                 sys::end_soon();
@@ -1692,18 +1692,21 @@ impl App {
                 self.settings.updates.bad.push(version.to_string());
                 self.save();
                 (self.update.available, self.update.ready) = (None, None);
-                format!("Version {version} did not start, so Windowsill kept {}.", windowsill::VERSION)
+                ("Update Rolled Back", format!("Version {version} did not start, so Windowsill kept {}.", windowsill::VERSION))
             }
-            Err(e) => format!("Update failed: {e:#}"),
+            Err(e) => {
+                log::error!("update {version}: {e:#}");
+                ("Update Failed", Problem::of(&e).text("Windowsill"))
+            }
         };
+        self.update.status = why.clone();
         tray::create();
         self.set_shortcuts();
         // (the new version may have taken over the connection)
         self.connect();
         self.reopen();
         self.refresh();
-        let why = self.update.status.clone();
-        self.report("Windowsill was not updated", &why, "updates");
+        self.report(title, &why, "updates");
         self.refresh_update_ui();
     }
 
@@ -1768,7 +1771,7 @@ impl App {
             if !self.signalled && now >= self.started + 3000 {
                 self.signalled = true;
                 updater::signal_started(pid);
-                self.report("Windowsill updated", &format!("Now running version {}.", windowsill::VERSION), "updates");
+                self.report("Windowsill Updated", &format!("Now running version {}.", windowsill::VERSION), "updates");
             }
         }
         let u = &self.settings.updates;

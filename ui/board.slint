@@ -214,7 +214,7 @@ component Settings inherits Rectangle {
                     VerticalLayout { alignment: center; Tool { icon: "\u{E711}"; size: 11px; label: "Remove Condition"; clicked => { root.only(false); } } }
                 }
             }
-            if root.v.waits && root.v.only == "": HorizontalLayout { alignment: start; Button { text: "Wait Only If..."; clicked => { root.only(true); } } }
+            if root.v.waits && root.v.only == "": HorizontalLayout { alignment: start; Button { text: "Wait Only If…"; clicked => { root.only(true); } } }
             if root.v.part.levels: Levels { stacked: true; line: root.v.part; level(w, v) => { root.level(w, v); } normal => { root.normal(); } }
             HorizontalLayout {
                 alignment: start;

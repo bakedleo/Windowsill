@@ -42,14 +42,15 @@ CloseApplications=no
 #else
 OutputBaseFilename=windowsill-setup-x64
 CloseApplications=force
-LicenseFile={#SrcDir}\LICENSE
+; (the installed one also has the licences of the libraries, too long for this page)
+LicenseFile=..\LICENSE
 #endif
 SetupIconFile=..\assets\windowsill.ico
 UninstallDisplayIcon={app}\Windowsill.exe
 UninstallDisplayName=Windowsill
 Compression=lzma2/max
 SolidCompression=yes
-WizardStyle=modern
+WizardStyle=modern dynamic
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
@@ -63,6 +64,8 @@ ReadyMemoDir=Destination Location:
 ReadyMemoTasks=Additional Tasks:
 CloseApplications=&Automatically Close the Applications
 DontCloseApplications=&Do Not Close the Applications
+YesRadio=&Yes, Restart the Computer Now
+NoRadio=&No, I Will Restart the Computer Later
 
 [Tasks]
 Name: "startup"; Description: "Start with Windows"; GroupDescription: "Options:"
@@ -77,8 +80,11 @@ Source: "{#SrcDir}\WindowsillService.exe.minisig"; DestDir: "{app}"; Flags: igno
 Source: "{#SrcDir}\Windowsill.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SrcDir}\THIRD-PARTY.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SrcDir}\mdi-license.txt"; DestDir: "{app}"; Flags: ignoreversion
+
+[InstallDelete]
+; (up to 1.0.2: now in LICENSE)
+Type: files; Name: "{app}\THIRD-PARTY.md"
+Type: files; Name: "{app}\mdi-license.txt"
 
 [Icons]
 Name: "{userprograms}\Windowsill"; Filename: "{app}\Windowsill.exe"; Comment: "Rooms from Home Assistant"
@@ -105,6 +111,8 @@ Filename: "{sys}\taskkill.exe"; Parameters: "/IM Windowsill.exe /F"; Flags: runh
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\*.old"
+Type: files; Name: "{app}\THIRD-PARTY.md"
+Type: files; Name: "{app}\mdi-license.txt"
 ; (an update may have brought these, and then they are in no list of the installer's)
 Type: files; Name: "{app}\WindowsillService.exe"
 Type: files; Name: "{app}\WindowsillService.exe.minisig"

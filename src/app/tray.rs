@@ -91,7 +91,7 @@ pub fn set_window_icon(hwnd: HWND) {
 }
 
 /// The dot on the icon while all is well.
-pub const DOT_OK: u32 = 0x35c759;
+pub const DOT_OK: u32 = 0x22c55e;
 
 fn make_icon(size: u32, px: &[u32]) -> HICON {
     unsafe {

@@ -1,4 +1,4 @@
-import { AboutSlint, Button, CheckBox, LineEdit, Switch, ScrollView, Palette } from "std-widgets.slint";
+import { Button, CheckBox, LineEdit, Switch, ScrollView, Palette } from "std-widgets.slint";
 import { Pick } from "pick.slint";
 import { Look, Icon, Hint, PageTitle, SectionTitle, ShortcutBox } from "look.slint";
 import { PopupPage, CardRow, DesignRow, DesignTile, IconTile, PartRow } from "popup.slint";
@@ -152,6 +152,8 @@ component SettingCard inherits Rectangle {
     in property <string> icon;
     // instead of the icon
     in property <image> picture;
+    // Slint's own small logo in the place of the icon (never changed or recolored: its licence)
+    in property <bool> slint-logo;
     in property <string> title;
     in property <string> description;
     in property <length> control-width: 260px;
@@ -169,6 +171,10 @@ component SettingCard inherits Rectangle {
         padding-bottom: 12px;
         spacing: 16px;
         if root.icon != "": Icon { text: root.icon; width: 20px; font-size: 18px; }
+        if root.slint-logo: VerticalLayout {
+            alignment: center;
+            Rectangle { width: 20px; height: 28px; Image { x: (parent.width - self.width) / 2; width: 28px; height: 28px; source: Look.dark ? @image-url("slint-logo-small-dark.svg") : @image-url("slint-logo-small-light.svg"); } }
+        }
         if root.icon == "" && root.picture.width > 0: VerticalLayout { alignment: center; Image { source: root.picture; width: 24px; height: 24px; colorize: Look.accent; } }
         VerticalLayout {
             horizontal-stretch: 1;
@@ -180,7 +186,7 @@ component SettingCard inherits Rectangle {
         HorizontalLayout {
             // narrower windows: the control column gives way (page width = window - nav - paddings)
             horizontal-stretch: 0;
-            width: min(root.control-width, max(170px, (Look.window-width - (Look.window-width < 1100px ? 210px : 250px) - 150px) * 0.42));
+            width: min(root.control-width, max(170px, (Look.window-width - (Look.window-width < 900px ? 210px : 250px) - 150px) * 0.42));
             alignment: root.fill ? LayoutAlignment.stretch : LayoutAlignment.end;
             spacing: 8px;
             VerticalLayout {
@@ -190,6 +196,14 @@ component SettingCard inherits Rectangle {
             }
         }
     }
+}
+
+// Someone's work in Windowsill: whose it is, what it does, and their page.
+component CreditCard inherits SettingCard {
+    in property <string> link;
+    callback open(string);
+    control-width: 120px;
+    Button { text: "Website"; accessible-label: "Website of " + root.title; clicked => { root.open(root.link); } }
 }
 
 // A plain card for free-form content.
@@ -213,7 +227,7 @@ export component SettingsWindow inherits Window {
     init => { Look.window-width = self.width; }
     title: "Windowsill Settings";
     preferred-width: 1040px;
-    preferred-height: 800px;
+    preferred-height: 760px;
     min-width: 780px;
     min-height: 480px;
     background: Look.page;
@@ -544,7 +558,7 @@ export component SettingsWindow inherits Window {
 
     // updates
     in-out property <int> update-mode;
-    in-out property <int> update-channel;
+    in-out property <bool> update-betas;
     in property <string> update-status;
     in property <string> update-notes;
     in property <bool> update-ready;
@@ -556,6 +570,9 @@ export component SettingsWindow inherits Window {
     // about
     in property <string> version;
     callback open-log-folder();
+    callback open-issues();
+    callback open-licenses();
+    callback open-link(string);
 
     // a click on empty space takes the focus (and the caret) out of a text box
     blur := FocusScope { x: 0; y: 0; width: 1px; height: 1px; }
@@ -577,7 +594,7 @@ export component SettingsWindow inherits Window {
         padding: 0px;
         // ---------------------------------------------------------------- navigation
         Rectangle {
-            width: root.width < 1100px ? 210px : 250px;
+            width: root.width < 900px ? 210px : 250px;
             background: Look.page;
             VerticalLayout {
                 padding: 12px;
@@ -604,12 +621,17 @@ export component SettingsWindow inherits Window {
                 NavItem { icon: "\u{EA8F}"; text: "Notifications"; selected: root.page == 3; clicked => { root.page = 3; } }
                 NavItem { icon: "\u{E945}"; text: "Automations"; selected: root.page == 9; clicked => { root.page = 9; } }
                 NavItem { icon: "\u{E8BD}"; text: "Assistant"; selected: root.page == 8; clicked => { root.page = 8; } }
-                NavItem { icon: "\u{E790}"; text: "Appearance"; selected: root.page == 4; clicked => { root.page = 4; } }
                 NavItem { icon: "\u{E706}"; text: "Picture"; selected: root.page == 10; clicked => { root.page = 10; } }
                 NavItem { icon: "\u{E977}"; text: "This PC"; selected: root.page == 5; clicked => { root.page = 5; } }
+                NavItem { icon: "\u{E790}"; text: "Appearance"; selected: root.page == 4; clicked => { root.page = 4; } }
                 NavItem { icon: "\u{E895}"; text: "Updates"; selected: root.page == 6; clicked => { root.page = 6; } }
                 NavItem { icon: "\u{E946}"; text: "About"; selected: root.page == 7; clicked => { root.page = 7; } }
                 Rectangle {}
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    Hint { text: "Changes are saved as you make them."; color: Look.text-faint; }
+                }
             }
         }
 
@@ -704,7 +726,7 @@ export component SettingsWindow inherits Window {
                         VerticalLayout {
                             horizontal-stretch: 0;
                             alignment: center;
-                            Button { text: root.pairing ? "Connecting..." : "Connect"; primary: true; enabled: !root.pairing; clicked => { root.pair(); } }
+                            Button { text: root.pairing ? "Connecting…" : "Connect"; primary: true; enabled: !root.pairing; clicked => { root.pair(); } }
                         }
                         Text { horizontal-stretch: 1; text: root.pair-error; wrap: word-wrap; vertical-alignment: center; color: Look.bad; }
                     }
@@ -865,15 +887,15 @@ export component SettingsWindow inherits Window {
                     Rectangle { height: 4px; }
                     SettingCard {
                         icon: "\u{E7F4}";
-                        title: "Show Them On";
-                        description: "While it is off or unplugged, they are on the primary monitor";
+                        title: "Open On";
+                        description: "While it is off or unplugged, the primary monitor is used";
                         control-width: 280px; fill: true;
-                        Pick { model: root.note-monitors; current-index <=> root.note-monitor; accessible-label: "Show Them On"; selected => { root.save-notes(); } }
+                        Pick { model: root.note-monitors; current-index <=> root.note-monitor; accessible-label: "Open On"; selected => { root.save-notes(); } }
                     }
                     SettingCard {
                         icon: "\u{E8A9}";
                         title: "Start in This Corner";
-                        description: "From a bottom corner they stack upward, from a top corner downward";
+                        description: "From a bottom corner they stack upward, from a top corner downward. A full column starts the next one toward the middle.";
                         control-width: 200px; fill: true;
                         Pick { model: ["Top Left", "Top Right", "Bottom Left", "Bottom Right"]; current-index <=> root.note-corner; accessible-label: "Start in This Corner"; selected => { root.save-notes(); } }
                     }
@@ -1002,7 +1024,7 @@ export component SettingsWindow inherits Window {
                     SettingCard {
                         icon: "\u{E793}";
                         title: "Theme";
-                        description: root.theme-index == 0 ? "Light or dark, as set in Windows" : "For Settings and the panel";
+                        description: root.theme-index == 0 ? "Light or dark, as set in Windows" : "For all windows of Windowsill";
                         control-width: 200px; fill: true;
                         Pick { model: ["Follow Windows", "Light", "Dark"]; current-index <=> root.theme-index; selected => { root.save-appearance(); } }
                     }
@@ -1025,7 +1047,7 @@ export component SettingsWindow inherits Window {
                     Hint { text: "Used in the notification area, on Windowsill's windows and shortcuts, and on the taskbar."; }
                     Card {
                         // preview: large, and at notification area size on a light and a dark taskbar
-                        height: 92px;
+                        min-height: 92px;
                         HorizontalLayout {
                             padding: 18px;
                             spacing: 18px;
@@ -1035,7 +1057,7 @@ export component SettingsWindow inherits Window {
                                 alignment: center;
                                 spacing: 2px;
                                 Text { text: root.icons[root.icon-index].name; color: Look.text; font-size: 16px; font-weight: 600; }
-                                Text { text: "In the Notification Area"; color: Look.text-dim; font-size: 12px; }
+                                Text { text: "Dot: green when connected, orange while connecting, red when not connected"; wrap: word-wrap; color: Look.text-dim; font-size: 12px; }
                             }
                             for bar in [#eef1f5, #1c1f24]: VerticalLayout {
                                 alignment: center;
@@ -1095,7 +1117,7 @@ export component SettingsWindow inherits Window {
                     SettingCard {
                         icon: "\u{E7E8}";
                         title: "Start with Windows";
-                        description: "Windowsill waits beside the clock";
+                        description: "Windowsill waits in the notification area";
                         control-width: 120px;
                         Switch { checked <=> root.autostart; toggled => { root.set-autostart(self.checked); } }
                     }
@@ -1142,12 +1164,12 @@ export component SettingsWindow inherits Window {
                         Pick { model: ["Not at All", "15 Seconds", "30 Seconds", "1 Minute", "2 Minutes", "5 Minutes"]; current-index <=> root.pc-delay; accessible-label: "Wait Before It Happens"; selected => { root.save-pc-delay(); } }
                     }
                     Rectangle { height: 10px; }
-                    SectionTitle { text: "Copy My Setup"; }
+                    SectionTitle { text: "Settings File"; }
                     Hint { text: "A file with your popup, buttons, notifications, shortcuts, look and picture presets. Keep it as a backup, or load it on another PC of your home. The connection is not in it, so that PC is paired as usual. It shows a device once Home Assistant shares it with that PC."; }
                     Rectangle { height: 2px; }
                     SettingCard {
                         icon: "\u{E8C8}";
-                        title: "Setup File";
+                        title: "Settings File";
                         description: "Loading one replaces what is set up here. What Home Assistant can see and do on this PC stays as it is";
                         control-width: 250px; fill: true;
                         HorizontalLayout {
@@ -1244,7 +1266,7 @@ export component SettingsWindow inherits Window {
                                 horizontal-stretch: 1;
                                 alignment: center;
                                 spacing: 2px;
-                                Text { text: root.update-ready ? "An update is available" : "Windowsill " + root.version; color: Look.text; font-size: 16px; font-weight: 600; }
+                                Text { text: root.update-ready ? "An Update Is Available" : "Windowsill " + root.version; color: Look.text; font-size: 16px; font-weight: 600; }
                                 Text { text: root.update-status; wrap: word-wrap; color: Look.text-dim; }
                             }
                             VerticalLayout {
@@ -1275,13 +1297,13 @@ export component SettingsWindow inherits Window {
                         Pick { model: ["Automatically", "Ask Me First", "Never Check"]; current-index <=> root.update-mode; selected => { root.save-updates(); } }
                     }
                     SettingCard {
-                        icon: "\u{E9D9}";
-                        title: "Channel";
-                        description: "Pre-releases get new features first";
-                        control-width: 220px; fill: true;
-                        Pick { model: ["Stable Releases", "Pre-Releases Too"]; current-index <=> root.update-channel; selected => { root.save-updates(); } }
+                        icon: "\u{E8EC}";
+                        title: "Also Offer Beta Versions";
+                        description: "Betas bring new features early and may still have rough edges. You get finished versions either way.";
+                        control-width: 120px;
+                        Switch { checked <=> root.update-betas; accessible-label: "Also Offer Beta Versions"; toggled => { root.save-updates(); } }
                     }
-                    Hint { text: "Updates come from GitHub. Every download is checked against its SHA-256 and the Windowsill release signature before it is installed."; }
+                    Hint { text: "Updates come from Windowsill's releases on GitHub. Each one is checked against Windowsill's release signature before it is installed."; }
                 }
             }
 
@@ -1465,28 +1487,43 @@ export component SettingsWindow inherits Window {
                             spacing: 16px;
                             Image { source: Look.app-icon; width: 48px; height: 48px; }
                             VerticalLayout {
+                                horizontal-stretch: 1;
                                 alignment: center;
                                 spacing: 2px;
                                 Text { text: "Windowsill " + root.version; color: Look.text; font-size: 16px; font-weight: 600; }
                                 Text { text: "Your home's devices beside the clock. Talks only to your Home Assistant and, for updates, to GitHub. No cloud, no telemetry."; wrap: word-wrap; color: Look.text-dim; }
+                                Text { text: "Copyright © 2026 Zehner Software and contributors"; wrap: word-wrap; color: Look.text-dim; font-size: 12px; }
                             }
+                            VerticalLayout { alignment: center; Button { text: "Source Code"; clicked => { root.open-link("https://github.com/bakedleo/Windowsill"); } } }
                         }
                     }
                     Rectangle { height: 6px; }
                     SettingCard {
+                        icon: "\u{ED15}";
+                        title: "Report a Problem";
+                        description: "Opens Windowsill's issues page on GitHub. Everyone can read it, so take addresses and device names out of logs you post.";
+                        control-width: 120px;
+                        Button { text: "Report"; clicked => { root.open-issues(); } }
+                    }
+                    SettingCard {
                         icon: "\u{E9F9}";
                         title: "Logs";
-                        description: "Useful when something does not work. They never contain the key or a code.";
+                        description: "Useful when something doesn't work. They never contain the key or a code.";
                         control-width: 120px;
                         Button { text: "Open Folder"; clicked => { root.open-log-folder(); } }
                     }
-                    Hint { text: "Icons: Material Design Icons by Pictogrammers (Apache License 2.0). \"Okay Nabu\": microWakeWord by Kevin Ahrendt (Apache License 2.0). The notices of everything else are in THIRD-PARTY.md, in Windowsill's folder."; }
-                    Rectangle { height: 6px; }
-                    // (its licence asks for this, here or on the page of the downloads)
-                    HorizontalLayout {
-                        alignment: start;
-                        AboutSlint { width: 184px; }
+                    SettingCard {
+                        icon: "\u{E8A5}";
+                        title: "Licenses";
+                        description: "Windowsill's own license, and those of everything in it";
+                        control-width: 120px;
+                        Button { text: "Open"; clicked => { root.open-licenses(); } }
                     }
+                    Rectangle { height: 10px; }
+                    SectionTitle { text: "Credits"; }
+                    CreditCard { icon: "\u{E8B9}"; title: "Material Design Icons"; description: "By Pictogrammers. The icons of your devices"; link: "https://pictogrammers.com/library/mdi/"; open(to) => { root.open-link(to); } }
+                    CreditCard { icon: "\u{E720}"; title: "microWakeWord"; description: "By Kevin Ahrendt. Listens for \"Okay Nabu\""; link: "https://github.com/kahrendt/microWakeWord"; open(to) => { root.open-link(to); } }
+                    CreditCard { slint-logo: true; title: "Slint"; description: "By its developers. Draws the windows of this app"; link: "https://slint.dev"; open(to) => { root.open-link(to); } }
                 }
             }
         }

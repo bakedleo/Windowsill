@@ -11,6 +11,7 @@ use std::time::Duration;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::*;
+use windowsill::core::problem::Problem;
 use windowsill::core::update::{self, parse_version, Release, RELEASES_API, RELEASE_PUBLIC_KEY, ZIP_NAME};
 
 #[derive(Debug, Clone)]
@@ -25,7 +26,7 @@ pub enum UpdateMsg {
         version: String,
         notes: String,
     },
-    Failed(String),
+    Failed(Problem),
 }
 
 pub fn current() -> Version {
@@ -43,20 +44,20 @@ fn http() -> Result<reqwest::Client> {
 
 async fn releases(c: &reqwest::Client, pre: bool) -> Result<Vec<Release>> {
     if !pre {
-        let r = c.get(format!("{RELEASES_API}/latest")).send().await?;
+        let r = c.get(format!("{RELEASES_API}/latest")).send().await.context(Problem::Unreachable)?;
         if r.status().as_u16() == 404 {
             return Ok(vec![]);
         }
         if !r.status().is_success() {
-            bail!("update server: HTTP {}", r.status());
+            return Err(anyhow!("HTTP {}", r.status()).context(Problem::Unreachable));
         }
-        return Ok(vec![r.json().await?]);
+        return Ok(vec![r.json().await.context(Problem::Unreachable)?]);
     }
-    let r = c.get(format!("{RELEASES_API}?per_page=20")).send().await?;
+    let r = c.get(format!("{RELEASES_API}?per_page=20")).send().await.context(Problem::Unreachable)?;
     if !r.status().is_success() {
-        bail!("update server: HTTP {}", r.status());
+        return Err(anyhow!("HTTP {}", r.status()).context(Problem::Unreachable));
     }
-    Ok(r.json().await?)
+    r.json().await.context(Problem::Unreachable)
 }
 
 pub fn staging_dir(v: &str) -> PathBuf {
@@ -68,7 +69,10 @@ pub fn check(rt: &tokio::runtime::Runtime, pre: bool, bad: Vec<String>, download
     rt.spawn(async move {
         let msg = match check_inner(pre, &bad, download).await {
             Ok(m) => m,
-            Err(e) => UpdateMsg::Failed(format!("{e:#}")),
+            Err(e) => {
+                log::warn!("update check: {e:#}");
+                UpdateMsg::Failed(Problem::of(&e))
+            }
         };
         post(Cmd::Update(msg));
     });
@@ -77,7 +81,12 @@ pub fn check(rt: &tokio::runtime::Runtime, pre: bool, bad: Vec<String>, download
 async fn check_inner(pre: bool, bad: &[String], download: bool) -> Result<UpdateMsg> {
     let c = http()?;
     let rels = releases(&c, pre).await?;
-    let Some(rel) = update::pick_update(&current(), &rels, pre, bad) else { return Ok(UpdateMsg::UpToDate) };
+    let Some(rel) = update::pick_update(&current(), &rels, pre, bad) else {
+        if let Some(v) = update::unfinished(&current(), &rels, pre, bad) {
+            return Err(anyhow!("release {v} lacks files").context(Problem::Incomplete));
+        }
+        return Ok(UpdateMsg::UpToDate);
+    };
     let version = rel.version().unwrap();
     let vs = version.to_string();
     let notes = rel.body.clone().unwrap_or_default();
@@ -92,18 +101,19 @@ async fn check_inner(pre: bool, bad: &[String], download: bool) -> Result<Update
         let c = c.clone();
         let url = rel.asset(&name).map(|a| a.browser_download_url.clone());
         async move {
-            let url = url.ok_or_else(|| anyhow!("release lacks {name}"))?;
-            let r = c.get(&url).send().await?;
+            let url = url.ok_or_else(|| anyhow!("release lacks {name}").context(Problem::Incomplete))?;
+            let r = c.get(&url).send().await.context(Problem::Unreachable)?;
             if !r.status().is_success() {
-                bail!("{name}: HTTP {}", r.status());
+                let why = if r.status().as_u16() == 404 { Problem::Incomplete } else { Problem::Unreachable };
+                return Err(anyhow!("{name}: HTTP {}", r.status()).context(why));
             }
-            Ok::<Vec<u8>, anyhow::Error>(r.bytes().await?.to_vec())
+            Ok::<Vec<u8>, anyhow::Error>(r.bytes().await.context(Problem::Unreachable)?.to_vec())
         }
     };
     let zip = get(ZIP_NAME.to_string()).await?;
-    let sha = String::from_utf8(get(format!("{ZIP_NAME}.sha256")).await?)?;
-    let sig = String::from_utf8(get(format!("{ZIP_NAME}.minisig")).await?)?;
-    update::verify_package(&zip, &sha, &sig, RELEASE_PUBLIC_KEY, &version).context("the download failed its checks and was thrown away")?;
+    let sha = String::from_utf8(get(format!("{ZIP_NAME}.sha256")).await?).context(Problem::Rejected)?;
+    let sig = String::from_utf8(get(format!("{ZIP_NAME}.minisig")).await?).context(Problem::Rejected)?;
+    update::verify_package(&zip, &sha, &sig, RELEASE_PUBLIC_KEY, &version).context(Problem::Rejected)?;
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;
     extract(&zip, &dir)?;
@@ -146,6 +156,13 @@ fn files_in(dir: &Path) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+/// Licences that came as files of their own up to 1.0.2, and are in LICENSE now.
+pub fn cleanup_licences() {
+    for f in ["THIRD-PARTY.md", "mdi-license.txt"] {
+        let _ = std::fs::remove_file(exe_dir().join(f));
+    }
 }
 
 /// Removes files left by an earlier update (*.old next to the exe).

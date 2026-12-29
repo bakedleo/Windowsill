@@ -219,6 +219,14 @@ pub fn open_url(url: &str) {
     }
 }
 
+/// For a text file without an extension, which Windows would ask about.
+pub fn open_in_notepad(path: &std::path::Path) {
+    let notepad = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows")).join("System32").join("notepad.exe");
+    if let Err(e) = std::process::Command::new(notepad).arg(path).spawn() {
+        log::warn!("open {}: {e}", path.display());
+    }
+}
+
 /// Monotonic milliseconds since the app started.
 pub fn mono_ms() -> u64 {
     use std::sync::OnceLock;

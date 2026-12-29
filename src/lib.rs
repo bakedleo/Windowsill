@@ -26,6 +26,7 @@ pub mod core {
     pub mod pc;
     pub mod picture;
     pub mod place;
+    pub mod problem;
     pub mod protocol;
     pub mod risk;
     pub mod rope;

@@ -488,7 +488,7 @@ impl Part {
                 all.push((self.id.clone(), self.id.clone()));
                 all.sort_by_key(|a| a.1.to_lowercase());
             }
-            all.push((ANOTHER.into(), "Another Program...".into()));
+            all.push((ANOTHER.into(), "Another Program…".into()));
             f("Program", pick(Key::Id, all, &self.id, &self.id, "Choose a Program"))
         };
         let when = section == Section::When;

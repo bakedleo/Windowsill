@@ -2,8 +2,12 @@
 
 The app is MIT licensed, see [LICENSE](LICENSE). It contains work of others under licences of their own.
 
-The windows are made with [Slint](https://slint.dev), under its Royalty-free License 2.0. In a release, this file also has
-the notices of all Rust libraries inside the programs. `node tools/notices.mjs` prints them.
+The windows are made with [Slint](https://slint.dev), under its Royalty-free License 2.0. In a release, all of
+this is in the `LICENSE` file, together with the notices of the Rust libraries inside the programs.
+`node tools/notices.mjs` prints that part.
+
+Slint's logo (`ui/slint-logo-small-*.svg`) is by SixtyFPS GmbH, under the
+[Creative Commons Attribution-NoDerivatives 4.0](https://creativecommons.org/licenses/by-nd/4.0/legalcode) license.
 
 ## Apache License 2.0
 

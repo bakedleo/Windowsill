@@ -1,4 +1,5 @@
-// The notices of the Rust libraries inside the programs, for THIRD-PARTY.md of a release.
+// The licences of everything that is inside a release, for its LICENSE file: THIRD-PARTY.md, the text of the
+// Apache License, and the notices of the Rust libraries in the programs.
 //   node tools/notices.mjs [file]     adds them to the file, or prints them (Markdown); fails when a library has none
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -58,11 +59,26 @@ for (const name of linked) {
   else throw new Error(`no licence text for ${name}: ${licence}`);
 }
 const list = (names) => names.map((n) => `- ${n}`).join("\n");
+const read = (f) => readFileSync(join(import.meta.dirname, "..", f), "utf8").replace(/\r/g, "").trim();
+const inText = "The text is in [assets/mdi-license.txt](assets/mdi-license.txt).";
+const others = read("THIRD-PARTY.md");
+if (!others.includes(inText)) throw new Error("THIRD-PARTY.md no longer says where the Apache License is");
 const out = [
-  "\n## Rust libraries",
+  `
+
+------------------------------------------------------------------------
+
+${others.replace(inText, "The text is at the end of this part.")}
+
+## The text of the Apache License 2.0
+
+~~~text
+${read("assets/mdi-license.txt")}
+~~~`,
+  "## Rust libraries",
   "The programs contain the libraries below, and the Rust standard library (Copyright (c) The Rust Project Contributors,\nMIT or Apache License 2.0).",
   `### Slint\n\nBy SixtyFPS GmbH, https://slint.dev, under the license below.\n\n${list(slint)}\n\n~~~text\n${slintText}\n~~~`,
-  `### Without a notice of their own\n\nThe text of the Apache License 2.0 is in mdi-license.txt, that of the Boost Software License 1.0 at\nhttps://www.boost.org/LICENSE_1_0.txt.\n\n${list(plain)}`,
+  `### Without a notice of their own\n\nThe text of the Apache License 2.0 is above, that of the Boost Software License 1.0 at\nhttps://www.boost.org/LICENSE_1_0.txt.\n\n${list(plain)}`,
 ];
 for (const [text, names] of texts) out.push(`### ${names.join(", ")}\n\n~~~text\n${text}\n~~~`);
 if (!slintText) throw new Error("no licence text for slint");

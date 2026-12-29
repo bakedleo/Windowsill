@@ -61,10 +61,10 @@ Copy-Item target\release\WindowsillService.exe $service
 Set-CodeSignature $service
 & (Join-Path $PSScriptRoot "release-key.ps1") -Sign $service -Version $version
 if (-not (Test-Path "$service.minisig")) { throw "signing the service failed" }
-Copy-Item README.md, LICENSE, THIRD-PARTY.md, assets\mdi-license.txt $stage
-# The notices of the libraries inside the programs
-node (Join-Path $PSScriptRoot "notices.mjs") (Join-Path $stage "THIRD-PARTY.md")
-if ($LASTEXITCODE) { throw "the notices of the libraries are not complete" }
+Copy-Item README.md, LICENSE $stage
+# The licences of everything inside go into the same file, which About opens
+node (Join-Path $PSScriptRoot "notices.mjs") (Join-Path $stage "LICENSE")
+if ($LASTEXITCODE) { throw "the licences of the libraries are not complete" }
 # What teaches the installed uninstaller about this version goes into the zip too, for in-app updates
 $iscc = Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"
 if (-not (Test-Path $iscc)) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }

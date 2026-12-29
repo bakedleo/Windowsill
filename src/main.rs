@@ -145,6 +145,7 @@ fn main() {
     }
     if !app::sys::is_demo() {
         app::updater::cleanup_old();
+        app::updater::cleanup_licences();
         app::sys::name_the_exe();
         app::sys::sync_installed_version();
     }

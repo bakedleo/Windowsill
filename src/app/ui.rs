@@ -55,6 +55,9 @@ pub enum UiAct {
     CheckUpdates,
     InstallUpdate,
     OpenLogFolder,
+    OpenIssues,
+    OpenLicenses,
+    OpenLink(String),
     /// Another page of Settings, or a search: what is on it has to be made.
     Refill,
     Design(crate::app::designer::Do),
@@ -188,7 +191,7 @@ impl App {
         w.set_setup_note(s(""));
         w.set_setup_undo(false);
         w.set_update_mode(self.settings.updates.mode);
-        w.set_update_channel(self.settings.updates.pre_releases as i32);
+        w.set_update_betas(self.settings.updates.pre_releases);
         w.set_version(s(windowsill::VERSION));
         self.refresh_settings();
         self.refresh_update_ui();
@@ -403,7 +406,7 @@ impl App {
         let u = &self.update;
         let st = match (u.checking, u.install_when_ready) {
             (true, true) => "Downloading the update. Windowsill restarts when it is done.",
-            (true, false) => "Checking...",
+            (true, false) => "Checking…",
             _ if u.status.is_empty() => "Not checked yet.",
             _ => &u.status,
         };
@@ -513,7 +516,7 @@ impl App {
             UiAct::PictureBack(id) => pc::wish(Wish::PictureNormal(Some(id), None), None),
             UiAct::SaveUpdates => {
                 self.settings.updates.mode = w.get_update_mode().clamp(0, 2);
-                self.settings.updates.pre_releases = w.get_update_channel() == 1;
+                self.settings.updates.pre_releases = w.get_update_betas();
                 self.save();
             }
             UiAct::CheckUpdates => {
@@ -522,6 +525,9 @@ impl App {
             }
             UiAct::InstallUpdate => self.update_now(),
             UiAct::OpenLogFolder => sys::open_url(&sys::data_dir().to_string_lossy()),
+            UiAct::OpenIssues => sys::open_url(windowsill::core::update::ISSUES_URL),
+            UiAct::OpenLicenses => sys::open_in_notepad(&sys::exe_dir().join("LICENSE")),
+            UiAct::OpenLink(to) => sys::open_url(&to),
             UiAct::Refill => self.refresh_settings(),
             UiAct::Design(d) => self.on_design(&w, d),
             UiAct::SetNotify(on) => {
@@ -769,6 +775,9 @@ fn wire(w: &SettingsWindow) {
     w.on_d_set_bar(|i| q(UiAct::Assistant(Set::Bar(i))));
     w.on_a_set_muted(|on| q(UiAct::Assistant(Set::Muted(on))));
     w.on_open_log_folder(|| q(UiAct::OpenLogFolder));
+    w.on_open_issues(|| q(UiAct::OpenIssues));
+    w.on_open_licenses(|| q(UiAct::OpenLicenses));
+    w.on_open_link(|to| q(UiAct::OpenLink(to.to_string())));
     w.window().on_close_requested(|| slint::CloseRequestResponse::HideWindow);
 }
 

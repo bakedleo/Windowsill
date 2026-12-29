@@ -396,7 +396,7 @@ fn far(a: Point, b: Point) -> f32 {
 }
 
 /// The boxes on the shelf.
-const SHELF: [&str; 3] = ["Wait", "If...", "And / Or"];
+const SHELF: [&str; 3] = ["Wait", "If…", "And / Or"];
 const WAIT: usize = 0;
 /// (these open the window with all there is)
 const IF: usize = 1;
@@ -1226,7 +1226,7 @@ impl App {
     fn shelf_mark(&self, i: usize, world: &World) -> Mark {
         match i {
             WAIT => patch::step(&new_wait(), world),
-            IF => Mark { is: Is::Block, parts: vec![0], icon: "filter-outline".into(), label: "If...".into(), color: patch::IF_COLOR, ..Default::default() },
+            IF => Mark { is: Is::Block, parts: vec![0], icon: "filter-outline".into(), label: "If…".into(), color: patch::IF_COLOR, ..Default::default() },
             _ => Mark { is: Is::Block, parts: vec![0], icon: "gate-or".into(), label: "And / Or".into(), color: 0xff8a5c, ..Default::default() },
         }
     }
